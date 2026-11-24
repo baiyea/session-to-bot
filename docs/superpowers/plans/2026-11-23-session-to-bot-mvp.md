@@ -49,7 +49,7 @@
 - `requestControl(request: ControlRequest): Promise<ControlResponse>` 由托盘、CLI 和 Next.js 共用。`ControlRequest` 按 `command` 区分 `status`、`start`、`stop`、`shutdown`、`openWeb`、`listRobots`、`testRobot`、`saveRobot`、`listChats`、`listSessions`、`listBindings`、`bind`、`unbind`；`ControlResponse` 为 `{ ok: true, data }` 或 `{ ok: false, code, message }`。`openWeb` 仅供本地可信入口调用，由后台返回已就绪的管理后台 URL。
 - `bind` 接收 `chat`、`session: Pick<SessionRef, 'agent' | 'sessionId'>` 和 `allowedSenderIds`，后台根据已发现的聊天和已列出的会话校验后补齐工作目录并生成 `revision`。单聊授权对象是已发现的对端用户，群聊授权对象由管理者从观察到的成员中选择。`unbind` 只接收 `chat`。CLI 对应 `bind --robot <id> --chat <id> --session <id> [--allow-sender <id>...]` 和 `unbind --robot <id> --chat <id>`。`status` 返回 `state`、`pid`、机器人连接状态和最近处理结果。服务未启动时 CLI 本地报告 `stopped`。
 
-## 任务 1 · 验证双平台托盘与安装入口
+## Task 1 · 验证双平台托盘与安装入口
 
 **文件** `package.json`、`package-lock.json`、`tsconfig.json`、`.gitignore`、`src/tray/launch.ts`、`src/tray/main.ts`、`scripts/package.ts`。
 
@@ -58,7 +58,7 @@
 - [ ] 做最小可安装样例。用 `trayjs` 建立菜单，用 `open` 只打开本机服务 URL。发布入口单独打包，优先验证 Node SEA 启动器加随包 Node.js。Windows 验证 GUI subsystem 入口，派生进程使用 `windowsHide: true`。这一步选择安装入口，Next.js 留到任务 6。
 - [ ] 在 macOS 与 Windows 用安装产物复跑用例。记录系统版本、CPU 架构、安装体积、冷启动与控制台表现。两端入口通过后提交，任一端失败时记录具体阻塞，同时继续独立的 Codex 接入验证。 [Node SEA](https://nodejs.org/api/single-executable-applications.html)、[Windows 子系统](https://learn.microsoft.com/en-us/cpp/build/reference/subsystem-specify-subsystem)
 
-## 任务 2 · 续接 Codex 桌面会话
+## Task 2 · 续接 Codex 桌面会话
 
 **文件** `src/core/contracts.ts`、`src/agents/codex/app-server.ts`、`src/agents/codex/agent.ts`、`src/agents/codex/agent.test.ts`。
 
@@ -67,7 +67,7 @@
 - [ ] 实现 `AppServerClient` 和 `createCodexAgent(executable: string): AgentAdapter`。通过 `spawn` 运行本机 Codex，以 stdio JSON Lines 握手和通信。用 `thread/list` 分页找会话，`thread/resume` 后按固定 ID `turn/start`，按 turn ID 收集最终文本。遇审批按协议回复拒绝并结束本轮，失效时返回 `session_unavailable`。
 - [ ] 复跑测试。用桌面端创建一个会话，预先留下只在该会话出现的信息，等它空闲后通过适配器询问该信息并核对原 ID。记录真实 Codex 版本与结果。CLI 创建的会话可做补充排查，桌面会话失败单独记录为阻塞。提交通过的任务。 [Codex App Server](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md)
 
-## 任务 3 · 持久化绑定与消息路由
+## Task 3 · 持久化绑定与消息路由
 
 **文件** `src/core/store.ts`、`src/core/bridge.ts`、`src/core/bridge.test.ts`。
 
@@ -76,7 +76,7 @@
 - [ ] 实现 `openStore(path: string): BridgeStore`、`createBridge(options: BridgeOptions): Bridge`。`Bridge.accept(message: InboundMessage): Promise<void>` 同事务更新聊天发现和投递记录，唯一键为 `(robotId, messageId)`，绑定唯一键为 `(robotId, chatId)`。提交后唤醒该会话队列。领取消息时保存处理状态和绑定版本，执行前、回复前核对仍是原绑定。临时权限失败可通过管理状态查看，未知结果保留错误状态供人工处理。
 - [ ] 复跑同一测试并跑 `npm run typecheck`。确认并发、重启与换绑测试通过后提交。
 
-## 任务 4 · 接通钉钉单聊与群聊
+## Task 4 · 接通钉钉单聊与群聊
 
 **文件** `src/channels/dingtalk/event.ts`、`src/channels/dingtalk/channel.ts`、`src/channels/dingtalk/channel.test.ts`、`src/core/credentials.ts`。
 
@@ -85,7 +85,7 @@
 - [ ] 实现 `createDingTalkChannel(config: DingTalkConfig): ChannelAdapter`，接入 `dingtalk-stream` 与钉钉机器人发送 API。按事件生成原会话回复地址，单聊用允许的用户 ID，群聊用群会话 ID。连接失败返回可读结果。用 `CredentialStore.get/set/delete(robotId)` 封装 macOS Keychain 和 Windows Credential Manager，优先验证 `@napi-rs/keyring` 的预编译包。配置库只存凭据引用。
 - [ ] 复跑测试和类型检查。用真实钉钉机器人测试单聊、群聊、断线恢复和凭据存取。借用 `open-im` 源码时记录来源提交并保留许可。提交通过的任务。 [钉钉 Stream](https://opensource.dingtalk.com/developerpedia/docs/learn/stream/overview/)、[机器人发送接口参考](https://github.com/DingTalk-Real-AI/dingtalk-channel-sdk-python/blob/main/SPEC.zh-CN.md)、[凭据库](https://www.npmjs.com/package/@napi-rs/keyring)
 
-## 任务 5 · 后台服务、本机控制、托盘与 CLI
+## Task 5 · 后台服务、本机控制、托盘与 CLI
 
 **文件** `src/core/control.ts`、`src/core/control-client.ts`、`src/core/main.ts`、`src/core/control.test.ts`、`src/tray/menu.ts`、`src/tray/main.ts`、`src/cli/main.ts`、`src/cli/main.test.ts`。
 
@@ -94,7 +94,7 @@
 - [ ] 实现 `startControlServer(handler: ControlHandler)`、`requestControl` 和后台服务入口。采用 Unix socket / Windows named pipe，验证当前用户隔离和受当前用户保护的鉴权令牌。CLI `start` 可启动单实例后台，`stop` 停止渠道、取消本应用运行中的回合，`shutdown` 关闭本应用拥有的进程。暂停期间保留尚待执行的消息，重启后按当前绑定决定是否继续。未启动时 `stop` 幂等成功，`status --json` 输出 `stopped`。绑定与解绑复用同一命令。连接状态由托盘读取，菜单显示真实状态。
 - [ ] 复跑测试与类型检查。分别在 macOS、Windows 验证真实的 IPC 启停、失效地址恢复以及双启动。提交通过的任务。
 
-## 任务 6 · Next.js 本机管理后台
+## Task 6 · Next.js 本机管理后台
 
 **文件** `src/web/next.config.ts`、`src/web/tsconfig.json`、`src/web/admin-session.ts`、`src/web/admin-session.test.ts`、`src/web/app/layout.tsx`、`src/web/app/page.tsx`、`src/web/app/api/bootstrap/route.ts`、`src/web/app/api/control/route.ts`、`src/core/web-server.ts`、`src/core/web-server.test.ts`。
 
@@ -103,7 +103,7 @@
 - [ ] 实现 `ensureAdminWeb(): Promise<URL>`，让后台按需启动 Next.js standalone，严格绑定 `127.0.0.1`。用短期一次性口令建立 HttpOnly、SameSite 管理会话。管理 Route Handler 校验 Host、Origin 和会话后再调用 `requestControl`，只暴露页面用的命令。按设计实现机器人配置与测试、已发现聊天和授权成员、会话选择、绑解绑及处理状态。
 - [ ] 复跑测试和类型检查，运行 `npm run build:web`，该命令执行 `next build src/web`。启动独立产物并通过默认浏览器走完配置、绑定、打开第二次及停止桥接后继续管理。提交通过的任务。
 
-## 任务 7 · 打包及端到端验收
+## Task 7 · 打包及端到端验收
 
 **文件** `scripts/package.ts`、`package.json`、`README.md`、`docs/verification/mvp.md`。
 

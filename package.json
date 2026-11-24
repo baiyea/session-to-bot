@@ -1,0 +1,35 @@
+{
+  "name": "session-to-bot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.15 <25" },
+  "bin": { "session-to-bot": "./dist/cli/main.js" },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build:node": "tsc",
+    "build:web": "next build src/web",
+    "dev:web": "next dev src/web -H 127.0.0.1",
+    "tray": "node dist/tray/main.js",
+    "package": "node --experimental-strip-types scripts/package.ts"
+  },
+  "dependencies": {
+    "@napi-rs/keyring": "^2.1.2",
+    "@trayjs/trayjs": "0.0.10",
+    "commander": "^14.0.0",
+    "dingtalk-stream": "2.1.4",
+    "next": "^16.4.0",
+    "open": "^10.2.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "postject": "1.0.0-alpha.6",
+    "typescript": "~5.9.3",
+    "vitest": "^4.1.0"
+  }
+}
