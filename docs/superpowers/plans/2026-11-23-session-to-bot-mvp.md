@@ -10,6 +10,8 @@
 
 **Spec:** [首版设计](../specs/2026-11-23-session-to-bot-design.md)
 
+**验收记录**见 [Session to Bot 首版验证](../../verification/mvp.md)。
+
 ## 全局约束
 
 - 首版交付钉钉与 Codex 的文本收发。Claude Code、飞书、微信、活动会话双端同步、流式卡片及附件留到后续。

@@ -9,8 +9,8 @@
 | 桌面安装产物 | macOS arm64 DMG 挂载、复制、SHA-256 和临时签名校验通过。运行副本启动了原生托盘进程和包内 CLI。复测修复了 Next.js 在已签名应用内写入缓存的问题，首次访问和 Chromium 操作后均通过 `codesign --verify --deep --strict`。 |
 | 浏览器流程 | 安装版的浏览器启动函数打开了系统默认 Edge，显示已连接机器人和绑定。用管理页完成实际群聊绑定、发起成员选择和停桥，用包内 CLI 完成单聊绑定。一次性登录、鉴权、静态资源及退出后的管理服务关闭也已验证。托盘菜单实际点按待验。 |
 | macOS Keychain | 独立的测试凭据完成写入、读取和清理。 |
-| Codex App Server | 本机 App Server 可以列出并绑定指定的 Codex Desktop 测试会话。用 Codex CLI 创建的测试会话已验证同 ID 续接。 |
-| 钉钉 | 安装版连接了 DevOps 机器人「会话桥接验收」的真实 Stream，收到了单聊和「AI对接群」的真实消息。 |
+| Codex App Server | 同一条 Codex Desktop 会话经临时归档、恢复并释放写锁后，已从钉钉单聊和群聊各续接一轮。原会话记录和应用投递记录均确认使用同一 ID。 |
+| 钉钉 | 安装版连接了 DevOps 机器人「会话桥接验收」的真实 Stream，并在单聊和「AI对接群」分别回复原会话预存的合成验收词。 |
 | Windows | 在 macOS 交叉生成 Windows x64 便携 ZIP，核对了 ZIP 完整性、x64 GUI 启动器、SEA 数据和平台依赖。当前无 Windows 实机，双击启动、控制台闪窗、默认浏览器和 Credential Manager 待验。 |
 
 ## 产物
@@ -28,4 +28,5 @@
 - 在隔离的安装版数据目录解绑单聊，并在群聊绑定中临时用合成成员替换授权名单。原测试账号发出的两条真实消息均记录为 `ignored`，没有关联 Codex 会话。测试后恢复了绑定。
 - 管理页停桥后仍可访问。停桥期间钉钉确认送达的测试消息未进入桥接队列。退出后 Web 端口和控制 socket 均不可用。关闭浏览器后，用安装包内的 CLI 重启，确认原机器人重新连接且两条绑定恢复。
 - 保持浏览器关闭，临时使用先前由 CLI 创建的测试会话验证实际回复。群聊和单聊均通过安装版桥接读取同一会话原有的 `cobalt-violet-7421`。SQLite 记录均为 `completed`，DWS 分别在 11:10:01 和 11:10:59 从原聊天回读到机器人回复。之后恢复指定桌面会话的绑定。
-- Codex Desktop 提供的测试会话可从管理页选中，桌面接口显示空闲。同一 ID 通过 App Server 的 `thread/resume` 时返回 `already has an active writer`，本机确认锁由 Codex Desktop 的后台进程持有。
+- 指定的 Codex Desktop 测试会话显示空闲时，桌面后台仍持有写锁，App Server 的 `thread/resume` 返回 `already has an active writer`。得到确认后临时归档并立即恢复该会话，确认原 ID 已恢复，桌面后台已释放写锁。
+- 在原会话 `01a20b77-a0a2-78e1-bda3-bd237de4a48d` 内预存合成验收词 `maple-quartz-5839`。用安装版 CLI 将两条聊天绑定到该 ID。测试提问没有包含验收词，DWS 在 11:25:20 和 11:25:31（北京时间）分别从原单聊和原群聊回读到准确答复。两笔 SQLite 投递均为 `completed`，原会话记录内有对应的两次提问和两次答复。

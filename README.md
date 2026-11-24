@@ -12,6 +12,8 @@
 
 托盘「停止桥接」保留配置与管理入口。「退出」会关闭 Session to Bot 的后台和管理服务。Agent 需要本机审批时，该轮会结束并提示在电脑上处理。
 
+Codex Desktop 有时会为已空闲的会话保留写锁。若机器人提示目标会话无法续接，请在桌面端释放该会话后再发一条消息。
+
 ## CLI
 
 运行安装包内自带的 CLI。macOS 放在应用包的 `Contents/Resources/app/bin/session-to-bot`，Windows 使用解压目录的 `session-to-bot.cmd`。
