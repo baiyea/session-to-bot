@@ -7,6 +7,7 @@ import type { BridgeStatus } from '../core/contracts.js'
 import { trayMenu } from './menu.js'
 
 let quitting = false
+let starting: ReturnType<typeof ensureDaemon> | undefined
 const tray = new Tray({
   icon: {
     png: fileURLToPath(new URL('./assets/tray.png', import.meta.url)),
@@ -26,16 +27,19 @@ async function click(id: string) {
   if (quitting) return
   if (id === 'quit') {
     quitting = true
+    await starting?.catch(() => {})
     await requestControl({ command: 'shutdown' })
     tray.quit()
     return
   }
   if (id !== 'web' && id !== 'start' && id !== 'stop') return
   if (id !== 'stop') {
-    const started = await ensureDaemon()
+    const started = await (starting ??= ensureDaemon().finally(() => { starting = undefined }))
+    if (quitting) return
     if (!started.ok) { tray.setTooltip(started.message); return }
   }
   const response = await requestControl({ command: id === 'web' ? 'openWeb' : id })
+  if (quitting) return
   if (!response.ok) { tray.setTooltip(response.message); return }
   if (id === 'web') {
     await openAdminBrowser((response.data as { url: string }).url)

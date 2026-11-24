@@ -1,50 +1,41 @@
 # Session to Bot
 
-通过原生托盘和本机管理页，将钉钉单聊或群聊绑定到已有的 Codex 会话。从钉钉发送文本，桥接服务续接绑定的会话，再把最终答复发回原聊天。
+**在钉钉里继续电脑上的 Codex 会话。**
 
-## 使用
+离开电脑时，可以从钉钉发一条消息，请 Codex 继续刚才的工作。Session to Bot 会找到你绑定的原会话，把消息交给电脑上的 Codex，再把最终答复发回原来的单聊或群聊。
 
-1. 在电脑上安装并登录 Codex。先完成一轮对话，让目标会话处于空闲状态。
-2. 在钉钉开放平台创建企业应用机器人，启用 Stream 模式和机器人消息发送权限。将机器人加入目标聊天。
-3. 打开 Session to Bot，点托盘「打开管理后台」。输入应用凭证，测试连接，保存机器人并启动桥接。
-4. 在目标单聊发一条消息，或在群里 @机器人。管理页会列出已发现的聊天。选择聊天和 Codex 会话，群聊还需选择允许发起任务的成员。
-5. 从同一聊天再次发消息，查看钉钉回复和管理页的最近处理状态。关闭浏览器，桥接仍会运行。
+例如，你在电脑上已经让 Codex 分析了几种方案。出门后，可以在钉钉里接着问「刚才那几个方案，哪个改动最小？」Codex 会在同一个会话里回答。
 
-托盘「停止桥接」保留配置与管理入口。「退出」会关闭 Session to Bot 的后台和管理服务。Agent 需要本机审批时，该轮会结束并提示在电脑上处理。
+## 为什么用它
 
-Codex Desktop 有时会为已空闲的会话保留写锁。若机器人提示目标会话无法续接，请在桌面端释放该会话后再发一条消息。
+- **沿用已有上下文。** 直接绑定已保存的 Codex 会话，省去重新说明项目背景和前面的讨论。
+- **从常用聊天入口继续工作。** 手机和电脑都可以用钉钉发消息。群聊中通过 @机器人发起，还可以指定哪些成员能触发 Codex。
+- **随用随管。** 桥接在电脑上通过托盘常驻。设置页按需用默认浏览器打开，关掉浏览器后仍能收发消息。
+- **本机管理。** 设置页只供这台电脑访问，机器人凭据存放在系统凭据库。发给机器人和机器人回复的文本会经过钉钉。
 
-## CLI
+## 安装前准备
 
-运行安装包内自带的 CLI。macOS 放在应用包的 `Contents/Resources/app/bin/session-to-bot`，Windows 使用解压目录的 `session-to-bot.cmd`。
+- **安装包。** macOS Apple Silicon 使用 `session-to-bot-0.1.0-darwin-arm64.dmg`，复制其中的 Session to Bot 到「应用程序」。Windows x64 使用 `session-to-bot-0.1.0-win32-x64.zip`，解压后启动 `Session to Bot.exe`。macOS 已实机验收，Windows 便携包已构建，实机验收待完成。 [验收记录](docs/verification/mvp.md)
+- **一个 Codex 会话。** 在运行 Session to Bot 的电脑上安装并登录 Codex，先完成一轮对话。电脑需要开机联网，目标会话需要能被续接。
+- **一个钉钉机器人。** 在钉钉开放平台创建企业应用机器人，开启 Stream 模式，开通机器人发送消息权限，准备 App Key 和 App Secret。要在群里用时，先把机器人加入目标群。
 
-```text
-session-to-bot start
-session-to-bot stop
-session-to-bot status --json
-session-to-bot bind --robot <id> --chat <id> --session <id> --allow-sender <id>
-session-to-bot unbind --robot <id> --chat <id>
-```
+## 第一次绑定
 
-启动后台时会从本机查找 Codex。通过环境变量 `SESSION_TO_BOT_CODEX` 可以为启动进程指定可执行文件的绝对路径。
+1. 启动 Session to Bot。在 macOS 菜单栏或 Windows 系统托盘点「打开管理后台」。
+2. 输入机器人名称、App Key 和 App Secret。点「测试连接」，成功后点「保存机器人」，再点「启动桥接」。
+3. 给机器人发一条单聊消息，或者在目标群里 @机器人发一条消息。这样管理页就能发现这条聊天。
+4. 在「会话绑定」中选择机器人、钉钉聊天和已有的 Codex 会话。群聊还要勾选允许发起任务的成员。点「保存绑定」。
+5. 回到钉钉发一条文本任务。群聊里记得 @机器人。Codex 的最终答复会发回这条聊天，管理页也会显示最近处理状态。
 
-## 开发与打包
+## 日常操作
 
-使用 `.node-version` 中的 Node.js 24 版本及 npm 11.21.3。
+| 你想做什么 | 怎么操作 |
+| --- | --- |
+| 暂停钉钉收发 | 在托盘或管理页点「停止桥接」。配置和绑定会保留。 |
+| 恢复收发 | 点「启动桥接」。 |
+| 让某条聊天停止触发 Codex | 在管理页的「会话绑定」中找到该聊天，点「解绑」。 |
+| 结束本机服务 | 在托盘点「退出」，托盘、桥接后台和管理页服务都会关闭。 |
 
-```sh
-npm ci
-npm test
-npm run typecheck
-npm run build:node
-npm run build:web
-npm run tray
-```
+首版支持钉钉与 Codex 的文本收发。收到本机审批提示时，到电脑上的 Codex 处理。若空闲会话仍被 Codex Desktop 持有写锁，等桌面端释放写锁后再发一条消息。
 
-在目标平台执行 `npm run package`。也可以在 macOS 执行 `npm run package -- --win-x64`，交叉生成 Windows x64 便携包。产物和 SHA-256 写入 `release/`。
-
-- macOS 生成 DMG。开发构建使用临时签名，公开发行需提供正式签名和公证。
-- Windows 生成便携 ZIP。解压后双击 `Session to Bot.exe` 启动托盘。开发构建的启动器未签名。
-- 包内带 Node.js 与对应平台的原生托盘、凭据组件。页面由系统默认浏览器打开。
-
-[设计](docs/superpowers/specs/2026-11-23-session-to-bot-design.md) · [实施计划](docs/superpowers/plans/2026-11-23-session-to-bot-mvp.md) · [验收记录](docs/verification/mvp.md)
+需要脚本控制或从源码构建时，参见 [开发者指南](AGENTS.md)。
