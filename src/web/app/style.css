@@ -1,0 +1,65 @@
+:root {
+  color-scheme: light;
+  --background: #f4f7f7;
+  --surface: #fff;
+  --text: #173039;
+  --muted: #52656e;
+  --border: #d9e3e5;
+  --accent: #146771;
+  --accent-dark: #0b4c55;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--background); color: var(--text); }
+.shell { max-width: 1180px; margin: 0 auto; padding: 44px 32px 48px; }
+.compact { max-width: 650px; }
+.masthead, .identity, .controls, .actions, .section-heading, .rows li, .activity { display: flex; align-items: center; }
+.masthead { justify-content: space-between; gap: 20px; padding-bottom: 25px; }
+.identity { gap: 14px; }
+.logo { display: flex; align-items: center; justify-content: center; gap: 4px; background: var(--accent); width: 40px; height: 40px; border-radius: 12px; }
+.logo span { width: 4px; height: 4px; border-radius: 50%; background: white; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 1.55rem; letter-spacing: -.03em; line-height: 1.2; }
+.identity p { color: var(--muted); font-size: .86rem; margin-top: 5px; }
+.controls, .actions { gap: 8px; flex-wrap: wrap; }
+.status { border-radius: 999px; background: #e4ebed; color: #425760; padding: 6px 11px; font-size: .82rem; font-weight: 650; white-space: nowrap; }
+.status[data-state="running"] { background: #deeeea; color: #175647; }
+.status[data-state="error"] { background: #f6e6e4; color: #8b2825; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.14fr); gap: 18px; align-items: start; }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 22px; }
+.section-heading, .rows li, .activity { justify-content: space-between; gap: 12px; }
+h2 { font-size: 1.04rem; }
+h3 { font-size: .9rem; }
+.empty, .muted, fieldset p, .activity, .path { font-size: .84rem; color: var(--muted); line-height: 1.5; }
+.empty { margin-top: 12px; }
+form { display: grid; gap: 13px; margin-top: 17px; }
+.panel:first-child form { border-top: 1px solid var(--border); padding-top: 17px; }
+label { display: grid; gap: 5px; font-weight: 620; font-size: .85rem; }
+input, select, button { font: inherit; }
+input, select { border: 1px solid #bccdd1; border-radius: 7px; padding: 9px 10px; min-width: 0; max-width: 100%; color: var(--text); background: #fff; width: 100%; }
+button { outline-offset: 3px; border: 1px solid transparent; background: var(--accent); color: white; padding: 8px 12px; border-radius: 7px; font-size: .85rem; font-weight: 650; white-space: nowrap; cursor: pointer; }
+button:hover:not(:disabled) { background: var(--accent-dark); }
+button.secondary { background: white; color: var(--text); border-color: #c8d7da; }
+button.secondary:hover:not(:disabled), button.text-button:hover:not(:disabled) { background: #eaf3f4; }
+button.text-button { color: var(--accent-dark); background: transparent; }
+button:disabled { cursor: default; opacity: .57; }
+.actions { justify-content: flex-end; }
+.rows { list-style: none; margin: 12px 0 0; padding: 0; }
+.rows li { border-bottom: 1px solid var(--border); padding: 8px 0; }
+.rows li:last-child { border-bottom: 0; }
+.rows strong { font-size: .87rem; overflow-wrap: anywhere; }
+.muted, .path { overflow-wrap: anywhere; }
+.bindings { margin-top: 18px; border-top: 1px solid var(--border); }
+fieldset { border: 1px solid var(--border); margin: 0; border-radius: 7px; padding: 10px 12px; font-size: .85rem; }
+legend { font-weight: 600; padding: 0 3px; }
+label.check { display: flex; align-items: center; gap: 8px; margin-top: 7px; font-weight: 500; }
+.check input { width: auto; accent-color: var(--accent); }
+.notice { border: 1px solid #c0dfd8; background: #e7f4ef; color: #174f44; border-radius: 7px; margin-bottom: 14px; padding: 9px 12px; font-size: .88rem; }
+.notice[data-kind="error"] { background: #faeeeb; color: #8b2825; border-color: #eac9c0; }
+.inline-error { color: #8b2825; font-size: .84rem; }
+.activity { border-top: 1px solid var(--border); margin-top: 24px; padding-top: 13px; }
+@media (max-width: 800px) {
+  .shell { padding: 26px 20px; }
+  .workspace { grid-template-columns: 1fr; }
+  .masthead { align-items: flex-start; flex-direction: column; }
+}

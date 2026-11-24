@@ -53,7 +53,7 @@ export function openStore(path: string) {
     addRobot(robot: Robot, account: string) {
       db.prepare('INSERT INTO robots VALUES (?, ?, ?)').run(robot.id, robot.name, account)
     },
-    updateRobot(robot: Robot) { db.prepare('UPDATE robots SET name = ? WHERE id = ?').run(robot.name, robot.id) },
+    updateRobot(robot: Robot, account: string) { db.prepare('UPDATE robots SET name = ?, account = ? WHERE id = ?').run(robot.name, account, robot.id) },
     listChats(): Chat[] {
       const rows = db.prepare('SELECT robot_id AS robotId, chat_id AS chatId, name, type FROM chats ORDER BY name').all() as Omit<Chat, 'senders'>[]
       const senders = db.prepare('SELECT sender_id AS id, name FROM senders WHERE robot_id = ? AND chat_id = ? ORDER BY name')

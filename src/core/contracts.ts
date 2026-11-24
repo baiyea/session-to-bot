@@ -40,3 +40,11 @@ export interface AgentAdapter {
   listSessions(): Promise<SessionSummary[]>
   continueSession(session: SessionRef, text: string, signal: AbortSignal): Promise<TurnResult>
 }
+
+export type BridgeState = 'stopped' | 'running' | 'starting' | 'stopping' | 'error'
+export type BridgeStatus = {
+  state: BridgeState
+  pid: number | null
+  robots: Array<{ id: string; name: string; status: 'connected' | 'disconnected' | 'stopped' | 'error' }>
+  lastDelivery?: { status: string; updatedAt: number }
+}
