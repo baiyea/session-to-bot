@@ -1,7 +1,7 @@
 export type ChatRef = { robotId: string; chatId: string }
 export type SessionRef = { agent: 'codex'; sessionId: string; cwd: string }
 export type SessionSummary = SessionRef & { title: string }
-export type ReplyTarget = { type: 'direct' | 'group'; id: string }
+export type ReplyTarget = { type: 'direct' | 'group'; id: string; robotCode?: string }
 
 export type InboundMessage = {
   chat: ChatRef
