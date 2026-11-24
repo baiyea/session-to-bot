@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { Tray } from '@trayjs/trayjs'
-import open from 'open'
+import { openAdminBrowser } from './browser.js'
 import { requestControl } from '../core/control-client.js'
 import { ensureDaemon } from '../core/daemon-client.js'
 import type { BridgeStatus } from '../core/contracts.js'
@@ -38,9 +38,7 @@ async function click(id: string) {
   const response = await requestControl({ command: id === 'web' ? 'openWeb' : id })
   if (!response.ok) { tray.setTooltip(response.message); return }
   if (id === 'web') {
-    const url = new URL((response.data as { url: string }).url)
-    if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1') throw new Error('管理后台地址无效')
-    await open(url.href)
+    await openAdminBrowser((response.data as { url: string }).url)
   }
 }
 

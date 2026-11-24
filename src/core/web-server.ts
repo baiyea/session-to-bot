@@ -43,10 +43,10 @@ function entryPoint() {
 }
 
 export function createAdminWeb() {
-  const secret = randomBytes(32).toString('hex')
+  type Endpoint = { origin: string; secret: string }
   let child: ChildProcess | undefined
-  let origin: string | undefined
-  let launch: Promise<string> | undefined
+  let endpoint: Endpoint | undefined
+  let launch: Promise<Endpoint> | undefined
   let closed = false
 
   async function start() {
@@ -55,6 +55,7 @@ export function createAdminWeb() {
       const port = await loopbackPort()
       if (closed) throw new Error('管理后台已关闭')
       const address = 'http://127.0.0.1:' + port
+      const secret = randomBytes(32).toString('hex')
       const processChild = spawn(process.execPath, [entry], {
         stdio: 'ignore', windowsHide: true,
         env: {
@@ -65,14 +66,14 @@ export function createAdminWeb() {
       })
       child = processChild
       const exited = () => {
-        if (child === processChild) { child = undefined; origin = undefined }
+        if (child === processChild) { child = undefined; endpoint = undefined }
       }
       processChild.once('error', exited)
       processChild.once('exit', exited)
       for (let retry = 0; retry < 70 && child === processChild && !closed; retry++) {
         if (await isOwnedAdmin(address, secret)) {
-          origin = address
-          return address
+          endpoint = { origin: address, secret }
+          return endpoint
         }
         await delay(125)
       }
@@ -87,8 +88,8 @@ export function createAdminWeb() {
   return {
     async open() {
       if (closed) throw new Error('管理后台已关闭')
-      const address = origin ?? await (launch ??= start().finally(() => { launch = undefined }))
-      const url = new URL(address)
+      const { origin, secret } = endpoint ?? await (launch ??= start().finally(() => { launch = undefined }))
+      const url = new URL(origin)
       url.hash = new URLSearchParams({ bootstrap: issueBootstrap(secret) }).toString()
       return url
     },
@@ -98,7 +99,7 @@ export function createAdminWeb() {
       if (!owned || owned.exitCode !== null) return
       const exited = new Promise<void>(resolve => owned.once('exit', () => resolve()))
       owned.kill()
-      await Promise.race([exited, delay(2_000)])
+      await Promise.race([exited, delay(2_000, undefined, { ref: false })])
       if (owned.exitCode === null && owned.signalCode === null) owned.kill('SIGKILL')
     },
   }

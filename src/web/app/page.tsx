@@ -39,7 +39,8 @@ export default function Page() {
   const [bindings, setBindings] = useState<Binding[]>([])
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [robot, setRobot] = useState<RobotInput>(emptyRobot)
-  const [verified, setVerified] = useState(false)
+  const [testedRobot, setTestedRobot] = useState<RobotInput>()
+  const verified = testedRobot === robot
   const [robotId, setRobotId] = useState('')
   const [chatId, setChatId] = useState('')
   const [sessionId, setSessionId] = useState('')
@@ -103,7 +104,6 @@ export default function Page() {
   }
 
   function updateRobot(field: keyof RobotInput, value: string) {
-    setVerified(false)
     setRobot(previous => ({ ...previous, [field]: value }))
   }
 
@@ -120,7 +120,6 @@ export default function Page() {
     void run('save', async () => {
       await call({ command: 'saveRobot', robot })
       setRobot(emptyRobot)
-      setVerified(false)
       await refresh()
     }, '机器人已保存')
   }
@@ -155,7 +154,7 @@ export default function Page() {
           {status?.robots.length ? <ul className="rows">
             {status.robots.map(item => <li key={item.id}>
               <div><strong>{item.name}</strong><div className="muted">{connectionLabel[item.status]}</div></div>
-              <button type="button" className="text-button" onClick={() => { setRobot({ ...emptyRobot, id: item.id, name: item.name }); setVerified(false) }}>编辑</button>
+              <button type="button" className="text-button" onClick={() => { setRobot({ ...emptyRobot, id: item.id, name: item.name }) }}>编辑</button>
             </li>)}
           </ul> : <p className="empty">还未添加机器人。先在钉钉开放平台启用机器人与 Stream 模式。</p>}
           <form onSubmit={submitRobot}>
@@ -164,9 +163,9 @@ export default function Page() {
             <label>App Key<input autoComplete="off" value={robot.appKey} required onChange={event => updateRobot('appKey', event.target.value)} /></label>
             <label>App Secret<input type="password" autoComplete="new-password" value={robot.appSecret} required onChange={event => updateRobot('appSecret', event.target.value)} /></label>
             <div className="actions">
-              {robot.id && <button type="button" className="text-button" onClick={() => { setRobot(emptyRobot); setVerified(false) }}>取消编辑</button>}
+              {robot.id && <button type="button" className="text-button" onClick={() => { setRobot(emptyRobot) }}>取消编辑</button>}
               <button type="button" className="secondary" disabled={!!busy || !robot.name || !robot.appKey || !robot.appSecret}
-                onClick={() => void run('test', async () => { await call({ command: 'testRobot', robot }); setVerified(true) }, '钉钉连接测试通过')}>{busy === 'test' ? '正在连接…' : '测试连接'}</button>
+                onClick={() => void run('test', async () => { await call({ command: 'testRobot', robot }); setTestedRobot(robot) }, '钉钉连接测试通过')}>{busy === 'test' ? '正在连接…' : '测试连接'}</button>
               <button type="submit" disabled={!!busy || !verified}>保存机器人</button>
             </div>
           </form>

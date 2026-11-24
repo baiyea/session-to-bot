@@ -15,7 +15,9 @@ export interface Rpc {
 }
 
 export function openAppServer(executable: string): Rpc {
-  const child = spawn(executable, ['app-server', '--listen', 'stdio://'], {
+  const args = ['app-server', '--listen', 'stdio://']
+  const script = executable.toLowerCase().endsWith('.js')
+  const child = spawn(script ? process.execPath : executable, script ? [executable, ...args] : args, {
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'ignore'],
   })
@@ -49,6 +51,7 @@ export function openAppServer(executable: string): Rpc {
       child.kill()
       return
     }
+    if (!message || typeof message !== 'object') return
     const { id, method } = message
     if (typeof method === 'string') {
       onMessage(message)

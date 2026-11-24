@@ -50,6 +50,7 @@ export function openStore(path: string) {
   return {
     close() { db.close() },
     listRobots() { return db.prepare('SELECT id, name FROM robots ORDER BY name').all() as Robot[] },
+    robotAccount(id: string) { return db.prepare('SELECT account FROM robots WHERE id = ?').get(id)?.account },
     addRobot(robot: Robot, account: string) {
       db.prepare('INSERT INTO robots VALUES (?, ?, ?)').run(robot.id, robot.name, account)
     },

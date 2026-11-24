@@ -33,7 +33,7 @@ export type TurnResult =
 export interface ChannelAdapter {
   connect(onMessage: (message: InboundMessage) => Promise<void>): Promise<void>
   disconnect(): Promise<void>
-  sendText(target: ReplyTarget, text: string): Promise<void>
+  sendText(target: ReplyTarget, text: string, isCurrent?: () => boolean): Promise<void>
 }
 
 export interface AgentAdapter {

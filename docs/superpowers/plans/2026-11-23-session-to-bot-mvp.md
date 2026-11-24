@@ -55,7 +55,7 @@
 
 - [ ] 定义 `npm test` 为 `vitest run`，`npm run typecheck` 检查 Node 源码，`npm run build:node` 编译到 `dist`。为目标平台固定 Node.js 24 LTS 的同一可用补丁版本和 `@trayjs/trayjs` 的已验证版本。
 - [ ] 写桌面验收用例 `launch_installed_tray`。双击已安装入口，预期只出现原生托盘。菜单能打开默认浏览器中的本机测试页，退出后托盘和本应用测试服务消失。Windows 从资源管理器启动，全程没有控制台或闪窗。记录首次跑用例的缺项。
-- [ ] 做最小可安装样例。用 `trayjs` 建立菜单，用 `open` 只打开本机服务 URL。发布入口单独打包，优先验证 Node SEA 启动器加随包 Node.js。Windows 验证 GUI subsystem 入口，派生进程使用 `windowsHide: true`。这一步选择安装入口，Next.js 留到任务 6。
+- [ ] 做最小可安装样例。用 `trayjs` 建立菜单，通过系统默认浏览器命令打开本机服务 URL。Windows 子进程以隐藏窗口启动。发布入口单独打包，优先验证 Node SEA 启动器加随包 Node.js。Windows 验证 GUI subsystem 入口，派生进程使用 `windowsHide: true`。这一步选择安装入口，Next.js 留到任务 6。
 - [ ] 在 macOS 与 Windows 用安装产物复跑用例。记录系统版本、CPU 架构、安装体积、冷启动与控制台表现。两端入口通过后提交，任一端失败时记录具体阻塞，同时继续独立的 Codex 接入验证。 [Node SEA](https://nodejs.org/api/single-executable-applications.html)、[Windows 子系统](https://learn.microsoft.com/en-us/cpp/build/reference/subsystem-specify-subsystem)
 
 ## Task 2 · 续接 Codex 桌面会话
@@ -82,7 +82,7 @@
 
 - [ ] 写失败用例 `acknowledges_after_durable_accept`、`sends_to_original_direct_or_group_target`、`stops_when_disconnected`、`redacts_secrets_on_connection_error`。断言 `expect(calls).toEqual(['accept', 'ack'])`。发送测试分别断言单聊用户 ID、群聊 `openConversationId`，并用已过期的会话回复地址验证仍能按原聊天路由。
 - [ ] 运行 `npm test -- src/channels/dingtalk/channel.test.ts`，确认适配器尚未实现。
-- [ ] 实现 `createDingTalkChannel(config: DingTalkConfig): ChannelAdapter`，接入 `dingtalk-stream` 与钉钉机器人发送 API。按事件生成原会话回复地址，单聊用允许的用户 ID，群聊用群会话 ID。连接失败返回可读结果。用 `CredentialStore.get/set/delete(robotId)` 封装 macOS Keychain 和 Windows Credential Manager，优先验证 `@napi-rs/keyring` 的预编译包。配置库只存凭据引用。
+- [ ] 实现 `createDingTalkChannel(config: DingTalkConfig): ChannelAdapter`，按钉钉 Stream 协议通过 Node.js WebSocket 接入机器人回调，并使用钉钉机器人发送 API。按事件生成原会话回复地址，单聊用允许的用户 ID，群聊用群会话 ID。连接失败返回可读结果。用 `CredentialStore.get/set/delete(robotId)` 封装 macOS Keychain 和 Windows Credential Manager，优先验证 `@napi-rs/keyring` 的预编译包。配置库只存凭据引用。
 - [ ] 复跑测试和类型检查。用真实钉钉机器人测试单聊、群聊、断线恢复和凭据存取。借用 `open-im` 源码时记录来源提交并保留许可。提交通过的任务。 [钉钉 Stream](https://opensource.dingtalk.com/developerpedia/docs/learn/stream/overview/)、[机器人发送接口参考](https://github.com/DingTalk-Real-AI/dingtalk-channel-sdk-python/blob/main/SPEC.zh-CN.md)、[凭据库](https://www.npmjs.com/package/@napi-rs/keyring)
 
 ## Task 5 · 后台服务、本机控制、托盘与 CLI

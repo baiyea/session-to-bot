@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { pathToFileURL } from 'node:url'
 import { CommanderError, Command } from 'commander'
 import { requestControl } from '../core/control-client.js'
 import { ensureDaemon } from '../core/daemon-client.js'
@@ -57,7 +56,7 @@ export function createProgram({ request = requestControl, launch = ensureDaemon,
   return program
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main) {
   void createProgram().parseAsync().catch(error => {
     if (error instanceof CommanderError) { process.exitCode = error.exitCode; return }
     console.error(error instanceof Error ? error.message : '管理命令失败')

@@ -1,29 +1,16 @@
-import { setTimeout as delay } from 'node:timers/promises'
-import { DWClient, TOPIC_ROBOT, type DWClientDownStream } from 'dingtalk-stream'
 import type { ChannelAdapter, InboundMessage, ReplyTarget } from '../../core/contracts.js'
 import { parseRobotText } from './event.js'
+import { createRobotStream, type StreamClient } from './stream.js'
 
+export type { StreamClient } from './stream.js'
 export type DingTalkConfig = { robotId: string; appKey: string; appSecret: string }
-export interface StreamClient {
-  connected: boolean
-  registerCallbackListener(topic: string, callback: (event: DWClientDownStream) => void): unknown
-  socketCallBackResponse(id: string, data: object): void
-  connect(): Promise<void>
-  disconnect(): void
-}
-
-function clientFor(config: DingTalkConfig): StreamClient {
-  const client = new DWClient({ clientId: config.appKey, clientSecret: config.appSecret, keepAlive: false })
-  // SDK reconnect timers cannot be cancelled once scheduled.
-  client.config.autoReconnect = false
-  return client
-}
 
 export function createDingTalkChannel(
   config: DingTalkConfig,
-  { makeClient = clientFor, fetcher = fetch }: {
+  { makeClient = createRobotStream, fetcher = fetch, onConnected }: {
     makeClient?: (config: DingTalkConfig) => StreamClient
     fetcher?: typeof fetch
+    onConnected?: () => void
   } = {},
 ): ChannelAdapter & { readonly connected: boolean } {
   let client: StreamClient | undefined
@@ -35,19 +22,19 @@ export function createDingTalkChannel(
   async function open(onMessage: (message: InboundMessage) => Promise<void>, signal: AbortSignal) {
     const stream = makeClient(config)
     client = stream
-    stream.registerCallbackListener(TOPIC_ROBOT, event => {
+    stream.onMessage(event => {
       if (signal.aborted || client !== stream) return
       const message = parseRobotText(config.robotId, event.data)
       void Promise.resolve().then(async () => {
         if (signal.aborted || client !== stream) return
         if (message) await onMessage(message)
-        if (!signal.aborted && client === stream) stream.socketCallBackResponse(event.headers.messageId, { success: true })
+        if (!signal.aborted && client === stream) stream.acknowledge(event.headers.messageId)
       }).catch(() => { console.error('钉钉事件暂未确认，等待平台重投') })
     })
     try {
-      await stream.connect()
-      for (let attempt = 0; !stream.connected && attempt < 50; attempt++) await delay(100, undefined, { signal })
+      await stream.connect(AbortSignal.any([signal, AbortSignal.timeout(10_000)]))
       if (signal.aborted || !stream.connected) throw new Error()
+      onConnected?.()
     } catch {
       stream.disconnect()
       if (client === stream) client = undefined
@@ -77,14 +64,17 @@ export function createDingTalkChannel(
     return token.value
   }
 
-  async function sendChunk(target: ReplyTarget, content: string) {
+  async function sendChunk(target: ReplyTarget, content: string, isCurrent: () => boolean) {
+    if (!isCurrent()) return
+    const authorization = await accessToken()
+    if (!isCurrent()) return
     const group = target.type === 'group'
     const result = await post(group ? '/v1.0/robot/groupMessages/send' : '/v1.0/robot/oToMessages/batchSend', {
       robotCode: target.robotCode ?? config.appKey,
       ...(group ? { openConversationId: target.id } : { userIds: [target.id] }),
       msgKey: 'sampleText',
       msgParam: JSON.stringify({ content }),
-    }, await accessToken())
+    }, authorization)
     if (!result.processQueryKey || result.success === false
       || (Array.isArray(result.invalidStaffIdList) && result.invalidStaffIdList.length)
       || (Array.isArray(result.flowControlledStaffIdList) && result.flowControlledStaffIdList.length)) {
@@ -121,20 +111,20 @@ export function createDingTalkChannel(
       client = undefined
       stream?.disconnect()
     },
-    async sendText(target, text) {
+    async sendText(target, text, isCurrent = () => true) {
       let chunk = ''
       let bytes = 0
       for (const character of text) {
         const length = Buffer.byteLength(character)
         if (bytes + length > 3000) {
-          await sendChunk(target, chunk)
+          await sendChunk(target, chunk, isCurrent)
           chunk = ''
           bytes = 0
         }
         chunk += character
         bytes += length
       }
-      if (chunk) await sendChunk(target, chunk)
+      if (chunk) await sendChunk(target, chunk, isCurrent)
     },
   }
 }

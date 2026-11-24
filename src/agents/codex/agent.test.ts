@@ -4,7 +4,7 @@ import type { Rpc } from './app-server.js'
 
 const session = { agent: 'codex' as const, sessionId: 'existing-session', cwd: process.cwd() }
 
-function fixture(mode: 'complete' | 'missing' | 'approval') {
+function fixture(mode: 'complete' | 'missing' | 'approval' | 'commentary') {
   const calls: Array<[string, unknown]> = []
   const replies: unknown[] = []
   const handler: { callback?: (message: any) => void } = {}
@@ -18,7 +18,7 @@ function fixture(mode: 'complete' | 'missing' | 'approval') {
           return { thread: { id: session.sessionId, cwd: session.cwd, status: { type: 'idle' } } }
         case 'turn/start':
           if (mode === 'approval') handler.callback?.({ method: 'item/commandExecution/requestApproval', id: 77 })
-          handler.callback?.({ method: 'item/completed', params: { threadId: session.sessionId, turnId: 'turn', item: { type: 'agentMessage', id: 'msg', text: 'saved context', phase: 'final_answer' } } })
+          handler.callback?.({ method: 'item/completed', params: { threadId: session.sessionId, turnId: 'turn', item: { type: 'agentMessage', id: 'msg', text: 'saved context', phase: mode === 'commentary' ? 'commentary' : 'final_answer' } } })
           handler.callback?.({ method: 'turn/completed', params: { threadId: session.sessionId, turn: { id: 'turn', status: 'completed' } } })
           return { turn: { id: 'turn' } }
         default: return {}
@@ -47,6 +47,11 @@ describe('Codex agent', () => {
     const { agent, calls } = fixture('missing')
     expect(await agent.continueSession(session, 'recall it', new AbortController().signal)).toMatchObject({ kind: 'session_unavailable' })
     expect(calls.map(([method]) => method)).not.toContain('turn/start')
+  })
+
+  it('does not treat a commentary item as a final answer', async () => {
+    const { agent } = fixture('commentary')
+    expect(await agent.continueSession(session, 'recall it', new AbortController().signal)).toEqual({ kind: 'failed' })
   })
 
   it('declines_local_approval and interrupts the owned turn', async () => {

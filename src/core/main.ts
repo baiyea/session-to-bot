@@ -1,24 +1,12 @@
-import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { homedir } from 'node:os'
 import { createCodexAgent } from '../agents/codex/agent.js'
+import { codexExecutable } from '../agents/codex/executable.js'
 import { controlPaths, startControlServer } from './control.js'
 import { credentialStore } from './credentials.js'
 import { createRuntime } from './runtime.js'
 import { openStore } from './store.js'
 import { createAdminWeb } from './web-server.js'
 import { errorResponse } from './control-protocol.js'
-
-function codexExecutable() {
-  if (process.env.SESSION_TO_BOT_CODEX) return process.env.SESSION_TO_BOT_CODEX
-  if (process.platform === 'darwin') {
-    const bundled = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
-    for (const path of [bundled, join(homedir(), '.local/bin/codex'), '/opt/homebrew/bin/codex', '/usr/local/bin/codex']) {
-      if (existsSync(path)) return path
-    }
-  }
-  return process.platform === 'win32' ? 'codex.exe' : 'codex'
-}
 
 async function main() {
   const paths = controlPaths()

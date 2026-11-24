@@ -10,11 +10,11 @@ const message = (messageId: string, senderId = 'owner'): InboundMessage => ({
   text: messageId, replyTarget: { type: 'group', id: chat.chatId },
 })
 
-function fixture() {
+function fixture(canDeliver?: (robotId: string) => boolean) {
   const store = openStore(':memory:')
   const continueSession = vi.fn(async (): Promise<TurnResult> => ({ kind: 'completed', text: 'reply' }))
   const sendText = vi.fn(async () => {})
-  const bridge = createBridge({ store, agent: { listSessions: async () => [], continueSession }, sendText })
+  const bridge = createBridge({ store, agent: { listSessions: async () => [], continueSession }, sendText, canDeliver })
   return { store, bridge, continueSession, sendText }
 }
 
@@ -28,7 +28,7 @@ describe('message bridge', () => {
     await Promise.all([bridge.accept(message('one')), bridge.accept(message('one'))])
     await bridge.idle()
     expect(continueSession).toHaveBeenCalledTimes(1)
-    expect(sendText).toHaveBeenCalledWith('robot', { type: 'group', id: 'group' }, 'reply')
+    expect(sendText).toHaveBeenCalledWith('robot', { type: 'group', id: 'group' }, 'reply', expect.any(Function))
     store.close()
   })
 
@@ -50,6 +50,38 @@ describe('message bridge', () => {
     expect(maxConcurrentForSession).toBe(1)
     expect(continueSession).toHaveBeenCalledTimes(2)
     expect(sendText).toHaveBeenCalledTimes(2)
+    store.close()
+  })
+
+  it('holds recovered messages until their robot can reply', async () => {
+    let connected = false
+    const { store, bridge, continueSession, sendText } = fixture(() => connected)
+    store.bind(chat, session, ['owner'])
+    await bridge.accept(message('offline'))
+    bridge.start()
+    await bridge.idle()
+    expect(continueSession).not.toHaveBeenCalled()
+    expect(store.deliveryStatus(chat.robotId, 'offline')).toBe('pending')
+    connected = true
+    bridge.wake()
+    await bridge.idle()
+    expect(sendText).toHaveBeenCalledOnce()
+    store.close()
+  })
+
+  it('does not begin sending a completed answer after stop', async () => {
+    const { store, bridge, continueSession, sendText } = fixture()
+    store.bind(chat, session, ['owner'])
+    let finish: (value: TurnResult) => void = () => {}
+    continueSession.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    bridge.start()
+    await bridge.accept(message('one'))
+    await vi.waitFor(() => expect(continueSession).toHaveBeenCalledOnce())
+    const stopping = bridge.stop()
+    finish({ kind: 'completed', text: 'late reply' })
+    await stopping
+    expect(sendText).not.toHaveBeenCalled()
+    expect(store.deliveryStatus(chat.robotId, 'one')).toBe('interrupted')
     store.close()
   })
 

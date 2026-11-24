@@ -70,8 +70,8 @@ export function createCodexAgent(executable: string, createRpc = openAppServer):
         }
         if ((event.turn?.id ?? event.turnId) !== turnId) return
         if (method === 'item/completed' && event.item?.type === 'agentMessage' && event.item.text) {
-          lastText = event.item.text
           if (event.item.phase === 'final_answer') finalText = event.item.text
+          if (!event.item.phase) lastText = event.item.text
         }
         if (method === 'turn/completed') {
           if (needsApproval) settle({ kind: 'approval_required' })

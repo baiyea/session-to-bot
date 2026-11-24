@@ -23,10 +23,11 @@ export function createRuntime({ store, credentials, agent, openWeb, channel = cr
   let changing = Promise.resolve()
   const bridge = createBridge({
     agent, store,
-    async sendText(robotId, to, text) {
+    canDeliver: robotId => channels.get(robotId)?.connected === true,
+    async sendText(robotId, to, text, isCurrent) {
       const adapter = channels.get(robotId)
       if (!adapter) throw new Error('机器人未连接')
-      await adapter.sendText(to, text)
+      await adapter.sendText(to, text, isCurrent)
     },
   })
 
@@ -52,7 +53,7 @@ export function createRuntime({ store, credentials, agent, openWeb, channel = cr
     try {
       const secret = await credentials.get(robot.id)
       if (!secret) throw new Error('凭证不可用')
-      const adapter = channel({ ...secret, robotId: robot.id })
+      const adapter = channel({ ...secret, robotId: robot.id }, { onConnected: bridge.wake })
       channels.set(robot.id, adapter)
       await adapter.connect(bridge.accept)
       failures.delete(robot.id)
@@ -83,8 +84,11 @@ export function createRuntime({ store, credentials, agent, openWeb, channel = cr
     const current = input.id && store.listRobots().find(robot => robot.id === input.id)
     if (input.id && !current) return errorResponse('not_found', '机器人已不存在')
     const id = current ? current.id : randomUUID()
-    const previous = current ? await credentials.get(id) : null
     const account = createHash('sha256').update(input.appKey).digest('hex')
+    if (current && store.robotAccount(id) !== account) {
+      return errorResponse('robot_identity_changed', '更换钉钉应用请添加新的机器人，已有绑定会保留在原机器人')
+    }
+    const previous = current ? await credentials.get(id) : null
     await credentials.set(id, { appKey: input.appKey, appSecret: input.appSecret })
     const robot = { id, name: input.name }
     try {

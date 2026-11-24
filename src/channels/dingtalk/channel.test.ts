@@ -1,19 +1,19 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createDingTalkChannel, type StreamClient } from './channel.js'
-import type { DWClientDownStream } from 'dingtalk-stream'
+import type { StreamEvent } from './stream.js'
 
 const config = { robotId: 'robot-id', appKey: 'your-app', appSecret: 'private-secret' }
 function streamFixture() {
   const calls: string[] = []
-  let callback: (event: DWClientDownStream) => void = () => {}
+  let callback: (event: StreamEvent) => void = () => {}
   const client: StreamClient = {
     connected: true,
-    registerCallbackListener(_topic, listener) { callback = listener },
-    socketCallBackResponse() { calls.push('ack') },
+    onMessage(listener) { callback = listener },
+    acknowledge() { calls.push('ack') },
     connect: vi.fn(async () => {}),
     disconnect: vi.fn(),
   }
-  const fire = (data: object) => callback({ headers: { messageId: 'delivery-id' }, data: JSON.stringify(data) } as DWClientDownStream)
+  const fire = (data: object) => callback({ headers: { messageId: 'delivery-id' }, data: JSON.stringify(data) } as StreamEvent)
   return { client, calls, fire }
 }
 
@@ -64,6 +64,18 @@ describe('DingTalk channel', () => {
     await channel.sendText({ type: 'group', id: 'group' }, 'answer')
     expect(calls[1]).toMatchObject({ url: expect.stringMatching(/oToMessages\/batchSend$/), body: { userIds: ['user'] } })
     expect(calls[2]).toMatchObject({ url: expect.stringMatching(/groupMessages\/send$/), body: { openConversationId: 'group' } })
+  })
+
+
+  it('stops delivery when a binding changes during token acquisition', async () => {
+    let current = true
+    const fetcher = vi.fn(async () => {
+      current = false
+      return Response.json({ accessToken: 'token', expireIn: 7200 })
+    })
+    const channel = createDingTalkChannel(config, { fetcher })
+    await channel.sendText({ type: 'group', id: 'group' }, 'private reply', () => current)
+    expect(fetcher).toHaveBeenCalledOnce()
   })
 
   it('redacts_secrets_on_connection_error', async () => {

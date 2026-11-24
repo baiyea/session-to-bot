@@ -39,10 +39,10 @@ npm run build:web
 npm run tray
 ```
 
-在目标平台执行 `npm run package`。产物和 SHA-256 写入 `release/`。
+在目标平台执行 `npm run package`。也可以在 macOS 执行 `npm run package -- --win-x64`，交叉生成 Windows x64 便携包。产物和 SHA-256 写入 `release/`。
 
 - macOS 生成 DMG。开发构建使用临时签名，公开发行需提供正式签名和公证。
-- Windows 生成便携 ZIP。解压后双击 `Session to Bot.exe` 启动托盘。
+- Windows 生成便携 ZIP。解压后双击 `Session to Bot.exe` 启动托盘。开发构建的启动器未签名。
 - 包内带 Node.js 与对应平台的原生托盘、凭据组件。页面由系统默认浏览器打开。
 
 [设计](docs/superpowers/specs/2026-11-23-session-to-bot-design.md) · [实施计划](docs/superpowers/plans/2026-11-23-session-to-bot-mvp.md) · [验收记录](docs/verification/mvp.md)
