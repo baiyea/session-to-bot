@@ -22,13 +22,13 @@
 
 相关资料见 [trayjs](https://github.com/pavelfeldman/trayjs)、[Next.js standalone](https://nextjs.org/docs/app/api-reference/config/next-config-js/output)、[Deno Desktop 后端](https://docs.deno.com/runtime/desktop/backends/)。
 
-建议在 `session-to-bot` 中管理会话绑定与服务生命周期，按固定提交借用 `open-im` 中确有用处的渠道代码，保留 MIT 许可说明。钉钉 SDK 可直接使用，优先参考其连接、回复和断线处理方式，具体需要移植的代码由实现者决定。Agent 权限由本项目的策略控制。 [open-im 源码](https://github.com/wu529778790/open-im/tree/c11700cab91b3ce3372fabf77667e966a5d6e411)
+建议在 `session-to-bot` 中管理会话绑定与服务生命周期，按固定提交借用 `open-im` 中确有用处的渠道代码，保留 MIT 许可说明。钉钉接入按官方 Stream 协议建立连接，只订阅机器人回调，连接过程支持超时与取消。Agent 权限由本项目的策略控制。 [open-im 源码](https://github.com/wu529778790/open-im/tree/c11700cab91b3ce3372fabf77667e966a5d6e411)
 
 ## 运行结构
 
 | 模块 | 职责 |
 | --- | --- |
-| 托盘入口 | 使用 `@trayjs/trayjs` 显示「运行中」「已停止」「异常」等状态，提供打开管理后台、启动桥接、停止桥接和退出。用 `open` 调用系统默认浏览器。托盘独立于桥接的开关，停止桥接后仍可查看状态和配置。 |
+| 托盘入口 | 使用 `@trayjs/trayjs` 显示「运行中」「已停止」「异常」等状态，提供打开管理后台、启动桥接、停止桥接和退出。调用系统默认浏览器。托盘独立于桥接的开关，停止桥接后仍可查看状态和配置。 |
 | Node.js 后台服务 | 按本机用户单实例运行，管理渠道连接、会话路由、持久化和运行状态。服务可以处于桥接停止状态，仍响应管理命令。它负责启动与退出按需运行的 Next.js 进程。 |
 | Next.js 管理后台 | 仅监听 `127.0.0.1`。Route Handlers 将授权、绑定和运行状态请求转交后台服务。托盘点击打开时，等待后台就绪再打开浏览器，多次打开复用已有实例。关闭浏览器不会影响桥接连接。 |
 | Commander CLI | `start`、`stop`、`status --json`、`bind`、`unbind`。用与托盘和 Web 相同的后台命令。CLI `start` 可在没有托盘时启动后台服务。 |
