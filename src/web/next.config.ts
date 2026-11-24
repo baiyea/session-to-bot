@@ -5,6 +5,10 @@ const config: NextConfig = {
   output: 'standalone',
   outputFileTracingRoot: fileURLToPath(new URL('../../', import.meta.url)),
   poweredByHeader: false,
+  experimental: {
+    // Keep runtime cache writes out of the signed macOS app bundle.
+    isrFlushToDisk: false,
+  },
   async headers() {
     return [{
       source: '/:path*',
