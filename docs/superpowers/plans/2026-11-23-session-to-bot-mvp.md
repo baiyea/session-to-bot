@@ -12,6 +12,11 @@
 
 **验收记录**见 [Session to Bot 首版验证](../../verification/mvp.md)。
 
+## 验收状态
+
+- [x] macOS arm64 实机验收通过（2026-11-24）。覆盖 DMG 安装副本、原生托盘四项操作、默认浏览器、本机管理与 CLI、真实钉钉单聊和群聊续接同一个 Codex Desktop 会话，以及停桥、退出和重启恢复。对应任务 1、2、4、5、6、7 的 macOS 验收项。
+- [ ] Windows x64 实机验收。便携 ZIP 已交叉打包，仍需在 Windows 核对桌面入口、托盘、默认浏览器、凭据存储和真实钉钉收发。
+
 ## 全局约束
 
 - 首版交付钉钉与 Codex 的文本收发。Claude Code、飞书、微信、活动会话双端同步、流式卡片及附件留到后续。
@@ -67,7 +72,7 @@
 - [ ] 写失败用例 `continues_requested_session`、`reports_missing_session`、`declines_local_approval`。断言 `expect(resume.threadId).toBe('existing-session')`、`expect(rpcMethods).not.toContain('thread/start')`、`expect(result.kind).toBe('approval_required')`。用 stdio 协议替身验证审批被拒绝且进程可继续接收后续请求。
 - [ ] 运行 `npm test -- src/agents/codex/agent.test.ts`，确认首次因适配器未实现而失败。
 - [ ] 实现 `AppServerClient` 和 `createCodexAgent(executable: string): AgentAdapter`。通过 `spawn` 运行本机 Codex，以 stdio JSON Lines 握手和通信。用 `thread/list` 分页找会话，`thread/resume` 后按固定 ID `turn/start`，按 turn ID 收集最终文本。遇审批按协议回复拒绝并结束本轮，失效时返回 `session_unavailable`。
-- [ ] 复跑测试。用桌面端创建一个会话，预先留下只在该会话出现的信息，等它空闲后通过适配器询问该信息并核对原 ID。记录真实 Codex 版本与结果。CLI 创建的会话可做补充排查，桌面会话失败单独记录为阻塞。提交通过的任务。 [Codex App Server](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md)
+- [x] 复跑测试。在桌面端创建的测试会话预存合成验收词。释放写锁后，分别从真实钉钉单聊与群聊续接原 ID 并核对回包。Codex 版本、写锁复现条件及结果见验收记录。 [Codex App Server](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md)
 
 ## Task 3 · 持久化绑定与消息路由
 
@@ -109,6 +114,7 @@
 
 **文件** `scripts/package.ts`、`package.json`、`README.md`、`docs/verification/mvp.md`。
 
-- [ ] 用任务 1 选定的入口组装产物，在各目标平台和架构上安装并打包对应的可选依赖。随附 Node.js、架构匹配的托盘和凭据组件、应用编译文件以及 Next.js standalone。复制 `.next/static` 和用到的 `public` 目录到 standalone 服务对应目录。记录各产物操作系统、架构、签名和 SHA-256。
-- [ ] 运行 `npm ci`、`npm test`、`npm run typecheck`、`npm run build:node`、`npm run build:web`。预期各命令退出码均为 0。分别从 macOS 与 Windows 安装包验证本机方法与打包文件，目标机无需预装 Node.js。Codex 仍由本机安装并完成授权。
-- [ ] 用真实钉钉端到端验收。用桌面端创建且空闲的同一 Codex 会话核对上下文、会话 ID 和钉钉回复，覆盖单聊与群聊、网页关闭后回复、停止与退出、重启恢复、已解绑及未授权群成员。记录环境、命令、结果与阻塞。更新 README 的安装和运维命令，并提交。
+- [x] 组装 macOS arm64 DMG 和 Windows x64 便携 ZIP。随附 Node.js、对应平台的托盘与凭据组件、应用编译文件和 Next.js standalone，包含静态资源。记录各产物的架构、签名和 SHA-256。
+- [x] 运行 `npm ci`、`npm test`、`npm run typecheck`、`npm run build:node`、`npm run build:web`，均通过。
+- [x] 用 macOS 安装产物验收真实钉钉单聊与群聊。核对同一 Codex Desktop 会话的上下文、会话 ID 和原聊天回包，覆盖网页关闭后回复、停止与退出、重启恢复、已解绑及未授权群成员。用托盘实际点按打开管理后台、停止和启动桥接以及退出。结果见验收记录。
+- [ ] 用 Windows x64 便携 ZIP 在实机复跑桌面启动、托盘、管理页、关闭后清理、IPC、Credential Manager 和真实钉钉收发。应用使用随包 Node.js，Codex 由本机安装并完成授权。
