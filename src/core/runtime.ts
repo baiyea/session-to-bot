@@ -73,7 +73,6 @@ export function createRuntime({ store, credentials, agent, openWeb, channel = cr
     return {
       id: binding.id, robotId: binding.robotId, robotName: robot?.name ?? binding.robotId, channel: 'dingtalk',
       status: robot?.status ?? 'error',
-      awaitingAuthorization: !store.hasAuthorizedChat(binding),
     }
   }
 
@@ -135,7 +134,7 @@ export function createRuntime({ store, credentials, agent, openWeb, channel = cr
       } catch {
         throw new ReceiptStorageError()
       }
-      bound = store.provisionRobot(robot, account, session, receipt.scanner)
+      bound = store.provisionRobot(robot, account, session)
       if (robot.id !== id) {
         await credentials.delete(id).catch(() => { console.error('临时扫码凭据清理失败') })
       }
@@ -207,23 +206,17 @@ export function createRuntime({ store, credentials, agent, openWeb, channel = cr
     return okay(robot)
   }
 
-  async function bind(input: BindInput) {
-    const chat = store.listChats().find(row => row.robotId === input.chat.robotId && row.chatId === input.chat.chatId)
-    if (!chat) return errorResponse('not_found', '请先向机器人发一条消息，再选择该聊天')
-    const memberIds = chat.senders.map(sender => sender.id)
-    const senders = chat.type === 'direct' ? memberIds : [...new Set(input.allowedSenderIds)]
-    if (!senders.length || senders.some(id => !memberIds.includes(id))) {
-      return errorResponse('invalid_sender', '请选择已出现在此聊天中的授权成员')
-    }
-    const session = (await agent.listSessions()).find(row => row.sessionId === input.session.sessionId && row.agent === input.session.agent)
-    if (!session) return errorResponse('not_found', '会话当前无法续接，请刷新列表后选择空闲会话')
+  function bind(input: BindInput) {
     return serialize(async () => {
+      if (!store.robotAccount(input.robotId)) return errorResponse('not_found', '请先添加钉钉机器人')
+      const session = (await agent.listSessions()).find(row => row.sessionId === input.session.sessionId && row.agent === input.session.agent)
+      if (!session) return errorResponse('not_found', '会话当前无法续接，请刷新列表后选择空闲会话')
       const reserved = store.pendingRegistrationId(session)
       if (provisioning?.hasWork(session) || (reserved && await credentials.get(reserved))) {
         return errorResponse('provisioning_pending', '该会话正在扫码接入，请先取消扫码或完成保存')
       }
       try {
-        return okay(store.bind(input.chat, { agent: session.agent, sessionId: session.sessionId, cwd: session.cwd }, senders))
+        return okay(store.bindSession(input.robotId, { agent: session.agent, sessionId: session.sessionId, cwd: session.cwd }))
       } catch (error) {
         if (error instanceof BindingConflictError) return errorResponse('binding_conflict', error.message)
         throw error
@@ -246,7 +239,7 @@ export function createRuntime({ store, credentials, agent, openWeb, channel = cr
       case 'status': return okay(status())
       case 'listRobots': return okay(status().robots)
       case 'listChats': return okay(store.listChats())
-      case 'listBindings': return okay(store.listBindings())
+      case 'listBindings': return okay(store.listSessionBindings('codex'))
       case 'listSessions':
         return agent.listSessions().then(okay, () => errorResponse('codex_unavailable', '无法列出 Codex 会话，请确认本机已安装并登录 Codex'))
       case 'listWorkspaceSessions':
@@ -282,7 +275,10 @@ export function createRuntime({ store, credentials, agent, openWeb, channel = cr
         return okay(binding ? { bindingId: binding.id, ...store.listRobotMessages(binding.id, request.before) } : { items: [] })
       }
       case 'bind': return bind(request.binding)
-      case 'unbind': store.unbind(request.chat); return okay()
+      case 'unbind': return serialize(async () => {
+        store.unbindSession(request.robotId)
+        return okay()
+      })
       case 'testRobot': return serialize(() => testRobot(request.robot))
       case 'saveRobot': return serialize(() => saveRobot(request.robot))
       case 'start': return serialize(async () => {

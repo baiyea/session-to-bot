@@ -1,6 +1,6 @@
 # Session to Bot 开发者指南
 
-Session to Bot 是运行在桌面上的钉钉与 Codex 会话桥接应用。后台按「机器人 + 聊天」查找绑定，续接指定的已有会话，并把结果发回原聊天。面向使用者的安装和绑定步骤见 [README.md](README.md)。
+Session to Bot 是运行在桌面上的钉钉与 Codex 会话桥接应用。后台按机器人查找绑定，续接指定的已有会话，并把结果发回原聊天。面向使用者的安装和绑定步骤见 [README.md](README.md)。
 
 ## 技术栈
 
@@ -64,7 +64,7 @@ flowchart TD
     Incoming["钉钉 Stream 文本事件"] --> Parse["渠道转换为 InboundMessage"]
     Parse --> Save["SQLite 事务记录消息及聊天发现信息"]
     Save --> Ack["事务成功后确认 Stream 事件"]
-    Save --> Eligible{"新消息且存在有效绑定，发送者已授权？"}
+    Save --> Eligible{"新消息且机器人存在有效绑定？"}
     Eligible -->|"否"| Skip["跳过重复消息或记录已忽略"]
     Eligible -->|"是"| Queue["按 Codex 会话 ID 排队"]
     Queue --> Ready{"机器人已连接且绑定版本匹配？"}
@@ -77,7 +77,7 @@ flowchart TD
     Current -->|"是"| Reply["发回原钉钉聊天并记录结果"]
 ```
 
-同一会话串行处理消息。SQLite 用机器人和消息 ID 去重。后台重启时，仍在队列中的任务可继续处理，已开始且结果未知的任务标为 `uncertain`。Codex 要求本机审批时，适配器结束该轮并向原聊天提示。
+同一会话串行处理消息。钉钉通过 Stream 送达的文本沿用机器人在钉钉侧的可用范围。SQLite 用机器人和消息 ID 去重。后台重启时，仍在队列中的任务可继续处理，已开始且结果未知的任务标为 `uncertain`。Codex 要求本机审批时，适配器结束该轮并向原聊天提示。
 
 ## 开发与验证
 

@@ -89,14 +89,13 @@ label.check { display: flex; align-items: center; gap: 8px; margin-top: 7px; fon
 .session-setup { border-top: 1px solid var(--border); padding-top: 15px; }
 .session-channels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
 .session-channels button { display: grid; gap: 4px; min-height: 60px; text-align: left; white-space: normal; }
-.registration-qr, .registration-permission {
+.registration-qr {
   display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin-top: 12px; padding: 12px;
   background: var(--background); border: 1px solid var(--border); border-radius: 9px;
 }
 .registration-qr img { max-width: 100%; height: auto; border-radius: 6px; }
 .registration-qr a { display: inline-block; margin-top: 6px; color: var(--accent-dark); }
 .registration-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.registration-permission { justify-content: space-between; font-size: .85rem; }
 .session-message-heading { display: flex; align-items: baseline; gap: 9px; margin: 19px 0 10px; }
 .session-message-scroll { max-height: min(55vh, 520px); overflow: auto; padding: 3px; }
 .session-messages { list-style: none; padding: 0; margin: 0; display: grid; gap: 13px; }

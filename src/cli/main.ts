@@ -40,18 +40,15 @@ export function createProgram({ request = requestControl, launch = ensureDaemon,
     await result(!response.ok && response.code === 'unavailable'
       ? { ok: true, data: { state: 'stopped', pid: null, robots: [] } } : response, json)
   })
-  program.command('bind').description('绑定聊天与 Codex 会话')
-    .requiredOption('--robot <id>').requiredOption('--chat <id>').requiredOption('--session <id>')
-    .option('--allow-sender <id...>', '允许触发群聊机器人的成员 ID').action(async options => {
+  program.command('bind').description('绑定机器人与 Codex 会话')
+    .requiredOption('--robot <id>').requiredOption('--session <id>').action(async options => {
       await result(await request({ command: 'bind', binding: {
-        chat: { robotId: options.robot, chatId: options.chat },
-        session: { agent: 'codex', sessionId: options.session },
-        allowedSenderIds: options.allowSender ?? [],
+        robotId: options.robot, session: { agent: 'codex', sessionId: options.session },
       } }))
     })
-  program.command('unbind').description('解除聊天绑定')
-    .requiredOption('--robot <id>').requiredOption('--chat <id>').action(async options => {
-      await result(await request({ command: 'unbind', chat: { robotId: options.robot, chatId: options.chat } }))
+  program.command('unbind').description('解除机器人与会话的绑定')
+    .requiredOption('--robot <id>').action(async options => {
+      await result(await request({ command: 'unbind', robotId: options.robot }))
     })
   return program
 }

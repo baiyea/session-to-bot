@@ -2,7 +2,6 @@ export type ChatRef = { robotId: string; chatId: string }
 export type SessionRef = { agent: 'codex'; sessionId: string; cwd: string }
 export type SessionKey = Pick<SessionRef, 'agent' | 'sessionId'>
 export type SessionBinding = { id: string; robotId: string; session: SessionRef }
-export type ScannerIdentity = { corpId: string; senderId: string }
 export type ProvisioningInvitation = { id: string; verificationUrl?: string; qrCode?: string; expiresAt?: number }
 export type ProvisioningPollDiagnostic =
   | { state: 'waiting' | 'success' | 'expired' | 'rejected' | 'unknown' | 'network' | 'invalid_response' | 'invalid_receipt' }
@@ -38,14 +37,14 @@ export type InboundMessage = {
   chat: ChatRef
   chatName: string
   senderId: string
-  senderCorpId?: string
   senderName: string
   messageId: string
   text: string
   replyTarget: ReplyTarget
 }
 
-export type Binding = {
+// Shape of a delivery queued by a version with per-chat bindings.
+export type LegacyChatBinding = {
   chat: ChatRef
   session: SessionRef
   allowedSenderIds: string[]
@@ -53,9 +52,8 @@ export type Binding = {
 }
 
 export type BindInput = {
-  chat: ChatRef
+  robotId: string
   session: SessionKey
-  allowedSenderIds: string[]
 }
 
 export type TurnResult =
@@ -88,7 +86,6 @@ export type WorkspaceBinding = {
   robotName: string
   channel: 'dingtalk'
   status: BridgeStatus['robots'][number]['status']
-  awaitingAuthorization?: boolean
 }
 export type WorkspaceSession = SessionSummary & { binding?: WorkspaceBinding }
 export type WorkspaceSessions = { items: WorkspaceSession[]; unavailable: boolean }

@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { ROBOT_MESSAGE_RETENTION_MS as retentionMs } from './contracts.js'
 import type {
-  Binding, ChatRef, InboundMessage, RobotMessage, RobotMessageCursor, RobotMessagePage,
-  ScannerIdentity, SessionBinding, SessionKey, SessionRef,
+  ChatRef, InboundMessage, LegacyChatBinding, RobotMessage, RobotMessageCursor, RobotMessagePage,
+  SessionBinding, SessionKey, SessionRef,
 } from './contracts.js'
 
 export type Robot = { id: string; name: string }
@@ -12,7 +12,8 @@ export type Chat = ChatRef & {
   type: 'direct' | 'group'
   senders: Array<{ id: string; name: string }>
 }
-type Delivery = { id: number; message: InboundMessage; binding: Binding }
+type DeliveryBinding = SessionBinding | LegacyChatBinding
+type Delivery = { id: number; message: InboundMessage; binding: DeliveryBinding }
 type DeliveryRow = { id: number; message: string; binding: string }
 type SessionBindingRow = SessionRef & { id: string; robotId: string }
 const historyPageSize = 50
@@ -57,7 +58,7 @@ export function openStore(path: string) {
       .get(key.agent, key.sessionId) as SessionBindingRow | undefined)
   }
 
-  function saveSessionBinding(robotId: string, session: SessionRef, chatManaged: boolean): SessionBinding {
+  function saveSessionBinding(robotId: string, session: SessionRef): SessionBinding {
     const existing = getRobotBinding(robotId) ?? getSessionBinding(session)
     if (existing) {
       if (existing.robotId !== robotId || existing.session.agent !== session.agent
@@ -66,16 +67,15 @@ export function openStore(path: string) {
           `绑定冲突：机器人 ${robotId} 请求会话 ${session.agent}/${session.sessionId}，已有机器人 ${existing.robotId} 与会话 ${existing.session.agent}/${existing.session.sessionId} 绑定`,
         )
       }
-      if (!chatManaged) db.prepare('UPDATE session_bindings SET chat_managed = 0 WHERE id = ?').run(existing.id)
       return existing
     }
     const id = randomUUID()
     db.prepare('INSERT INTO session_bindings VALUES (?, ?, ?, ?, ?, ?)')
-      .run(id, robotId, session.agent, session.sessionId, session.cwd, Number(chatManaged))
+      .run(id, robotId, session.agent, session.sessionId, session.cwd, 0)
     return { id, robotId, session }
   }
 
-  function listBindings(): Binding[] {
+  function listLegacyChatBindings(): LegacyChatBinding[] {
     return db.prepare('SELECT payload FROM bindings ORDER BY robot_id, chat_id').all()
       .map(row => JSON.parse(String(row.payload)))
   }
@@ -108,9 +108,6 @@ export function openStore(path: string) {
       session_id TEXT NOT NULL, cwd TEXT NOT NULL, chat_managed INTEGER NOT NULL,
       UNIQUE (agent, session_id)
     );
-    CREATE TABLE IF NOT EXISTS binding_scanners (
-      binding_id TEXT PRIMARY KEY, corp_id TEXT NOT NULL, sender_id TEXT NOT NULL
-    );
     CREATE TABLE IF NOT EXISTS pending_registrations (
       id TEXT PRIMARY KEY, agent TEXT NOT NULL, session_id TEXT NOT NULL, UNIQUE (agent, session_id)
     );
@@ -125,9 +122,9 @@ export function openStore(path: string) {
       `)
       if (!migrated) {
         const conflicts = new Set<string>()
-        for (const binding of listBindings()) {
+        for (const binding of listLegacyChatBindings()) {
           try {
-            saveSessionBinding(binding.chat.robotId, binding.session, true)
+            saveSessionBinding(binding.chat.robotId, binding.session)
           } catch (error) {
             if (!(error instanceof BindingConflictError)) throw error
             conflicts.add(error.message)
@@ -141,22 +138,16 @@ export function openStore(path: string) {
     throw error
   }
 
-  function getBinding(chat: ChatRef): Binding | undefined {
-    const row = db.prepare('SELECT payload FROM bindings WHERE robot_id = ? AND chat_id = ?').get(chat.robotId, chat.chatId)
-    return row ? JSON.parse(String(row.payload)) : undefined
-  }
+  function isCurrentBinding(binding: DeliveryBinding) {
+    if ('robotId' in binding) return getRobotBinding(binding.robotId)?.id === binding.id
 
-  function isCurrentBinding(binding: Binding) {
+    // Pending jobs from earlier versions carry either a chat revision or the robot binding ID.
     const current = getRobotBinding(binding.chat.robotId)
-    const route = getBinding(binding.chat)
-    return current?.session.agent === binding.session.agent && current.session.sessionId === binding.session.sessionId
-      && (route ? route.revision === binding.revision
-        : current.id === binding.revision && !!verifiedScanner(current.id))
-  }
-
-  function verifiedScanner(bindingId: string) {
-    return db.prepare('SELECT corp_id AS corpId, sender_id AS senderId FROM binding_scanners WHERE binding_id = ?')
-      .get(bindingId) as ScannerIdentity | undefined
+    if (current?.session.agent !== binding.session.agent || current.session.sessionId !== binding.session.sessionId) return false
+    if (current.id === binding.revision) return true
+    const legacyRoute = db.prepare("SELECT json_extract(payload, '$.revision') AS revision FROM bindings WHERE robot_id = ? AND chat_id = ?")
+      .get(binding.chat.robotId, binding.chat.chatId)
+    return legacyRoute?.revision === binding.revision
   }
 
   function pendingRegistrationId(key: SessionKey) {
@@ -186,14 +177,14 @@ export function openStore(path: string) {
       const senders = db.prepare('SELECT sender_id AS id, name FROM senders WHERE robot_id = ? AND chat_id = ? ORDER BY name')
       return rows.map(row => ({ ...row, senders: senders.all(row.robotId, row.chatId) as Chat['senders'] }))
     },
-    listBindings, getBinding, isCurrentBinding, getRobotBinding, getSessionBinding,
+    isCurrentBinding, getRobotBinding, getSessionBinding,
     listSessionBindings(agent: SessionKey['agent']): SessionBinding[] {
       const rows = db.prepare(`SELECT ${sessionColumns} FROM session_bindings WHERE agent = ? ORDER BY session_id`)
         .all(agent) as SessionBindingRow[]
       return rows.map(row => sessionBinding(row)!)
     },
     bindSession(robotId: string, session: SessionRef) {
-      return transaction(() => saveSessionBinding(robotId, session, false))
+      return transaction(() => saveSessionBinding(robotId, session))
     },
     pendingRegistrationId,
     reserveRegistration(key: SessionKey) {
@@ -205,66 +196,39 @@ export function openStore(path: string) {
         return id
       })
     },
-    provisionRobot(robot: Robot, account: string, session: SessionRef, scanner?: ScannerIdentity) {
+    provisionRobot(robot: Robot, account: string, session: SessionRef) {
       return transaction(() => {
-        const binding = saveSessionBinding(robot.id, session, false)
+        const binding = saveSessionBinding(robot.id, session)
         db.prepare('INSERT INTO robots VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING').run(robot.id, robot.name, account)
         if (!db.prepare('SELECT 1 FROM robots WHERE id = ? AND account = ?').get(robot.id, account)) {
           throw new BindingConflictError('本机机器人对应的钉钉应用已变更')
-        }
-        if (scanner) {
-          db.prepare('INSERT INTO binding_scanners VALUES (?, ?, ?)').run(binding.id, scanner.corpId, scanner.senderId)
         }
         db.prepare('DELETE FROM pending_registrations WHERE agent = ? AND session_id = ?').run(session.agent, session.sessionId)
         return binding
       })
     },
-    hasAuthorizedChat(binding: SessionBinding) {
-      return !!verifiedScanner(binding.id) || !!db.prepare('SELECT 1 FROM bindings WHERE robot_id = ?').get(binding.robotId)
-    },
-    bind(chat: ChatRef, session: SessionRef, allowedSenderIds: string[]): Binding {
-      return transaction(() => {
-        saveSessionBinding(chat.robotId, session, true)
-        const binding = { chat, session, allowedSenderIds, revision: randomUUID() }
-        db.prepare('INSERT OR REPLACE INTO bindings VALUES (?, ?, ?)').run(chat.robotId, chat.chatId, JSON.stringify(binding))
-        return binding
-      })
-    },
-    unbind(chat: ChatRef) {
+    unbindSession(robotId: string) {
       transaction(() => {
-        const removed = db.prepare('DELETE FROM bindings WHERE robot_id = ? AND chat_id = ?').run(chat.robotId, chat.chatId)
-        if (removed.changes) {
-          db.prepare(`DELETE FROM session_bindings WHERE robot_id = ? AND chat_managed = 1
-            AND NOT EXISTS (SELECT 1 FROM bindings WHERE robot_id = ?)`).run(chat.robotId, chat.robotId)
-        }
+        db.prepare('DELETE FROM session_bindings WHERE robot_id = ?').run(robotId)
+        db.prepare('DELETE FROM bindings WHERE robot_id = ?').run(robotId)
       })
     },
     accept(message: InboundMessage) {
       const { robotId, chatId } = message.chat
       transaction(() => {
-        const route = getBinding(message.chat)
-        const ownership = getRobotBinding(robotId)
-        let permitted: Binding | undefined
-        if (ownership && route?.session.agent === ownership.session.agent && route.session.sessionId === ownership.session.sessionId
-          && route.allowedSenderIds.includes(message.senderId)) permitted = route
-        if (ownership && !route && message.replyTarget.type === 'direct') {
-          const scanner = verifiedScanner(ownership.id)
-          if (scanner && scanner.corpId === message.senderCorpId && scanner.senderId === message.senderId) {
-            permitted = { chat: message.chat, session: ownership.session, allowedSenderIds: [scanner.senderId], revision: ownership.id }
-          }
-        }
+        const binding = getRobotBinding(robotId)
         const receivedAt = Date.now()
         const inserted = db.prepare(`
           INSERT INTO deliveries (robot_id, message_id, session_id, status, message, binding, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (robot_id, message_id) DO NOTHING
-        `).run(robotId, message.messageId, permitted?.session.sessionId ?? null, permitted ? 'pending' : 'ignored',
-          permitted ? JSON.stringify(message) : null, permitted ? JSON.stringify(permitted) : null, receivedAt)
+        `).run(robotId, message.messageId, binding?.session.sessionId ?? null, binding ? 'pending' : 'ignored',
+          binding ? JSON.stringify(message) : null, binding ? JSON.stringify(binding) : null, receivedAt)
         if (inserted.changes) {
-          if (permitted && ownership) {
+          if (binding) {
             db.prepare(`INSERT INTO robot_messages
               (binding_id, delivery_id, direction, part, text, speaker, chat_name, occurred_at)
               VALUES (?, ?, 'in', 0, ?, ?, ?, ?)`)
-              .run(ownership.id, inserted.lastInsertRowid, message.text, message.senderName, message.chatName, receivedAt)
+              .run(binding.id, inserted.lastInsertRowid, message.text, message.senderName, message.chatName, receivedAt)
           }
           db.prepare(`
             INSERT INTO chats VALUES (?, ?, ?, ?)

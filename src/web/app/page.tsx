@@ -2,9 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { Binding, BridgeStatus, SessionSummary } from '../../core/contracts.ts'
+import type { BridgeStatus, SessionBinding, SessionSummary } from '../../core/contracts.ts'
 import type { ControlRequest, RobotInput } from '../../core/control-protocol.ts'
-import type { Chat } from '../../core/store.ts'
 import SessionWorkspace from './session-workspace'
 
 const emptyRobot: RobotInput = { name: '', appKey: '', appSecret: '' }
@@ -36,22 +35,18 @@ function signIn() {
 export default function Page() {
   const [csrf, setCsrf] = useState<string | null>(null)
   const [status, setStatus] = useState<BridgeStatus>()
-  const [chats, setChats] = useState<Chat[]>([])
-  const [bindings, setBindings] = useState<Binding[]>([])
+  const [bindings, setBindings] = useState<SessionBinding[]>([])
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [robot, setRobot] = useState<RobotInput>(emptyRobot)
   const [testedRobot, setTestedRobot] = useState<RobotInput>()
   const verified = testedRobot === robot
   const [robotId, setRobotId] = useState('')
-  const [chatId, setChatId] = useState('')
   const [sessionId, setSessionId] = useState('')
-  const [allowed, setAllowed] = useState<string[]>([])
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string }>()
   const [sessionError, setSessionError] = useState('')
   const [managingRobots, setManagingRobots] = useState(false)
   const [setupSession, setSetupSession] = useState('')
-  const selectedChat = chats.find(chat => chat.robotId === robotId && chat.chatId === chatId)
   const selectedSession = sessions.find(session => session.sessionId === sessionId)
 
   useEffect(() => { void signIn().then(setCsrf, () => setCsrf('')) }, [])
@@ -69,11 +64,10 @@ export default function Page() {
   }, [csrf])
 
   const refresh = useCallback(async () => {
-    const [nextStatus, nextChats, nextBindings] = await Promise.all([
-      call<BridgeStatus>({ command: 'status' }), call<Chat[]>({ command: 'listChats' }), call<Binding[]>({ command: 'listBindings' }),
+    const [nextStatus, nextBindings] = await Promise.all([
+      call<BridgeStatus>({ command: 'status' }), call<SessionBinding[]>({ command: 'listBindings' }),
     ])
     setStatus(nextStatus)
-    setChats(nextChats)
     setBindings(nextBindings)
   }, [call])
 
@@ -110,13 +104,6 @@ export default function Page() {
     setRobot(previous => ({ ...previous, [field]: value }))
   }
 
-  function chooseChat(nextId: string) {
-    setChatId(nextId)
-    const binding = bindings.find(item => item.chat.robotId === robotId && item.chat.chatId === nextId)
-    setSessionId(binding?.session.sessionId ?? setupSession)
-    setAllowed(binding?.allowedSenderIds ?? [])
-  }
-
   function submitRobot(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!verified) return
@@ -150,17 +137,15 @@ export default function Page() {
           <button type="button" className="secondary" onClick={() => {
             if (!managingRobots) setSetupSession('')
             setManagingRobots(!managingRobots)
-          }}>{managingRobots ? '返回会话' : '机器人与聊天授权'}</button>
+          }}>{managingRobots ? '返回会话' : '机器人与会话绑定'}</button>
         </div>
       </header>
 
       {notice && <div className="notice" data-kind={notice.kind} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.text}</div>}
-      {!managingRobots && <SessionWorkspace call={call} preferredSession={setupSession} onManualSetup={(id, configuredRobotId) => {
+      {!managingRobots && <SessionWorkspace call={call} preferredSession={setupSession} onManualSetup={id => {
         setSetupSession(id)
         setSessionId(id)
-        setRobotId(configuredRobotId ?? '')
-        setChatId('')
-        setAllowed([])
+        setRobotId('')
         setManagingRobots(true)
       }} />}
       {managingRobots && <div className="workspace">
@@ -191,27 +176,22 @@ export default function Page() {
             <h2 id="bindings-heading">会话绑定</h2>
             <button type="button" className="text-button" onClick={() => void refreshSessions()}>刷新会话</button>
           </div>
-          <p className="empty">启动桥接后，在目标单聊发消息，或在群里 @机器人，再从下方选择该聊天。</p>
+          <p className="empty">绑定后，钉钉允许送达该机器人的单聊和群聊文本会进入所选会话。</p>
           <form onSubmit={event => {
             event.preventDefault()
-            if (!selectedChat || !selectedSession) return
+            if (!robotId || !selectedSession) return
             void run('binding', async () => {
               await call({ command: 'bind', binding: {
-                chat: { robotId, chatId }, session: { agent: 'codex', sessionId }, allowedSenderIds: allowed,
+                robotId, session: { agent: 'codex', sessionId },
               } })
               await refresh()
             }, '会话绑定已保存')
           }}>
             <label>机器人<select value={robotId} onChange={event => {
-              setRobotId(event.target.value); setChatId(''); setSessionId(setupSession); setAllowed([])
+              setRobotId(event.target.value)
             }}>
               <option value="">选择钉钉机器人</option>
               {status?.robots.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
-            </select></label>
-            <label>钉钉聊天<select value={chatId} disabled={!robotId} onChange={event => chooseChat(event.target.value)}>
-              <option value="">选择已发现的聊天</option>
-              {chats.filter(chat => chat.robotId === robotId).map(chat =>
-                <option key={chat.chatId} value={chat.chatId}>{chat.name} · {chat.type === 'direct' ? '单聊' : '群聊'}</option>)}
             </select></label>
             <label>Codex 会话<select value={sessionId} onChange={event => setSessionId(event.target.value)}>
               <option value="">选择已有会话</option>
@@ -219,26 +199,18 @@ export default function Page() {
             </select></label>
             {selectedSession && <small className="path">{selectedSession.cwd}</small>}
             {sessionError && <p className="inline-error" role="alert">{sessionError}</p>}
-            {selectedChat?.type === 'group' && <fieldset>
-              <legend>允许发起任务的群成员</legend>
-              <p>机器人答复会发到该群。</p>
-              {selectedChat.senders.map(sender => <label className="check" key={sender.id}>
-                <input type="checkbox" checked={allowed.includes(sender.id)} onChange={event => setAllowed(current =>
-                  event.target.checked ? [...current, sender.id] : current.filter(id => id !== sender.id))} />{sender.name}
-              </label>)}
-            </fieldset>}
             <div className="actions">
-              <button type="submit" disabled={!!busy || !selectedChat || !selectedSession || (selectedChat.type === 'group' && !allowed.length)}>保存绑定</button>
+              <button type="submit" disabled={!!busy || !robotId || !selectedSession}>保存绑定</button>
             </div>
           </form>
           {bindings.length > 0 && <ul className="rows bindings">
             {bindings.map(item => {
-              const chat = chats.find(row => row.robotId === item.chat.robotId && row.chatId === item.chat.chatId)
+              const boundRobot = status?.robots.find(row => row.id === item.robotId)
               const session = sessions.find(row => row.sessionId === item.session.sessionId)
-              return <li key={item.revision}>
-                <div><strong>{chat?.name ?? item.chat.chatId}</strong><div className="muted">{session?.title ?? item.session.sessionId}</div></div>
+              return <li key={item.id}>
+                <div><strong>{boundRobot?.name ?? item.robotId}</strong><div className="muted">{session?.title ?? item.session.sessionId}</div></div>
                 <button type="button" className="text-button" disabled={!!busy} onClick={() => void run('unbind', async () => {
-                  await call({ command: 'unbind', chat: item.chat }); await refresh()
+                  await call({ command: 'unbind', robotId: item.robotId }); await refresh()
                 }, '会话已解绑')}>解绑</button>
               </li>
             })}

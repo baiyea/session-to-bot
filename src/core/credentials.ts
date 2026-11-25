@@ -1,7 +1,6 @@
 import { AsyncEntry } from '@napi-rs/keyring'
-import type { ScannerIdentity } from './contracts.js'
 
-export type DingTalkCredentials = { appKey: string; appSecret: string; scanner?: ScannerIdentity }
+export type DingTalkCredentials = { appKey: string; appSecret: string }
 
 export function credentialStore(service = 'session-to-bot') {
   const entry = (robotId: string) => new AsyncEntry(service, robotId)

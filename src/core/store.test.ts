@@ -6,16 +6,16 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createBridge } from './bridge.js'
 import { requestControl } from './control-client.js'
 import { controlPaths } from './control-protocol.js'
-import type { Binding, InboundMessage, SessionRef } from './contracts.js'
+import type { LegacyChatBinding, InboundMessage, SessionRef } from './contracts.js'
 import { startDaemon } from './main.js'
 import { openStore } from './store.js'
 
 const session: SessionRef = { agent: 'codex', sessionId: 'work', cwd: '/work' }
 const otherSession = { ...session, sessionId: 'other' }
-const direct: Binding = {
+const direct: LegacyChatBinding = {
   chat: { robotId: 'robot', chatId: 'direct' }, session, allowedSenderIds: ['owner'], revision: 'old-direct',
 }
-const group: Binding = {
+const group: LegacyChatBinding = {
   ...direct, chat: { robotId: 'robot', chatId: 'group' }, allowedSenderIds: ['member'], revision: 'old-group',
 }
 const directories: string[] = []
@@ -32,50 +32,22 @@ function incoming(messageId: string, senderId = 'owner'): InboundMessage {
   }
 }
 
-it('allows only the verified scanner’s single chat in the scanner’s organization', () => {
-  const store = openStore(':memory:')
-  try {
-    const robot = { id: 'robot', name: 'QR bot' }
-    store.provisionRobot(robot, 'app', session, { corpId: 'test-org', senderId: 'owner' })
-    store.accept({ ...incoming('different-person', 'visitor'), senderCorpId: 'test-org' })
-    store.accept({ ...incoming('different-company'), senderCorpId: 'other-org' })
-    store.accept({
-      ...incoming('group'), senderCorpId: 'test-org',
-      replyTarget: { type: 'group', id: 'group' }, chat: group.chat,
-    })
-    store.accept({ ...incoming('trusted'), senderCorpId: 'test-org' })
-    const binding = store.getSessionBinding(session)!
-    expect(store.listRobotMessages(binding.id).items.map(message => message.text)).toEqual(['trusted'])
-    expect(store.isCurrentBinding(store.pendingFor('work')!.binding)).toBe(true)
-  } finally { store.close() }
-})
-
-it('keeps an automatically bound robot in discovery until a chat is explicitly authorized', () => {
+it('routes the first direct and group messages as soon as the robot is bound', () => {
   const store = openStore(':memory:')
   try {
     const binding = store.provisionRobot({ id: 'robot', name: 'QR bot' }, 'app', session)
-    store.accept(incoming('discovery'))
-    expect(store.deliveryStatus('robot', 'discovery')).toBe('ignored')
-    expect(store.listChats()).toHaveLength(1)
-    expect(store.hasAuthorizedChat(binding)).toBe(false)
-    store.bind(direct.chat, session, ['owner'])
-    store.accept(incoming('authorized'))
-    expect(store.hasAuthorizedChat(binding)).toBe(true)
-    expect(store.listRobotMessages(binding.id).items.map(message => message.text)).toEqual(['authorized'])
-  } finally { store.close() }
-})
+    expect(store.listChats()).toEqual([])
+    store.accept(incoming('first-direct', 'visitor'))
+    store.accept({
+      ...incoming('first-group', 'member'), chat: group.chat,
+      replyTarget: { type: 'group', id: group.chat.chatId },
+    })
+    store.accept(incoming('first-direct', 'visitor'))
 
-it('archives authorized inbound messages once and excludes rejected messages', () => {
-  const store = openStore(':memory:')
-  try {
-    store.bind(direct.chat, session, ['owner'])
-    const id = store.getSessionBinding(session)!.id
-    store.accept(incoming('first'))
-    store.accept(incoming('first'))
-    store.accept(incoming('rejected', 'another'))
-    expect(store.listRobotMessages(id).items).toEqual([
-      expect.objectContaining({ direction: 'in', text: 'first', chatName: 'Direct', speaker: 'Owner' }),
-    ])
+    expect(store.deliveryStatus('robot', 'first-direct')).toBe('pending')
+    expect(store.deliveryStatus('robot', 'first-group')).toBe('pending')
+    expect(store.listRobotMessages(binding.id).items.map(item => item.text)).toEqual(['first-group', 'first-direct'])
+    expect(store.isCurrentBinding(store.pendingFor(session.sessionId)!.binding)).toBe(true)
   } finally { store.close() }
 })
 
@@ -84,7 +56,7 @@ it('expires messages at the exact 90-day boundary and purges queued payloads', (
   const received = Date.UTC(2026, 4, 1)
   const now = vi.spyOn(Date, 'now').mockReturnValue(received)
   try {
-    store.bind(direct.chat, session, ['owner'])
+    store.bindSession(direct.chat.robotId, session)
     const id = store.getSessionBinding(session)!.id
     store.accept(incoming('expires'))
     now.mockReturnValue(received + 1)
@@ -102,16 +74,16 @@ it('expires messages at the exact 90-day boundary and purges queued payloads', (
 it('keeps records from a previous binding out of the new binding', () => {
   const store = openStore(':memory:')
   try {
-    store.bind(direct.chat, session, ['owner'])
+    store.bindSession(direct.chat.robotId, session)
     store.accept(incoming('old'))
-    store.unbind(direct.chat)
-    store.bind(direct.chat, session, ['owner'])
+    store.unbindSession(direct.chat.robotId)
+    store.bindSession(direct.chat.robotId, session)
     store.accept(incoming('new'))
     expect(store.listRobotMessages(store.getSessionBinding(session)!.id).items.map(item => item.text)).toEqual(['new'])
   } finally { store.close() }
 })
 
-function legacyDatabase(bindings: Binding[]) {
+function legacyDatabase(bindings: LegacyChatBinding[]) {
   const directory = mkdtempSync(join(tmpdir(), 'stb-legacy-'))
   directories.push(directory)
   const path = join(directory, 'bridge.sqlite')
@@ -138,25 +110,28 @@ it('migrates two authorized chats into the same session binding', () => {
     const binding = store.getSessionBinding(session)
     expect(binding).toMatchObject({ robotId: 'robot', session })
     expect(store.getRobotBinding('robot')).toEqual(binding)
-    expect(store.listBindings()).toEqual([direct, group])
-    store.unbind(direct.chat)
-    expect(store.getSessionBinding(session)).toEqual(binding)
-    store.unbind(group.chat)
+    store.accept(incoming('first-after-upgrade', 'another'))
+    expect(store.deliveryStatus('robot', 'first-after-upgrade')).toBe('pending')
+    store.unbindSession(direct.chat.robotId)
     expect(store.getSessionBinding(session)).toBeUndefined()
+    expect(store.isCurrentBinding(direct)).toBe(false)
   } finally { store.close() }
 })
 
-it('rejects conflicts on either side and preserves an explicit binding after chat revocation', () => {
+it('preserves one-to-one binding and invalidates previous deliveries after unbind', () => {
   const store = openStore(':memory:')
   try {
     const binding = store.bindSession('robot', session)
     expect(store.bindSession('robot', session)).toEqual(binding)
     expect(() => store.bindSession('robot', otherSession)).toThrow(/robot.*work/)
-    expect(() => store.bind({ robotId: 'another', chatId: 'chat' }, session, ['owner'])).toThrow(/robot.*work/)
-    expect(store.listBindings()).toEqual([])
-    store.bind(direct.chat, session, ['owner'])
-    store.unbind(direct.chat)
-    expect(store.getSessionBinding(session)).toEqual(binding)
+    expect(() => store.bindSession('another', session)).toThrow(/robot.*work/)
+    store.accept(incoming('before-unbind'))
+    const queued = store.pendingFor(session.sessionId)!
+    store.unbindSession('robot')
+    store.accept(incoming('after-unbind'))
+    expect(store.deliveryStatus('robot', 'after-unbind')).toBe('ignored')
+    expect(store.bindSession('robot', session).id).not.toBe(binding.id)
+    expect(store.isCurrentBinding(queued.binding)).toBe(false)
   } finally { store.close() }
 })
 

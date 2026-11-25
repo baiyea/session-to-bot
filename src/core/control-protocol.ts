@@ -3,14 +3,14 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Socket } from 'node:net'
-import type { BindInput, ChatRef, RobotMessageCursor, SessionKey, WorkspacePlatform } from './contracts.js'
+import type { BindInput, RobotMessageCursor, SessionKey, WorkspacePlatform } from './contracts.js'
 
 export type RobotInput = { id?: string; name: string; appKey: string; appSecret: string }
 export type ControlRequest =
   | { command: 'status' | 'start' | 'stop' | 'shutdown' | 'openWeb' | 'listRobots' | 'listChats' | 'listSessions' | 'listBindings' }
   | { command: 'testRobot' | 'saveRobot'; robot: RobotInput }
   | { command: 'bind'; binding: BindInput }
-  | { command: 'unbind'; chat: ChatRef }
+  | { command: 'unbind'; robotId: string }
   | { command: 'listWorkspaceSessions'; agent: WorkspacePlatform }
   | { command: 'getSessionWorkspace'; key: SessionKey }
   | { command: 'listRobotMessages'; key: SessionKey; before?: RobotMessageCursor }
@@ -68,11 +68,6 @@ const record = (value: unknown): Record<string, unknown> | undefined => (
 function nonempty(value: unknown, limit = 512): value is string {
   return typeof value === 'string' && !!value.trim() && value.length <= limit
 }
-function chatRef(value: unknown): value is ChatRef {
-  const chat = record(value)
-  return Boolean(chat && nonempty(chat.robotId) && nonempty(chat.chatId))
-}
-
 function sessionKey(value: unknown): SessionKey | undefined {
   const key = record(value)
   if (key?.agent === 'codex' && nonempty(key.sessionId)) return { agent: key.agent, sessionId: key.sessionId }
@@ -109,7 +104,7 @@ export function parseControlRequest(payload: unknown): ControlRequest | undefine
     if (before) return { command, key, before }
     return
   }
-  if (command === 'unbind' && chatRef(body.chat)) return { command, chat: body.chat }
+  if (command === 'unbind' && nonempty(body.robotId)) return { command, robotId: body.robotId }
   if (command === 'testRobot' || command === 'saveRobot') {
     const robot = record(body.robot)
     if (!robot || !nonempty(robot.name, 80) || !nonempty(robot.appKey) || !nonempty(robot.appSecret)
@@ -118,10 +113,7 @@ export function parseControlRequest(payload: unknown): ControlRequest | undefine
   }
   if (command === 'bind') {
     const binding = record(body.binding)
-    const session = record(binding?.session)
-    if (!binding || !chatRef(binding.chat) || session?.agent !== 'codex' || !nonempty(session.sessionId)
-      || !Array.isArray(binding.allowedSenderIds) || binding.allowedSenderIds.length > 200
-      || !binding.allowedSenderIds.every(id => nonempty(id))) return
-    return { command, binding: { chat: binding.chat, session: { agent: 'codex', sessionId: session.sessionId }, allowedSenderIds: binding.allowedSenderIds } }
+    const session = sessionKey(binding?.session)
+    if (session && nonempty(binding?.robotId)) return { command, binding: { robotId: binding.robotId, session } }
   }
 }

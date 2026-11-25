@@ -9,7 +9,7 @@ import type {
 import type { ControlRequest } from '../../core/control-protocol.ts'
 
 type Call = <T>(command: ControlRequest) => Promise<T>
-type Props = { call: Call; preferredSession: string; onManualSetup(sessionId: string, robotId?: string): void }
+type Props = { call: Call; preferredSession: string; onManualSetup(sessionId: string): void }
 
 const platformNames = { codex: 'Codex', claude: 'Claude Code' } as const
 const sourceLabels = { desktop: '桌面端', cli: 'Codex CLI', unknown: '来源未确认' } as const
@@ -245,10 +245,6 @@ function SessionDetail({ session, call, onManualSetup }: { session: WorkspaceSes
             </span>
           </div>
         </div>
-        {binding.awaitingAuthorization && <div className="registration-permission">
-          <p><strong>待授权</strong> · 给机器人发一条消息，再选中该聊天完成授权。</p>
-          <button type="button" className="secondary" onClick={() => onManualSetup(sessionId, binding.robotId)}>授权聊天</button>
-        </div>}
         <section className="session-transcript" aria-labelledby="session-messages-title">
           <header className="session-message-heading">
             <h3 id="session-messages-title">机器人消息</h3><span className="muted">只读</span>

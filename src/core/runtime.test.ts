@@ -29,6 +29,23 @@ it('shows a binding if its agent is unavailable and reports robot status indepen
   } finally { store.close() }
 })
 
+it('binds an existing robot without a chat and revokes the robot binding from the same API', async () => {
+  const store = openStore(':memory:')
+  try {
+    const robot = { id: 'robot', name: 'Existing robot' }
+    const runtime = workspaceRuntime(store)
+    const request = { command: 'bind', binding: { robotId: robot.id, session: workspaceSession } } as const
+    await expect(runtime.handle(request)).resolves.toMatchObject({ ok: false, code: 'not_found' })
+    store.addRobot(robot, 'account')
+    expect(store.listChats()).toEqual([])
+    await expect(runtime.handle(request)).resolves.toMatchObject({ ok: true, data: { robotId: robot.id } })
+    const binding = store.getRobotBinding(robot.id)!
+    await expect(runtime.handle({ command: 'listBindings' })).resolves.toEqual({ ok: true, data: [binding] })
+    await expect(runtime.handle({ command: 'unbind', robotId: robot.id })).resolves.toMatchObject({ ok: true })
+    expect(store.getRobotBinding(robot.id)).toBeUndefined()
+  } finally { store.close() }
+})
+
 it('returns only the active binding history through the control API', async () => {
   const store = openStore(':memory:')
   try {
@@ -37,13 +54,13 @@ it('returns only the active binding history through the control API', async () =
       chat, chatName: '单聊', senderId: 'owner', senderName: 'Owner', messageId: text, text,
       replyTarget: { type: 'direct' as const, id: 'owner' },
     })
-    store.bind(chat, workspaceSession, ['owner'])
+    store.bindSession(chat.robotId, workspaceSession)
     store.accept(incoming('old'))
-    store.unbind(chat)
+    store.unbindSession(chat.robotId)
     const runtime = workspaceRuntime(store)
     await expect(runtime.handle({ command: 'listRobotMessages', key: workspaceSession }))
       .resolves.toMatchObject({ ok: true, data: { items: [] } })
-    store.bind(chat, workspaceSession, ['owner'])
+    store.bindSession(chat.robotId, workspaceSession)
     store.accept(incoming('recent'))
     await expect(runtime.handle({ command: 'listRobotMessages', key: workspaceSession }))
       .resolves.toMatchObject({ ok: true, data: {
@@ -99,7 +116,7 @@ it('stores DingTalk credentials separately and resumes the pending task only on 
     const stored = store.getSessionBinding(key)!
     expect(set).toHaveBeenCalledWith(stored.robotId, { appKey: 'private-app', appSecret: 'credential-only' })
     await expect(runtime.handle({ command: 'getSessionWorkspace', key }))
-      .resolves.toMatchObject({ ok: true, data: { binding: { id: stored.id, awaitingAuthorization: true } } })
+      .resolves.toMatchObject({ ok: true, data: { binding: { id: stored.id } } })
     await expect(runtime.handle({ command: 'startProvisioning', channel: 'dingtalk', key }))
       .resolves.toMatchObject({ ok: false, code: 'binding_conflict' })
   } finally { confirm({ appKey: 'private-app', appSecret: 'credential-only' }); await runtime.stop(); store.close() }
@@ -144,7 +161,7 @@ it.each([false, true])('recovers a confirmed robot after daemon restart (already
     const response = await runtime.handle(start)
     if (!response.ok) throw new Error(response.message)
     const { id } = response.data as ProvisioningInvitation
-    await expect(runtime.handle({ command: 'bind', binding: { chat, session: key, allowedSenderIds: [] } }))
+    await expect(runtime.handle({ command: 'bind', binding: { robotId: robot.id, session: key } }))
       .resolves.toMatchObject({ ok: false, code: 'provisioning_pending' })
     confirm({ appKey: 'new-app', appSecret: 'new-secret' })
     await vi.waitFor(async () => {
@@ -211,7 +228,7 @@ it('preserves a robot identity while permitting secret rotation', async () => {
   try {
     const chat = { robotId: 'bot', chatId: 'chat' }
     store.addRobot({ id: chat.robotId, name: 'Old' }, createHash('sha256').update('existing').digest('hex'))
-    const oldBinding = store.bind(chat, { agent: 'codex', sessionId: 'existing', cwd: process.cwd() }, ['member'])
+    const oldBinding = store.bindSession(chat.robotId, { agent: 'codex', sessionId: 'existing', cwd: process.cwd() })
     const credentials = { get: vi.fn(async () => ({ appKey: 'existing', appSecret: 'old' })), set: vi.fn(async () => {}), delete: vi.fn(async () => {}) }
     const runtime = createRuntime({
       credentials, store,
@@ -223,6 +240,6 @@ it('preserves a robot identity while permitting secret rotation', async () => {
       .resolves.toMatchObject({ ok: false, code: 'robot_identity_changed' })
     expect(credentials.set).not.toHaveBeenCalled()
     await expect(runtime.handle({ command: 'saveRobot', robot: { ...robot, appKey: 'existing' } })).resolves.toMatchObject({ ok: true })
-    expect(store.getBinding(chat)).toEqual(oldBinding)
+    expect(store.getRobotBinding(chat.robotId)).toEqual(oldBinding)
   } finally { store.close() }
 })
