@@ -74,8 +74,23 @@ describe('DingTalk channel', () => {
       return Response.json({ accessToken: 'token', expireIn: 7200 })
     })
     const channel = createDingTalkChannel(config, { fetcher })
-    await channel.sendText({ type: 'group', id: 'group' }, 'private reply', () => current)
+    const onSent = vi.fn()
+    await channel.sendText({ type: 'group', id: 'group' }, 'private reply', () => current, onSent)
     expect(fetcher).toHaveBeenCalledOnce()
+    expect(onSent).not.toHaveBeenCalled()
+  })
+
+  it('reports only the portions accepted by DingTalk', async () => {
+    const first = '中'.repeat(1000)
+    let sends = 0
+    const fetcher = async (url: URL | RequestInfo) => {
+      if (String(url).endsWith('/accessToken')) return Response.json({ accessToken: 'token', expireIn: 7200 })
+      return Response.json(++sends === 1 ? { processQueryKey: 'sent' } : { success: false })
+    }
+    const channel = createDingTalkChannel(config, { fetcher })
+    const onSent = vi.fn()
+    await expect(channel.sendText({ type: 'group', id: 'group' }, first + 'failed', undefined, onSent)).rejects.toThrow()
+    expect(onSent.mock.calls).toEqual([[0, first, expect.any(Number)]])
   })
 
   it('redacts_secrets_on_connection_error', async () => {

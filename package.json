@@ -25,11 +25,13 @@
     "@trayjs/trayjs": "0.0.10",
     "commander": "^14.0.0",
     "next": "^16.4.0",
+    "qrcode": "1.5.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@types/qrcode": "1.5.6",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "postject": "1.0.0-alpha.6",

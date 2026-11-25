@@ -5,14 +5,15 @@ import type { FormEvent } from 'react'
 import type { Binding, BridgeStatus, SessionSummary } from '../../core/contracts.ts'
 import type { ControlRequest, RobotInput } from '../../core/control-protocol.ts'
 import type { Chat } from '../../core/store.ts'
+import SessionWorkspace from './session-workspace'
 
 const emptyRobot: RobotInput = { name: '', appKey: '', appSecret: '' }
 const stateLabel = { stopped: '已停止', running: '运行中', error: '连接异常', starting: '正在启动', stopping: '正在停止' }
 const connectionLabel = { connected: '已连接', disconnected: '正在重连', stopped: '已停止', error: '连接失败' }
 const deliveryLabel: Record<string, string> = {
   pending: '排队中', running: '处理中', completed: '已回复', approval_required: '需要本机审批',
-  session_unavailable: '会话不可用', interrupted: '已中断', failed: '处理失败',
-  uncertain: '执行结果不确定', binding_changed: '绑定已变更', reply_failed: '回复失败',
+  session_in_use: '会话写入被占用', session_unavailable: '会话不可用', interrupted: '已中断', failed: '处理失败',
+  uncertain: '执行结果不确定', binding_changed: '绑定已变更', reply_failed: '回复失败', expired: '已过期',
 }
 
 let browserLogin: Promise<string> | undefined
@@ -48,6 +49,8 @@ export default function Page() {
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string }>()
   const [sessionError, setSessionError] = useState('')
+  const [managingRobots, setManagingRobots] = useState(false)
+  const [setupSession, setSetupSession] = useState('')
   const selectedChat = chats.find(chat => chat.robotId === robotId && chat.chatId === chatId)
   const selectedSession = sessions.find(session => session.sessionId === sessionId)
 
@@ -110,7 +113,7 @@ export default function Page() {
   function chooseChat(nextId: string) {
     setChatId(nextId)
     const binding = bindings.find(item => item.chat.robotId === robotId && item.chat.chatId === nextId)
-    setSessionId(binding?.session.sessionId ?? '')
+    setSessionId(binding?.session.sessionId ?? setupSession)
     setAllowed(binding?.allowedSenderIds ?? [])
   }
 
@@ -136,7 +139,7 @@ export default function Page() {
       <header className="masthead">
         <div className="identity">
           <div className="logo" aria-hidden="true"><span></span><span></span><span></span></div>
-          <div><h1>Session to Bot</h1><p>管理钉钉机器人和 Codex 会话绑定</p></div>
+          <h1>Session to Bot</h1>
         </div>
         <div className="controls">
           <span className="status" data-state={status?.state} role="status">{status ? stateLabel[status.state] : '读取状态'}</span>
@@ -144,11 +147,23 @@ export default function Page() {
             onClick={() => void run('stop', async () => { await call({ command: 'stop' }); await refresh() })}>停止桥接</button>
           <button disabled={!!busy || !status || !['stopped', 'error'].includes(status.state)}
             onClick={() => void run('start', async () => { await call({ command: 'start' }); await refresh() })}>启动桥接</button>
+          <button type="button" className="secondary" onClick={() => {
+            if (!managingRobots) setSetupSession('')
+            setManagingRobots(!managingRobots)
+          }}>{managingRobots ? '返回会话' : '机器人与聊天授权'}</button>
         </div>
       </header>
 
       {notice && <div className="notice" data-kind={notice.kind} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.text}</div>}
-      <div className="workspace">
+      {!managingRobots && <SessionWorkspace call={call} preferredSession={setupSession} onManualSetup={(id, configuredRobotId) => {
+        setSetupSession(id)
+        setSessionId(id)
+        setRobotId(configuredRobotId ?? '')
+        setChatId('')
+        setAllowed([])
+        setManagingRobots(true)
+      }} />}
+      {managingRobots && <div className="workspace">
         <section className="panel" aria-labelledby="robots-heading">
           <h2 id="robots-heading">钉钉机器人</h2>
           {status?.robots.length ? <ul className="rows">
@@ -188,7 +203,7 @@ export default function Page() {
             }, '会话绑定已保存')
           }}>
             <label>机器人<select value={robotId} onChange={event => {
-              setRobotId(event.target.value); setChatId(''); setSessionId(''); setAllowed([])
+              setRobotId(event.target.value); setChatId(''); setSessionId(setupSession); setAllowed([])
             }}>
               <option value="">选择钉钉机器人</option>
               {status?.robots.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
@@ -229,7 +244,7 @@ export default function Page() {
             })}
           </ul>}
         </section>
-      </div>
+      </div>}
       {status?.lastDelivery && <footer className="activity">最近处理 · {deliveryLabel[status.lastDelivery.status] ?? status.lastDelivery.status}
         <time dateTime={new Date(status.lastDelivery.updatedAt).toISOString()}>{new Date(status.lastDelivery.updatedAt).toLocaleString('zh-CN')}</time>
       </footer>}

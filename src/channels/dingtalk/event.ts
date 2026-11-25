@@ -19,6 +19,7 @@ export function parseRobotText(robotId: string, payload: string): InboundMessage
   const chatName = group && typeof data.conversationTitle === 'string' ? data.conversationTitle : group ? chatId : senderName
   return {
     chat: { robotId, chatId }, chatName, senderId, senderName, messageId, text: content.trim(),
+    ...(typeof data.senderCorpId === 'string' && data.senderCorpId ? { senderCorpId: data.senderCorpId } : {}),
     replyTarget: {
       type: group ? 'group' : 'direct',
       id: group ? chatId : senderId,

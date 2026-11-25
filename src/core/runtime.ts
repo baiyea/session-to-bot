@@ -1,10 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createDingTalkChannel, type DingTalkConfig } from '../channels/dingtalk/channel.js'
 import { createBridge } from './bridge.js'
-import type { AgentAdapter, BindInput, BridgeState, BridgeStatus } from './contracts.js'
+import type {
+  AgentAdapter, BindInput, BridgeState, BridgeStatus, SessionBinding, SessionKey, SessionRef, SessionSummary,
+  SessionWorkspace, WorkspaceBinding, WorkspaceSessions,
+} from './contracts.js'
 import { errorResponse, type ControlHandler, type ControlResponse, type RobotInput } from './control-protocol.js'
 import type { CredentialStore } from './credentials.js'
-import type { BridgeStore, Robot } from './store.js'
+import { BindingConflictError, type BridgeStore, type Robot } from './store.js'
+import { createProvisioning, ReceiptStorageError, RegistrationConflict, type ProvisioningProvider, type RobotReceipt } from './provisioning.js'
 
 type RuntimeOptions = {
   store: BridgeStore
@@ -12,22 +16,25 @@ type RuntimeOptions = {
   agent: AgentAdapter
   openWeb(): Promise<URL>
   channel?: typeof createDingTalkChannel
+  provisioner?: ProvisioningProvider
 }
 
 const okay = (data?: unknown): ControlResponse => ({ ok: true, data })
 
-export function createRuntime({ store, credentials, agent, openWeb, channel = createDingTalkChannel }: RuntimeOptions) {
+export function createRuntime({ store, credentials, agent, openWeb, channel = createDingTalkChannel, provisioner }: RuntimeOptions) {
   const channels = new Map<string, ReturnType<typeof createDingTalkChannel>>()
   const failures = new Set<string>()
   let state: BridgeState = 'stopped'
   let changing = Promise.resolve()
+  let workspaceSnapshot: { expiresAt: number; sessions: Promise<SessionSummary[] | undefined> } | undefined
+  const provisioning = provisioner && createProvisioning(provisioner, persistProvisionedRobot)
   const bridge = createBridge({
     agent, store,
     canDeliver: robotId => channels.get(robotId)?.connected === true,
-    async sendText(robotId, to, text, isCurrent) {
+    async sendText(robotId, to, text, isCurrent, onSent) {
       const adapter = channels.get(robotId)
       if (!adapter) throw new Error('机器人未连接')
-      await adapter.sendText(to, text, isCurrent)
+      await adapter.sendText(to, text, isCurrent, onSent)
     },
   })
 
@@ -47,6 +54,98 @@ export function createRuntime({ store, credentials, agent, openWeb, channel = cr
       state: state === 'running' && !robots.some(robot => robot.status === 'connected') ? 'error' : state,
       pid: process.pid, robots, lastDelivery: store.lastDelivery(),
     }
+  }
+
+  function readWorkspaceSessions() {
+    if (workspaceSnapshot && workspaceSnapshot.expiresAt > Date.now()) return workspaceSnapshot.sessions
+    const snapshot = {
+      expiresAt: Infinity,
+      sessions: Promise.resolve().then(() => agent.listSessions({ includeActive: true }))
+        .catch(() => undefined)
+        .finally(() => { snapshot.expiresAt = Date.now() + 5_000 }),
+    }
+    workspaceSnapshot = snapshot
+    return snapshot.sessions
+  }
+
+  function workspaceBinding(binding: SessionBinding, robots: BridgeStatus['robots']): WorkspaceBinding {
+    const robot = robots.find(item => item.id === binding.robotId)
+    return {
+      id: binding.id, robotId: binding.robotId, robotName: robot?.name ?? binding.robotId, channel: 'dingtalk',
+      status: robot?.status ?? 'error',
+      awaitingAuthorization: !store.hasAuthorizedChat(binding),
+    }
+  }
+
+  async function listWorkspaceSessions(): Promise<WorkspaceSessions> {
+    const available = await readWorkspaceSessions()
+    const sessions = new Map((available ?? []).map(session => [session.sessionId, session]))
+    const bindings = new Map(store.listSessionBindings('codex').map(binding => [binding.session.sessionId, binding]))
+    const { robots } = status()
+    for (const [id, binding] of bindings) {
+      if (!sessions.has(id)) sessions.set(id, { ...binding.session, title: id })
+    }
+    return {
+      unavailable: !available,
+      items: [...sessions.values()].map(session => {
+        const binding = bindings.get(session.sessionId)
+        return binding ? { ...session, binding: workspaceBinding(binding, robots) } : session
+      }),
+    }
+  }
+
+  async function getSessionWorkspace(key: SessionKey): Promise<SessionWorkspace> {
+    const sessions = await readWorkspaceSessions()
+    const binding = store.getSessionBinding(key)
+    const listed = sessions?.find(session => session.agent === key.agent && session.sessionId === key.sessionId)
+    let agentStatus: SessionWorkspace['agentStatus'] = 'unknown'
+    if (bridge.isBusy(key.sessionId)) agentStatus = 'busy'
+    else if (!sessions) agentStatus = 'unavailable'
+    else if (listed) agentStatus = listed.availability ?? 'available'
+    return {
+      agentStatus,
+      binding: binding && workspaceBinding(binding, status().robots),
+      channels: [{ id: 'dingtalk', setup: provisioning ? 'qr' : 'manual' }, { id: 'feishu', setup: 'unavailable' }],
+      provisioning: binding ? undefined : provisioning?.invitation(key),
+    }
+  }
+
+  async function persistProvisionedRobot(id: string, session: SessionRef, receipt: RobotReceipt) {
+    const account = createHash('sha256').update(receipt.appKey).digest('hex')
+    let bound: SessionBinding | undefined
+    await serialize(async () => {
+      const existing = store.robotByAccount(account)
+      const robot = existing ?? { id, name: '钉钉扫码机器人 · ' + session.sessionId.slice(-8) }
+      const current = (existing && store.getRobotBinding(existing.id)) ?? store.getSessionBinding(session)
+      if (current) {
+        if (current.robotId !== robot.id || current.session.agent !== session.agent || current.session.sessionId !== session.sessionId) {
+          try {
+            if (await credentials.get(id)) await credentials.delete(id)
+          } catch {
+            throw new ReceiptStorageError()
+          }
+          throw new RegistrationConflict()
+        }
+        bound = current
+        return okay()
+      }
+      try {
+        await credentials.set(id, receipt)
+        if (robot.id !== id) await credentials.set(robot.id, receipt)
+      } catch {
+        throw new ReceiptStorageError()
+      }
+      bound = store.provisionRobot(robot, account, session, receipt.scanner)
+      if (robot.id !== id) {
+        await credentials.delete(id).catch(() => { console.error('临时扫码凭据清理失败') })
+      }
+      if (state === 'running') {
+        await channels.get(robot.id)?.disconnect()
+        await connectRobot(robot)
+      }
+      return okay()
+    })
+    return bound!
   }
 
   async function connectRobot(robot: Robot) {
@@ -118,7 +217,18 @@ export function createRuntime({ store, credentials, agent, openWeb, channel = cr
     }
     const session = (await agent.listSessions()).find(row => row.sessionId === input.session.sessionId && row.agent === input.session.agent)
     if (!session) return errorResponse('not_found', '会话当前无法续接，请刷新列表后选择空闲会话')
-    return okay(store.bind(input.chat, { agent: session.agent, sessionId: session.sessionId, cwd: session.cwd }, senders))
+    return serialize(async () => {
+      const reserved = store.pendingRegistrationId(session)
+      if (provisioning?.hasWork(session) || (reserved && await credentials.get(reserved))) {
+        return errorResponse('provisioning_pending', '该会话正在扫码接入，请先取消扫码或完成保存')
+      }
+      try {
+        return okay(store.bind(input.chat, { agent: session.agent, sessionId: session.sessionId, cwd: session.cwd }, senders))
+      } catch (error) {
+        if (error instanceof BindingConflictError) return errorResponse('binding_conflict', error.message)
+        throw error
+      }
+    })
   }
 
   async function stop() {
@@ -139,6 +249,38 @@ export function createRuntime({ store, credentials, agent, openWeb, channel = cr
       case 'listBindings': return okay(store.listBindings())
       case 'listSessions':
         return agent.listSessions().then(okay, () => errorResponse('codex_unavailable', '无法列出 Codex 会话，请确认本机已安装并登录 Codex'))
+      case 'listWorkspaceSessions':
+        return okay(request.agent === 'codex' ? await listWorkspaceSessions() : { unavailable: true, items: [] })
+      case 'getSessionWorkspace':
+        return okay(await getSessionWorkspace(request.key))
+      case 'startProvisioning': {
+        if (!provisioning) return errorResponse('unavailable', '钉钉扫码接入不可用')
+        if (store.getSessionBinding(request.key)) return errorResponse('binding_conflict', '该会话已有绑定')
+        const session = (await readWorkspaceSessions())?.find(item => item.agent === request.key.agent
+          && item.sessionId === request.key.sessionId)
+        if (!session) return errorResponse('not_found', '该会话当前不可用')
+        return serialize(async () => {
+          if (store.getSessionBinding(request.key)) return errorResponse('binding_conflict', '该会话已有绑定')
+          try {
+            const id = store.reserveRegistration(request.key)
+            const retained = await credentials.get(id)
+            return okay(await provisioning.start(
+              { agent: session.agent, sessionId: session.sessionId, cwd: session.cwd }, id, retained ?? undefined,
+            ))
+          } catch {
+            return errorResponse('provisioning_unavailable', '无法启动钉钉扫码，请检查网络与系统凭据库后重试')
+          }
+        })
+      }
+      case 'provisioningStatus':
+      case 'cancelProvisioning': {
+        const attempt = request.command === 'provisioningStatus' ? provisioning?.status(request.id) : provisioning?.cancel(request.id)
+        return attempt ? okay(attempt) : errorResponse('not_found', '扫码任务已结束，请重新选择渠道')
+      }
+      case 'listRobotMessages': {
+        const binding = store.getSessionBinding(request.key)
+        return okay(binding ? { bindingId: binding.id, ...store.listRobotMessages(binding.id, request.before) } : { items: [] })
+      }
       case 'bind': return bind(request.binding)
       case 'unbind': store.unbind(request.chat); return okay()
       case 'testRobot': return serialize(() => testRobot(request.robot))
@@ -161,5 +303,11 @@ export function createRuntime({ store, credentials, agent, openWeb, channel = cr
       }
     }
   }
-  return { handle, stop: () => serialize(stop) }
+  return {
+    handle,
+    async stop() {
+      await provisioning?.close()
+      return serialize(stop)
+    },
+  }
 }

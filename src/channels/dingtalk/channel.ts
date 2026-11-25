@@ -65,9 +65,9 @@ export function createDingTalkChannel(
   }
 
   async function sendChunk(target: ReplyTarget, content: string, isCurrent: () => boolean) {
-    if (!isCurrent()) return
+    if (!isCurrent()) return false
     const authorization = await accessToken()
-    if (!isCurrent()) return
+    if (!isCurrent()) return false
     const group = target.type === 'group'
     const result = await post(group ? '/v1.0/robot/groupMessages/send' : '/v1.0/robot/oToMessages/batchSend', {
       robotCode: target.robotCode ?? config.appKey,
@@ -80,6 +80,7 @@ export function createDingTalkChannel(
       || (Array.isArray(result.flowControlledStaffIdList) && result.flowControlledStaffIdList.length)) {
       throw new Error('钉钉未确认消息提交')
     }
+    return true
   }
 
   return {
@@ -111,20 +112,24 @@ export function createDingTalkChannel(
       client = undefined
       stream?.disconnect()
     },
-    async sendText(target, text, isCurrent = () => true) {
+    async sendText(target, text, isCurrent = () => true, onSent) {
       let chunk = ''
       let bytes = 0
+      let part = 0
+      async function send() {
+        if (await sendChunk(target, chunk, isCurrent)) onSent?.(part++, chunk, Date.now())
+      }
       for (const character of text) {
         const length = Buffer.byteLength(character)
         if (bytes + length > 3000) {
-          await sendChunk(target, chunk, isCurrent)
+          await send()
           chunk = ''
           bytes = 0
         }
         chunk += character
         bytes += length
       }
-      if (chunk) await sendChunk(target, chunk, isCurrent)
+      if (chunk) await send()
     },
   }
 }

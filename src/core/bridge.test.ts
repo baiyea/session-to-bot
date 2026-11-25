@@ -28,8 +28,28 @@ describe('message bridge', () => {
     await Promise.all([bridge.accept(message('one')), bridge.accept(message('one'))])
     await bridge.idle()
     expect(continueSession).toHaveBeenCalledTimes(1)
-    expect(sendText).toHaveBeenCalledWith('robot', { type: 'group', id: 'group' }, 'reply', expect.any(Function))
+    expect(sendText).toHaveBeenCalledWith('robot', { type: 'group', id: 'group' }, 'reply', expect.any(Function), expect.any(Function))
     store.close()
+  })
+
+  it('reports a competing writer to the original chat without changing its binding', async () => {
+    const { store, bridge, continueSession, sendText } = fixture()
+    try {
+      const binding = store.bind(chat, session, ['owner'])
+      continueSession.mockResolvedValue({ kind: 'session_in_use' })
+      bridge.start()
+      await bridge.accept(message('writer-in-use'))
+      await bridge.idle()
+      expect(sendText).toHaveBeenCalledWith(
+        chat.robotId, { type: 'group', id: chat.chatId },
+        expect.stringContaining('释放该会话后重新发送'), expect.any(Function), expect.any(Function),
+      )
+      expect(store.deliveryStatus(chat.robotId, 'writer-in-use')).toBe('session_in_use')
+      expect(store.getBinding(chat)).toEqual(binding)
+    } finally {
+      await bridge.stop()
+      store.close()
+    }
   })
 
   it('serializes_same_session and rejects_unapproved_sender', async () => {
@@ -89,6 +109,7 @@ describe('message bridge', () => {
     const { store, bridge, continueSession, sendText } = fixture()
     store.bind(chat, session, ['owner'])
     continueSession.mockImplementation(async () => {
+      store.unbind(chat)
       store.bind(chat, { ...session, sessionId: 'new' }, ['owner'])
       return { kind: 'completed', text: 'private result' }
     })
@@ -112,5 +133,50 @@ describe('message bridge', () => {
     expect(continueSession.mock.calls.map(call => call[1])).toEqual(['queued'])
     expect(store.deliveryStatus(chat.robotId, 'unknown')).toBe('uncertain')
     store.close()
+  })
+
+  it('archives confirmed chunks even if a later send fails', async () => {
+    const store = openStore(':memory:')
+    store.bind(chat, session, ['owner'])
+    const bridge = createBridge({
+      store,
+      agent: { listSessions: async () => [], continueSession: async () => ({ kind: 'completed', text: 'full reply' }) },
+      async sendText(_robot, _target, _text, _current, onSent) {
+        onSent(0, 'confirmed chunk', Date.now())
+        throw new Error('next chunk failed')
+      },
+    })
+    try {
+      bridge.start()
+      await bridge.accept(message('question'))
+      await bridge.idle()
+      const archived = store.listRobotMessages(store.getSessionBinding(session)!.id).items
+      expect(archived.map(item => [item.direction, item.text])).toEqual([
+        ['out', 'confirmed chunk'], ['in', 'question'],
+      ])
+      expect(store.lastDelivery()?.status).toBe('reply_failed')
+    } finally { await bridge.stop(); store.close() }
+  })
+
+  it('marks a confirmed send with a failed archive as uncertain and does not replay it', async () => {
+    const store = openStore(':memory:')
+    store.bind(chat, session, ['owner'])
+    const continueSession = vi.fn(async (): Promise<TurnResult> => ({ kind: 'completed', text: 'reply' }))
+    const archive = vi.spyOn(store, 'recordSent').mockImplementation(() => { throw new Error('disk full') })
+    const bridge = createBridge({
+      store, agent: { listSessions: async () => [], continueSession },
+      async sendText(_robot, _target, text, _current, onSent) { onSent(0, text, Date.now()) },
+    })
+    try {
+      bridge.start()
+      await bridge.accept(message('question'))
+      await bridge.idle()
+      expect(store.deliveryStatus(chat.robotId, 'question')).toBe('uncertain')
+      await bridge.stop()
+      store.recoverInterrupted()
+      bridge.start()
+      await bridge.idle()
+      expect(continueSession).toHaveBeenCalledOnce()
+    } finally { archive.mockRestore(); await bridge.stop(); store.close() }
   })
 })

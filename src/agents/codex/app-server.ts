@@ -4,6 +4,8 @@ import { createInterface } from 'node:readline'
 type RpcId = string | number
 type JsonObject = Record<string, unknown>
 
+export class CodexActiveWriterError extends Error {}
+
 export interface Rpc {
   request(method: string, params: JsonObject): Promise<unknown>
   notify(method: string, params?: JsonObject): void
@@ -58,8 +60,12 @@ export function openAppServer(executable: string): Rpc {
     } else if ((typeof id === 'string' || typeof id === 'number') && pending.has(id)) {
       const reply = pending.get(id)!
       pending.delete(id)
-      if (message.error) reply.reject(new Error('Codex App Server 拒绝请求'))
-      else reply.resolve(message.result)
+      const error = message.error as { code?: unknown; message?: unknown } | undefined
+      if (error) {
+        const activeWriter = error.code === -32600 && typeof error.message === 'string'
+          && error.message.includes('already has an active writer')
+        reply.reject(activeWriter ? new CodexActiveWriterError('Codex 会话已有写入进程') : new Error('Codex App Server 拒绝请求'))
+      } else reply.resolve(message.result)
     }
   })
 

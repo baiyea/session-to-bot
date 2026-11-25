@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Socket } from 'node:net'
-import type { BindInput, ChatRef } from './contracts.js'
+import type { BindInput, ChatRef, RobotMessageCursor, SessionKey, WorkspacePlatform } from './contracts.js'
 
 export type RobotInput = { id?: string; name: string; appKey: string; appSecret: string }
 export type ControlRequest =
@@ -11,6 +11,11 @@ export type ControlRequest =
   | { command: 'testRobot' | 'saveRobot'; robot: RobotInput }
   | { command: 'bind'; binding: BindInput }
   | { command: 'unbind'; chat: ChatRef }
+  | { command: 'listWorkspaceSessions'; agent: WorkspacePlatform }
+  | { command: 'getSessionWorkspace'; key: SessionKey }
+  | { command: 'listRobotMessages'; key: SessionKey; before?: RobotMessageCursor }
+  | { command: 'startProvisioning'; channel: 'dingtalk'; key: SessionKey }
+  | { command: 'provisioningStatus' | 'cancelProvisioning'; id: string }
 
 export type ControlResponse = { ok: true; data?: unknown } | { ok: false; code: string; message: string }
 export type ControlHandler = (request: ControlRequest) => Promise<ControlResponse>
@@ -68,11 +73,42 @@ function chatRef(value: unknown): value is ChatRef {
   return Boolean(chat && nonempty(chat.robotId) && nonempty(chat.chatId))
 }
 
+function sessionKey(value: unknown): SessionKey | undefined {
+  const key = record(value)
+  if (key?.agent === 'codex' && nonempty(key.sessionId)) return { agent: key.agent, sessionId: key.sessionId }
+}
+
+function historyCursor(value: unknown): RobotMessageCursor | undefined {
+  const cursor = record(value)
+  if (typeof cursor?.occurredAt === 'number' && Number.isSafeInteger(cursor.occurredAt) && cursor.occurredAt >= 0
+    && typeof cursor.id === 'number' && Number.isSafeInteger(cursor.id) && cursor.id > 0) {
+    return { occurredAt: cursor.occurredAt, id: cursor.id }
+  }
+}
+
 export function parseControlRequest(payload: unknown): ControlRequest | undefined {
   const body = record(payload)
   if (!body || typeof body.command !== 'string') return
   const command = body.command
   if (noPayload.has(command)) return { command } as ControlRequest
+  if (command === 'listWorkspaceSessions' && (body.agent === 'codex' || body.agent === 'claude')) {
+    return { command, agent: body.agent }
+  }
+  if (command === 'startProvisioning' && body.channel === 'dingtalk') {
+    const key = sessionKey(body.key)
+    if (key) return { command, key, channel: body.channel }
+  }
+  if ((command === 'provisioningStatus' || command === 'cancelProvisioning') && nonempty(body.id, 64)) {
+    return { command, id: body.id }
+  }
+  if (command === 'getSessionWorkspace' || command === 'listRobotMessages') {
+    const key = sessionKey(body.key)
+    if (!key) return
+    if (command === 'getSessionWorkspace' || body.before === undefined) return { command, key }
+    const before = historyCursor(body.before)
+    if (before) return { command, key, before }
+    return
+  }
   if (command === 'unbind' && chatRef(body.chat)) return { command, chat: body.chat }
   if (command === 'testRobot' || command === 'saveRobot') {
     const robot = record(body.robot)

@@ -5,9 +5,21 @@ import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
 import { controlPaths, startControlServer } from './control.js'
 import { requestControl } from './control-client.js'
+import { parseControlRequest } from './control-protocol.js'
 
 let cleanup: (() => Promise<void>) | undefined
 afterEach(async () => { await cleanup?.(); cleanup = undefined })
+
+it('validates workspace platforms and history cursors at the control boundary', () => {
+  const key = { agent: 'codex', sessionId: 'existing' }
+  const request = { command: 'listRobotMessages', key, before: { occurredAt: 100, id: 1 } }
+  expect(parseControlRequest(request)).toEqual(request)
+  expect(parseControlRequest({ ...request, key: { ...key, agent: 'other' } })).toBeUndefined()
+  expect(parseControlRequest({ ...request, before: { occurredAt: 100, id: -1 } })).toBeUndefined()
+  expect(parseControlRequest({ ...request, before: null })).toBeUndefined()
+  expect(parseControlRequest({ command: 'listWorkspaceSessions', agent: 'claude' }))
+    .toEqual({ command: 'listWorkspaceSessions', agent: 'claude' })
+})
 
 describe('local control', () => {
   it('concurrent_launch_uses_one_service and preserves management after stop', async () => {

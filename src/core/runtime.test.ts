@@ -2,6 +2,209 @@ import { createHash } from 'node:crypto'
 import { expect, it, vi } from 'vitest'
 import { createRuntime } from './runtime.js'
 import { openStore } from './store.js'
+import type { ProvisioningInvitation, SessionSummary } from './contracts.js'
+
+const workspaceSession: SessionSummary = { agent: 'codex', sessionId: 'existing', cwd: '/work', title: '检查发布' }
+
+function workspaceRuntime(store: ReturnType<typeof openStore>, listSessions = async () => [workspaceSession]) {
+  return createRuntime({
+    store, agent: { listSessions, continueSession: async () => ({ kind: 'failed' }) },
+    credentials: { get: async () => null, set: async () => {}, delete: async () => {} },
+    openWeb: async () => new URL('http://127.0.0.1'),
+  })
+}
+
+it('shows a binding if its agent is unavailable and reports robot status independently', async () => {
+  const store = openStore(':memory:')
+  try {
+    store.addRobot({ id: 'robot', name: '检查助手' }, 'account')
+    store.bindSession('robot', workspaceSession)
+    const runtime = workspaceRuntime(store, async () => { throw new Error('offline') })
+    await expect(runtime.handle({ command: 'listWorkspaceSessions', agent: 'codex' }))
+      .resolves.toMatchObject({ ok: true, data: { unavailable: true, items: [
+        { sessionId: 'existing', binding: { robotName: '检查助手' } },
+      ] } })
+    await expect(runtime.handle({ command: 'getSessionWorkspace', key: workspaceSession }))
+      .resolves.toMatchObject({ ok: true, data: { agentStatus: 'unavailable', binding: { status: 'stopped' } } })
+  } finally { store.close() }
+})
+
+it('returns only the active binding history through the control API', async () => {
+  const store = openStore(':memory:')
+  try {
+    const chat = { robotId: 'robot', chatId: 'chat' }
+    const incoming = (text: string) => ({
+      chat, chatName: '单聊', senderId: 'owner', senderName: 'Owner', messageId: text, text,
+      replyTarget: { type: 'direct' as const, id: 'owner' },
+    })
+    store.bind(chat, workspaceSession, ['owner'])
+    store.accept(incoming('old'))
+    store.unbind(chat)
+    const runtime = workspaceRuntime(store)
+    await expect(runtime.handle({ command: 'listRobotMessages', key: workspaceSession }))
+      .resolves.toMatchObject({ ok: true, data: { items: [] } })
+    store.bind(chat, workspaceSession, ['owner'])
+    store.accept(incoming('recent'))
+    await expect(runtime.handle({ command: 'listRobotMessages', key: workspaceSession }))
+      .resolves.toMatchObject({ ok: true, data: {
+        bindingId: store.getSessionBinding(workspaceSession)!.id,
+        items: [expect.objectContaining({ text: 'recent' })],
+      } })
+  } finally { store.close() }
+})
+
+it('keeps the title and busy status of an active Codex session', async () => {
+  const store = openStore(':memory:')
+  try {
+    const active = { ...workspaceSession, availability: 'busy' as const }
+    const runtime = workspaceRuntime(store, async () => [active])
+    await expect(runtime.handle({ command: 'listWorkspaceSessions', agent: 'codex' }))
+      .resolves.toMatchObject({ ok: true, data: { items: [{ title: active.title }] } })
+    await expect(runtime.handle({ command: 'getSessionWorkspace', key: active }))
+      .resolves.toMatchObject({ ok: true, data: { agentStatus: 'busy' } })
+  } finally { store.close() }
+})
+
+it('stores DingTalk credentials separately and resumes the pending task only on its original session', async () => {
+  const store = openStore(':memory:')
+  let confirm!: (receipt: { appKey: string; appSecret: string }) => void
+  const receipt = new Promise<{ appKey: string; appSecret: string }>(resolve => { confirm = resolve })
+  const set = vi.fn(async () => {})
+  const runtime = createRuntime({
+    store, credentials: { get: async () => null, set, delete: async () => {} },
+    agent: { listSessions: async () => [workspaceSession], continueSession: async () => ({ kind: 'failed' }) },
+    openWeb: async () => new URL('http://127.0.0.1'),
+    provisioner: {
+      begin: async () => ({
+        verificationUrl: 'https://open-dev.dingtalk.com/openapp/registration/openClaw',
+        expiresAt: Date.now() + 30_000, deviceCode: 'private device', intervalMs: 2_000,
+      }),
+      waitForRobot: () => receipt,
+    },
+  })
+  try {
+    const key = { agent: workspaceSession.agent, sessionId: workspaceSession.sessionId }
+    const response = await runtime.handle({ command: 'startProvisioning', channel: 'dingtalk', key })
+    expect(response.ok).toBe(true)
+    if (!response.ok) throw new Error(response.message)
+    const invitation = response.data as ProvisioningInvitation
+    await expect(runtime.handle({ command: 'getSessionWorkspace', key }))
+      .resolves.toMatchObject({ ok: true, data: { provisioning: { id: invitation.id } } })
+    confirm({ appKey: 'private-app', appSecret: 'credential-only' })
+    await vi.waitFor(async () => {
+      const status = await runtime.handle({ command: 'provisioningStatus', id: invitation.id })
+      expect(status).toMatchObject({ ok: true, data: { state: 'bound', binding: { session: key } } })
+      expect(JSON.stringify(status)).not.toContain('credential-only')
+    })
+    const stored = store.getSessionBinding(key)!
+    expect(set).toHaveBeenCalledWith(stored.robotId, { appKey: 'private-app', appSecret: 'credential-only' })
+    await expect(runtime.handle({ command: 'getSessionWorkspace', key }))
+      .resolves.toMatchObject({ ok: true, data: { binding: { id: stored.id, awaitingAuthorization: true } } })
+    await expect(runtime.handle({ command: 'startProvisioning', channel: 'dingtalk', key }))
+      .resolves.toMatchObject({ ok: false, code: 'binding_conflict' })
+  } finally { confirm({ appKey: 'private-app', appSecret: 'credential-only' }); await runtime.stop(); store.close() }
+})
+
+it.each([false, true])('recovers a confirmed robot after daemon restart (already configured: %s)', async alreadyConfigured => {
+  const store = openStore(':memory:')
+  const robot = { id: 'manual-robot', name: 'Manual robot' }
+  const chat = { robotId: robot.id, chatId: 'direct' }
+  store.addRobot(robot, 'manual-account')
+  store.accept({
+    chat, chatName: 'Direct', senderId: 'owner', senderName: 'Owner', messageId: 'discovery',
+    text: 'discover', replyTarget: { type: 'direct', id: 'owner' },
+  })
+  let confirm!: (receipt: { appKey: string; appSecret: string }) => void
+  const waitForRobot = new Promise<{ appKey: string; appSecret: string }>(resolve => { confirm = resolve })
+  const entries = new Map<string, { appKey: string; appSecret: string }>()
+  if (alreadyConfigured) {
+    store.addRobot({ id: 'existing-scan-robot', name: 'Existing robot' }, createHash('sha256').update('new-app').digest('hex'))
+    entries.set('existing-scan-robot', { appKey: 'new-app', appSecret: 'old-secret' })
+  }
+  const begin = vi.fn(async () => ({
+    verificationUrl: 'https://open-dev.dingtalk.com/openapp/registration/openClaw',
+    expiresAt: Date.now() + 30_000, deviceCode: 'device', intervalMs: 2_000,
+  }))
+  const options: Parameters<typeof createRuntime>[0] = {
+    store,
+    credentials: {
+      get: async id => entries.get(id) ?? null,
+      set: async (id, secret) => { entries.set(id, secret) },
+      delete: async id => { entries.delete(id) },
+    },
+    agent: { listSessions: async () => [workspaceSession], continueSession: async () => ({ kind: 'failed' }) },
+    openWeb: async () => new URL('http://127.0.0.1'),
+    provisioner: { begin, waitForRobot: () => waitForRobot },
+  }
+  let runtime = createRuntime(options)
+  const key = { agent: workspaceSession.agent, sessionId: workspaceSession.sessionId }
+  const start = { command: 'startProvisioning', channel: 'dingtalk', key } as const
+  try {
+    const write = vi.spyOn(store, 'provisionRobot').mockImplementationOnce(() => { throw new Error('disk unavailable') })
+    const response = await runtime.handle(start)
+    if (!response.ok) throw new Error(response.message)
+    const { id } = response.data as ProvisioningInvitation
+    await expect(runtime.handle({ command: 'bind', binding: { chat, session: key, allowedSenderIds: [] } }))
+      .resolves.toMatchObject({ ok: false, code: 'provisioning_pending' })
+    confirm({ appKey: 'new-app', appSecret: 'new-secret' })
+    await vi.waitFor(async () => {
+      expect(await runtime.handle({ command: 'provisioningStatus', id }))
+        .toMatchObject({ ok: true, data: { state: 'failed', retryable: true } })
+    })
+    await runtime.stop()
+    runtime = createRuntime(options)
+    const resumed = await runtime.handle(start)
+    if (!resumed.ok) throw new Error(resumed.message)
+    await vi.waitFor(() => expect(store.getSessionBinding(key)).toBeDefined())
+    const bound = store.getSessionBinding(key)!
+    if (alreadyConfigured) expect(bound.robotId).toBe('existing-scan-robot')
+    expect(store.pendingRegistrationId(key)).toBeUndefined()
+    expect(entries.get(bound.robotId)).toEqual({ appKey: 'new-app', appSecret: 'new-secret' })
+    expect(begin).toHaveBeenCalledOnce()
+    expect(entries.size).toBe(1)
+    expect(write).toHaveBeenCalledTimes(2)
+  } finally { confirm({ appKey: 'new-app', appSecret: 'new-secret' }); await runtime.stop(); store.close() }
+})
+
+it('allows a fresh scan after an occupied robot is selected without disturbing its existing binding', async () => {
+  const store = openStore(':memory:')
+  const occupied = { ...workspaceSession, sessionId: 'occupied' }
+  const bot = { id: 'occupied-robot', name: 'Existing robot' }
+  store.addRobot(bot, createHash('sha256').update('occupied-app').digest('hex'))
+  store.bindSession(bot.id, occupied)
+  const original = store.getRobotBinding(bot.id)
+  const waitForRobot = vi.fn()
+    .mockResolvedValueOnce({ appKey: 'occupied-app', appSecret: 'occupied-secret' })
+    .mockResolvedValueOnce({ appKey: 'new-app', appSecret: 'new-secret' })
+  const runtime = createRuntime({
+    store, credentials: { get: async () => null, set: async () => {}, delete: async () => {} },
+    agent: { listSessions: async () => [workspaceSession, occupied], continueSession: async () => ({ kind: 'failed' }) },
+    openWeb: async () => new URL('http://127.0.0.1'),
+    provisioner: {
+      begin: async () => ({
+        verificationUrl: 'https://open-dev.dingtalk.com/openapp/registration/openClaw',
+        expiresAt: Date.now() + 30_000, deviceCode: 'device', intervalMs: 2_000,
+      }),
+      waitForRobot,
+    },
+  })
+  const start = { command: 'startProvisioning', channel: 'dingtalk', key: workspaceSession } as const
+  try {
+    const first = await runtime.handle(start)
+    if (!first.ok) throw new Error(first.message)
+    const invitation = first.data as ProvisioningInvitation
+    await vi.waitFor(async () => {
+      expect(await runtime.handle({ command: 'provisioningStatus', id: invitation.id }))
+        .toMatchObject({ ok: true, data: { state: 'failed', retryable: false } })
+    })
+    const second = await runtime.handle(start)
+    if (!second.ok) throw new Error(second.message)
+    expect((second.data as ProvisioningInvitation).id).not.toBe(invitation.id)
+    await vi.waitFor(() => expect(store.getSessionBinding(workspaceSession)).toBeDefined())
+    expect(store.getRobotBinding(bot.id)).toEqual(original)
+    expect(waitForRobot).toHaveBeenCalledTimes(2)
+  } finally { await runtime.stop(); store.close() }
+})
 
 it('preserves a robot identity while permitting secret rotation', async () => {
   const store = openStore(':memory:')

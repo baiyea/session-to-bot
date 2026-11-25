@@ -1,51 +1,81 @@
 import { join } from 'node:path'
 import { createCodexAgent } from '../agents/codex/agent.js'
+import { createDingTalkProvisioner } from '../channels/dingtalk/provisioning.js'
 import { codexExecutable } from '../agents/codex/executable.js'
 import { controlPaths, startControlServer } from './control.js'
 import { credentialStore } from './credentials.js'
 import { createRuntime } from './runtime.js'
-import { openStore } from './store.js'
+import { BindingConflictError, openStore } from './store.js'
 import { createAdminWeb } from './web-server.js'
-import { errorResponse } from './control-protocol.js'
+import { errorResponse, type ControlResponse } from './control-protocol.js'
 
-async function main() {
-  const paths = controlPaths()
+export async function startDaemon(paths = controlPaths()) {
   let runtime: ReturnType<typeof createRuntime> | undefined
-  let shutdown: (() => void) | undefined
+  let startupFailure: ControlResponse | undefined
+  let closeRuntime = async () => {}
   let closing = false
   const server = await startControlServer(async request => {
     if (closing) return errorResponse('unavailable', '后台正在退出')
-    if (!runtime) return errorResponse('starting', '后台正在启动')
     if (request.command === 'shutdown') {
       closing = true
-      const response = await runtime.stop()
-      setImmediate(() => { void shutdown?.() })
-      return response
+      const response = await runtime?.stop()
+      setImmediate(() => { void shutdown() })
+      return response ?? { ok: true }
     }
-    return runtime.handle(request)
+    return startupFailure ?? runtime?.handle(request) ?? errorResponse('starting', '后台正在启动')
   }, paths)
-  const store = openStore(join(paths.directory, 'bridge.sqlite'))
-  store.recoverInterrupted()
-  const web = createAdminWeb()
-  runtime = createRuntime({
-    store, credentials: credentialStore(), agent: createCodexAgent(codexExecutable()),
-    openWeb: web.open,
-  })
-  shutdown = async () => {
-    await Promise.all([server.close(), web.close()])
-    store.close()
+
+  function onSignal() {
+    if (closing) return
+    closing = true
+    void Promise.resolve(runtime?.stop()).finally(shutdown)
   }
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(signal, () => {
-      if (closing) return
-      closing = true
-      void runtime?.stop().finally(() => shutdown?.())
+
+  async function shutdown() {
+    process.off('SIGINT', onSignal)
+    process.off('SIGTERM', onSignal)
+    await Promise.all([server.close(), closeRuntime()])
+  }
+
+  process.once('SIGINT', onSignal)
+  process.once('SIGTERM', onSignal)
+
+  try {
+    const store = openStore(join(paths.directory, 'bridge.sqlite'))
+    const web = createAdminWeb()
+    let cleanup: NodeJS.Timeout | undefined
+    closeRuntime = async () => {
+      clearInterval(cleanup)
+      await web.close()
+      store.close()
+    }
+    store.recoverInterrupted()
+    store.purgeExpiredMessages(Date.now())
+    cleanup = setInterval(() => {
+      try {
+        store.purgeExpiredMessages(Date.now())
+      } catch {
+        console.error('机器人消息清理失败')
+      }
+    }, 60 * 60 * 1000).unref()
+    runtime = createRuntime({
+      store, credentials: credentialStore(), agent: createCodexAgent(codexExecutable()),
+      openWeb: web.open, provisioner: createDingTalkProvisioner(),
     })
+  } catch (error) {
+    if (error instanceof BindingConflictError) {
+      startupFailure = errorResponse('binding_conflict', error.message)
+      return
+    }
+    await shutdown()
+    throw error
   }
 }
 
-void main().catch(error => {
-  const unavailable = (error as NodeJS.ErrnoException).code === 'EADDRINUSE'
-  if (!unavailable) console.error('桥接后台启动失败')
-  process.exit(unavailable ? 0 : 1)
-})
+if (import.meta.main) {
+  void startDaemon().catch(error => {
+    const unavailable = (error as NodeJS.ErrnoException).code === 'EADDRINUSE'
+    if (!unavailable) console.error('桥接后台启动失败')
+    process.exit(unavailable ? 0 : 1)
+  })
+}
