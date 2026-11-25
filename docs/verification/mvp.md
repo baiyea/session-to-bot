@@ -18,6 +18,8 @@
 
 ## 产物
 
+以下摘要对应首版验收时的构建。后续 macOS 重打产物见 [会话管理验收记录](session-workspace.md#2026-11-25--macos-安装包复验)。
+
 - `session-to-bot-0.1.0-darwin-arm64.dmg` · SHA-256 `5d486b711321193840c8bd256e44c181eed82115ebde28a725e0555e2644a27c`
 - `session-to-bot-0.1.0-win32-x64.zip` · SHA-256 `94578f9e122d9d7b3c141a72ceaa1289f5631023a88429b320cfdf1c9d11e087`
 
