@@ -6,6 +6,10 @@ type JsonObject = Record<string, unknown>
 
 export class CodexActiveWriterError extends Error {}
 
+export class CodexRpcResponseError extends Error {
+  constructor(readonly code: number | undefined) { super('Codex App Server 拒绝请求') }
+}
+
 export interface Rpc {
   request(method: string, params: JsonObject): Promise<unknown>
   notify(method: string, params?: JsonObject): void
@@ -64,7 +68,8 @@ export function openAppServer(executable: string): Rpc {
       if (error) {
         const activeWriter = error.code === -32600 && typeof error.message === 'string'
           && error.message.includes('already has an active writer')
-        reply.reject(activeWriter ? new CodexActiveWriterError('Codex 会话已有写入进程') : new Error('Codex App Server 拒绝请求'))
+        reply.reject(activeWriter ? new CodexActiveWriterError('Codex 会话已有写入进程')
+          : new CodexRpcResponseError(typeof error.code === 'number' ? error.code : undefined))
       } else reply.resolve(message.result)
     }
   })

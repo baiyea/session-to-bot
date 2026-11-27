@@ -19,7 +19,7 @@ Session to Bot 是运行在桌面上的钉钉与 Codex 会话桥接应用。后�
 | --- | --- |
 | [src/core](src/core) | `main.ts` 装配后台，`runtime.ts` 处理管理命令和渠道生命周期，`bridge.ts` 调度消息，`store.ts` 管理 SQLite。共享契约在 `contracts.ts`，控制协议在 `control-protocol.ts`。 |
 | [src/channels](src/channels) | `dingtalk/stream.ts` 建立 Stream 连接，`event.ts` 将钉钉事件转为通用消息，`channel.ts` 管理确认、重连和回复。渠道通过 `ChannelAdapter` 接入后台。 |
-| [src/agents](src/agents) | `codex/executable.ts` 查找本机 Codex，`app-server.ts` 收发 JSON-RPC，`agent.ts` 实现 `AgentAdapter`，查找并续接原会话 ID。 |
+| [src/agents](src/agents) | `codex/executable.ts` 查找本机 Codex，`app-server.ts` 收发 JSON-RPC，`agent.ts` 直接续接原会话。桌面共享由 `desktop-readiness.ts` 核验桌面后台和权限，`desktop-queue.ts` 提交队列并按消息 ID 查回结果。 |
 | [src/tray](src/tray) | `launch.cts` 是打包入口，`main.ts` 处理托盘事件，`menu.ts` 生成状态菜单，`browser.ts` 调用系统默认浏览器。 |
 | [src/cli](src/cli) | `main.ts` 提供启停、状态查询、绑定和解绑。和托盘、管理页共用 `requestControl`。 |
 | [src/web](src/web) | `app/page.tsx` 是管理界面，`app/api` 负责引导登录、就绪检查和转发管理命令，`admin-session.ts` 管理浏览器会话和 CSRF。后台的 `core/web-server.ts` 管理 Web 子进程。 |
@@ -77,7 +77,7 @@ flowchart TD
     Current -->|"是"| Reply["发回原钉钉聊天并记录结果"]
 ```
 
-同一会话串行处理消息。钉钉通过 Stream 送达的文本沿用机器人在钉钉侧的可用范围。SQLite 用机器人和消息 ID 去重。后台重启时，仍在队列中的任务可继续处理，已开始且结果未知的任务标为 `uncertain`。Codex 要求本机审批时，适配器结束该轮并向原聊天提示。
+同一会话串行处理消息。钉钉通过 Stream 送达的文本沿用机器人在钉钉侧的可用范围。SQLite 用机器人和消息 ID 去重。后台重启时，仍在队列中的任务可继续处理，已开始且结果未知的直接续接任务标为 `uncertain`。共享执行由持锁的桌面后台接手，桥接在 SQLite 保留消息关联 ID，恢复后据此查回轮次。 [桌面共享流程](docs/superpowers/specs/2026-11-25-codex-desktop-shared-queue-design.md)
 
 ## 开发与验证
 

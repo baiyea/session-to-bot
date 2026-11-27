@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import { CommanderError, Command } from 'commander'
+import { CommanderError, Command, Option } from 'commander'
 import { requestControl } from '../core/control-client.js'
 import { ensureDaemon } from '../core/daemon-client.js'
 import type { ControlRequest, ControlResponse } from '../core/control-protocol.js'
-import type { BridgeStatus } from '../core/contracts.js'
+import type { BridgeStatus, ExecutionMode, SessionBinding } from '../core/contracts.js'
 
 type CliOptions = {
   request?: (request: ControlRequest) => Promise<ControlResponse>
@@ -49,6 +49,20 @@ export function createProgram({ request = requestControl, launch = ensureDaemon,
   program.command('unbind').description('解除机器人与会话的绑定')
     .requiredOption('--robot <id>').action(async options => {
       await result(await request({ command: 'unbind', robotId: options.robot }))
+    })
+  program.command('execution-mode').description('查看或切换绑定的执行方式')
+    .requiredOption('--robot <id>')
+    .addOption(new Option('--mode <mode>').choices(['direct', 'desktop-queue']))
+    .option('--accept-shared-context', '确认机器人可用范围内的成员可以共享会话上下文')
+    .action(async ({ robot, mode, acceptSharedContext }: { robot: string; mode?: ExecutionMode; acceptSharedContext?: boolean }) => {
+      if (mode === 'desktop-queue' && !acceptSharedContext) throw new Error('请使用 --accept-shared-context 确认共享范围。')
+      const response = await request({ command: 'listBindings' })
+      if (!response.ok) return result(response)
+      const binding = (response.data as SessionBinding[]).find(entry => entry.robotId === robot)
+      if (!binding) throw new Error('机器人尚未绑定会话。')
+      if (!mode) return result(await request({ command: 'getSessionWorkspace', key: binding.session }), true)
+      await result(await request({ command: 'setExecutionMode', robotId: robot, bindingId: binding.id,
+        expectedRevision: binding.executionRevision, mode, ...(acceptSharedContext ? { acceptSharedContext: true } : {}) }), true)
     })
   return program
 }

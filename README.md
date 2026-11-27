@@ -27,6 +27,18 @@
 
 ## 日常操作
 
+### 与 Codex Desktop 共用原会话
+
+在已绑定会话的详情中选择「启用桌面共享」。确认机器人可用范围内的成员可以共享原桌面会话和此前的钉钉消息后，保持原会话在 Codex Desktop 中打开。钉钉回复仍发回原单聊或原群聊。关闭共享可恢复原来由桥接续接的方式。
+
+共享执行目前只接受实测的 macOS Codex Desktop `26.1111.71025`。管理员需先部署项目专用的受管只读策略，并完全重启 Codex Desktop。源码构建后可用下列命令打印策略模板。请将工作目录替换为绑定会话的真实路径，由管理员审核并部署到 `/etc/codex/requirements.toml`。模板以该工作目录为唯一允许读取的项目，会约束同机加载此策略的 Codex 会话。
+
+```sh
+node --input-type=module -e "import { desktopQueuePolicy } from './dist/agents/codex/desktop-readiness.js'; console.log(desktopQueuePolicy('/absolute/project/path'))"
+```
+
+受管策略应由管理员持有，普通用户不可写。每次重启桌面后，在原会话完成一轮简短的桌面对话，桥接才能核对新后台的权限。只有确认共享队列已排空后才可移除策略。桥接报告结果未知时，先查看桌面原会话，避免重复执行。 [Codex CLI 队列文档](https://learn.chatgpt.com/docs/cli/reference#codex-queue)
+
 | 你想做什么 | 怎么操作 |
 | --- | --- |
 | 暂停钉钉收发 | 在托盘或管理页点「停止桥接」。配置和绑定会保留。 |
@@ -34,6 +46,6 @@
 | 让机器人停止触发 Codex | 在「机器人与会话绑定」中找到该机器人，点「解绑」。 |
 | 结束本机服务 | 在托盘点「退出」，托盘、桥接后台和管理页服务都会关闭。 |
 
-首版支持钉钉与 Codex 的文本收发。收到本机审批提示时，到电脑上的 Codex 处理。若空闲会话仍被 Codex Desktop 持有写锁，等桌面端释放写锁后再发一条消息。
+首版支持钉钉与 Codex 的文本收发。收到本机审批提示时，到电脑上的 Codex 处理。使用桥接续接时，若 Codex Desktop 持有会话写锁，等桌面端释放后再发一条消息。
 
 需要脚本控制或从源码构建时，参见 [开发者指南](AGENTS.md)。

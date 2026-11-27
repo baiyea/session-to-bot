@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createBridge } from './bridge.js'
 import { openStore } from './store.js'
-import type { InboundMessage, TurnResult } from './contracts.js'
+import type { DesktopQueueAdapter, InboundMessage, TurnResult } from './contracts.js'
 
 const chat = { robotId: 'robot', chatId: 'group' }
 const session = { agent: 'codex' as const, sessionId: 'work', cwd: process.cwd() }
@@ -17,6 +17,35 @@ function fixture(canDeliver?: (robotId: string) => boolean) {
   const bridge = createBridge({ store, agent: { listSessions: async () => [], continueSession }, sendText, canDeliver })
   return { store, bridge, continueSession, sendText }
 }
+
+it.each(['ready', 'policy_unverified'] as const)('checks the recovered original turn before replying to its group (%s)', async readiness => {
+  const store = openStore(':memory:')
+  const binding = store.bindSession(chat.robotId, session)
+  store.setExecutionMode(chat.robotId, binding.id, 0, 'desktop-queue')
+  store.accept(message('recover'))
+  const { id } = store.pendingFor(session.sessionId)!
+  store.beginSharedSubmission(id, 'client', Date.now()+5000)
+  store.recoverInterrupted()
+  const desktopQueue: DesktopQueueAdapter = {
+    check: vi.fn(async () => readiness), submit: vi.fn(async () => ({ kind: 'accepted', queueItemId: 'queue' } as const)),
+    observe: vi.fn(async () => ({ kind: 'completed', turnId: 'turn', text: 'shared reply' } as const)),
+    withdraw: async () => 'unconfirmed',
+  }
+  const sendText = vi.fn(async () => {})
+  const continueSession = vi.fn<() => Promise<TurnResult>>()
+  const bridge = createBridge({ store, agent: { listSessions: async () => [], continueSession }, desktopQueue, sendText })
+  try {
+    bridge.start()
+    await bridge.idle()
+    expect(desktopQueue.submit).not.toHaveBeenCalled()
+    expect(continueSession).not.toHaveBeenCalled()
+    expect(desktopQueue.observe).toHaveBeenCalledWith(expect.objectContaining({ clientUserMessageId: 'client' }), expect.anything())
+    expect(desktopQueue.check).toHaveBeenCalledWith(session, expect.anything(), 'turn')
+    expect(sendText).toHaveBeenCalledWith('robot', { type: 'group', id: 'group' },
+      readiness === 'ready' ? 'shared reply' : '本次结果未知，请在桌面查看。', expect.any(Function), expect.any(Function))
+    expect(store.deliveryStatus('robot', 'recover')).toBe(readiness === 'ready' ? 'completed' : 'uncertain')
+  } finally { await bridge.stop(); store.close() }
+})
 
 describe('message bridge', () => {
   it('ignores_duplicate_events and discovers unbound chats', async () => {

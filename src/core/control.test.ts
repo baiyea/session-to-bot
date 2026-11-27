@@ -10,6 +10,13 @@ import { parseControlRequest } from './control-protocol.js'
 let cleanup: (() => Promise<void>) | undefined
 afterEach(async () => { await cleanup?.(); cleanup = undefined })
 
+it('requires an explicit shared-context confirmation and a valid binding revision', () => {
+  const request = { command: 'setExecutionMode', robotId: 'robot', bindingId: 'binding', expectedRevision: 0, mode: 'desktop-queue' }
+  expect(parseControlRequest(request)).toBeUndefined()
+  expect(parseControlRequest({ ...request, acceptSharedContext: true })).toEqual({ ...request, acceptSharedContext: true })
+  expect(parseControlRequest({ ...request, expectedRevision: -1, acceptSharedContext: true })).toBeUndefined()
+})
+
 it('validates workspace platforms and history cursors at the control boundary', () => {
   const key = { agent: 'codex', sessionId: 'existing' }
   const request = { command: 'listRobotMessages', key, before: { occurredAt: 100, id: 1 } }

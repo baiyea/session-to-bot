@@ -2,10 +2,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { createDingTalkChannel, type DingTalkConfig } from '../channels/dingtalk/channel.js'
 import { createBridge } from './bridge.js'
 import type {
-  AgentAdapter, BindInput, BridgeState, BridgeStatus, SessionBinding, SessionKey, SessionRef, SessionSummary,
+  AgentAdapter, BindInput, BridgeState, BridgeStatus, DesktopQueueAdapter, SessionBinding, SessionKey, SessionRef, SessionSummary,
   SessionWorkspace, WorkspaceBinding, WorkspaceSessions,
 } from './contracts.js'
-import { errorResponse, type ControlHandler, type ControlResponse, type RobotInput } from './control-protocol.js'
+import { errorResponse, type ControlHandler, type ControlRequest, type ControlResponse, type RobotInput } from './control-protocol.js'
 import type { CredentialStore } from './credentials.js'
 import { BindingConflictError, type BridgeStore, type Robot } from './store.js'
 import { createProvisioning, ReceiptStorageError, RegistrationConflict, type ProvisioningProvider, type RobotReceipt } from './provisioning.js'
@@ -14,6 +14,7 @@ type RuntimeOptions = {
   store: BridgeStore
   credentials: CredentialStore
   agent: AgentAdapter
+  desktopQueue?: DesktopQueueAdapter
   openWeb(): Promise<URL>
   channel?: typeof createDingTalkChannel
   provisioner?: ProvisioningProvider
@@ -21,7 +22,7 @@ type RuntimeOptions = {
 
 const okay = (data?: unknown): ControlResponse => ({ ok: true, data })
 
-export function createRuntime({ store, credentials, agent, openWeb, channel = createDingTalkChannel, provisioner }: RuntimeOptions) {
+export function createRuntime({ store, credentials, agent, desktopQueue, openWeb, channel = createDingTalkChannel, provisioner }: RuntimeOptions) {
   const channels = new Map<string, ReturnType<typeof createDingTalkChannel>>()
   const failures = new Set<string>()
   let state: BridgeState = 'stopped'
@@ -29,12 +30,12 @@ export function createRuntime({ store, credentials, agent, openWeb, channel = cr
   let workspaceSnapshot: { expiresAt: number; sessions: Promise<SessionSummary[] | undefined> } | undefined
   const provisioning = provisioner && createProvisioning(provisioner, persistProvisionedRobot)
   const bridge = createBridge({
-    agent, store,
+    agent, store, desktopQueue,
     canDeliver: robotId => channels.get(robotId)?.connected === true,
     async sendText(robotId, to, text, isCurrent, onSent) {
       const adapter = channels.get(robotId)
       if (!adapter) throw new Error('机器人未连接')
-      await adapter.sendText(to, text, isCurrent, onSent)
+      return adapter.sendText(to, text, isCurrent, onSent)
     },
   })
 
@@ -73,6 +74,7 @@ export function createRuntime({ store, credentials, agent, openWeb, channel = cr
     return {
       id: binding.id, robotId: binding.robotId, robotName: robot?.name ?? binding.robotId, channel: 'dingtalk',
       status: robot?.status ?? 'error',
+      executionMode: binding.executionMode, executionRevision: binding.executionRevision,
     }
   }
 
@@ -103,10 +105,40 @@ export function createRuntime({ store, credentials, agent, openWeb, channel = cr
     else if (listed) agentStatus = listed.availability ?? 'available'
     return {
       agentStatus,
+      ...(binding?.executionMode === 'desktop-queue' ? { desktopReadiness: await sharedReadiness(binding) } : {}),
       binding: binding && workspaceBinding(binding, status().robots),
       channels: [{ id: 'dingtalk', setup: provisioning ? 'qr' : 'manual' }, { id: 'feishu', setup: 'unavailable' }],
       provisioning: binding ? undefined : provisioning?.invitation(key),
     }
+  }
+
+  function sharedReadiness(binding: SessionBinding) {
+    return desktopQueue?.check(binding.session, AbortSignal.timeout(15_000)).catch(() => 'policy_unverified' as const) ?? 'unsupported'
+  }
+
+  function setExecutionMode(request: Extract<ControlRequest, { command: 'setExecutionMode' }>) {
+    return serialize(async () => {
+      const binding = store.getRobotBinding(request.robotId)
+      if (!binding || binding.id !== request.bindingId || binding.executionRevision !== request.expectedRevision) {
+        return errorResponse('binding_changed', '机器人绑定已变更，请刷新后重试。')
+      }
+      if (request.mode === 'desktop-queue' && request.acceptSharedContext !== true) {
+        return errorResponse('confirmation_required', '请先确认共享会话的上下文范围。')
+      }
+      if (request.mode === binding.executionMode) return okay(workspaceBinding(binding, status().robots))
+      if (request.mode === 'desktop-queue') {
+        const readiness = await sharedReadiness(binding)
+        if (readiness !== 'ready' && readiness !== 'busy') {
+          return errorResponse(readiness, readiness === 'not_loaded' ? '请在 Codex Desktop 打开该会话。'
+            : readiness === 'unsupported' ? '当前平台或 Codex 版本暂不支持桌面共享。' : '当前环境无法验证 Codex 权限。')
+        }
+      }
+      const updated = store.setExecutionMode(binding.robotId, binding.id, request.expectedRevision, request.mode)
+      if (!updated) return errorResponse('binding_changed', '机器人绑定已变更，请刷新后重试。')
+      bridge.wake()
+      if (state === 'stopped') await bridge.withdrawRevoked()
+      return okay(workspaceBinding(updated, status().robots))
+    })
   }
 
   async function persistProvisionedRobot(id: string, session: SessionRef, receipt: RobotReceipt) {
@@ -275,8 +307,11 @@ export function createRuntime({ store, credentials, agent, openWeb, channel = cr
         return okay(binding ? { bindingId: binding.id, ...store.listRobotMessages(binding.id, request.before) } : { items: [] })
       }
       case 'bind': return bind(request.binding)
+      case 'setExecutionMode': return setExecutionMode(request)
       case 'unbind': return serialize(async () => {
         store.unbindSession(request.robotId)
+        bridge.wake()
+        if (state === 'stopped') await bridge.withdrawRevoked()
         return okay()
       })
       case 'testRobot': return serialize(() => testRobot(request.robot))

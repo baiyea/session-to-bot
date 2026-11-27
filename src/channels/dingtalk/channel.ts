@@ -117,19 +117,21 @@ export function createDingTalkChannel(
       let bytes = 0
       let part = 0
       async function send() {
-        if (await sendChunk(target, chunk, isCurrent)) onSent?.(part++, chunk, Date.now())
+        if (!await sendChunk(target, chunk, isCurrent)) return false
+        onSent?.(part++, chunk, Date.now())
+        return true
       }
       for (const character of text) {
         const length = Buffer.byteLength(character)
         if (bytes + length > 3000) {
-          await send()
+          if (!await send()) return false
           chunk = ''
           bytes = 0
         }
         chunk += character
         bytes += length
       }
-      if (chunk) await send()
+      return chunk ? send() : true
     },
   }
 }

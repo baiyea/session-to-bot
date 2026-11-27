@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, win32 } from 'node:path'
 
+export const macDesktopCodex = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
+
 export function windowsCodex(locations: string[], exists = existsSync) {
   for (const location of locations) {
     const name = win32.basename(location).toLowerCase()
@@ -21,8 +23,7 @@ export function codexExecutable() {
     return windowsCodex((where.stdout ?? '').split(/\r?\n/).map(path => path.trim()).filter(Boolean)) ?? 'codex.exe'
   }
   if (process.platform === 'darwin') {
-    const bundled = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
-    for (const path of [bundled, join(homedir(), '.local/bin/codex'), '/opt/homebrew/bin/codex', '/usr/local/bin/codex']) {
+    for (const path of [macDesktopCodex, join(homedir(), '.local/bin/codex'), '/opt/homebrew/bin/codex', '/usr/local/bin/codex']) {
       if (existsSync(path)) return path
     }
   }

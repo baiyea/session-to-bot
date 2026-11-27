@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { ROBOT_MESSAGE_RETENTION_MS as retentionMs } from './contracts.js'
 import type {
-  ChatRef, InboundMessage, LegacyChatBinding, RobotMessage, RobotMessageCursor, RobotMessagePage,
+  ChatRef, ExecutionMode, InboundMessage, LegacyChatBinding, RobotMessage, RobotMessageCursor, RobotMessagePage,
   SessionBinding, SessionKey, SessionRef,
 } from './contracts.js'
 
@@ -12,19 +12,24 @@ export type Chat = ChatRef & {
   type: 'direct' | 'group'
   senders: Array<{ id: string; name: string }>
 }
-type DeliveryBinding = SessionBinding | LegacyChatBinding
-type Delivery = { id: number; message: InboundMessage; binding: DeliveryBinding }
-type DeliveryRow = { id: number; message: string; binding: string }
-type SessionBindingRow = SessionRef & { id: string; robotId: string }
+type BindingSnapshot = Omit<SessionBinding, 'executionMode' | 'executionRevision'> & Partial<Pick<SessionBinding, 'executionMode' | 'executionRevision'>>
+type DeliveryBinding = BindingSnapshot | LegacyChatBinding
+export type Delivery = {
+  id: number; message: InboundMessage; binding: DeliveryBinding; status: string;
+  clientUserMessageId?: string; queueItemId?: string; observeUntil?: number;
+}
+type DeliveryRow = Omit<Delivery, 'message' | 'binding'> & { message: string; binding: string }
+type SessionBindingRow = SessionRef & Omit<SessionBinding, 'session'>
 const historyPageSize = 50
 const historyPageBytes = 1024 * 1024
+const recoverable = "'pending', 'shared_submitting', 'shared_observing', 'shared_withdrawing'"
 
 export class BindingConflictError extends Error {}
 
 function sessionBinding(row: SessionBindingRow | undefined): SessionBinding | undefined {
   if (!row) return
-  const { id, robotId, ...session } = row
-  return { id, robotId, session }
+  const { id, robotId, executionMode, executionRevision, ...session } = row
+  return { id, robotId, executionMode, executionRevision, session }
 }
 
 export function openStore(path: string) {
@@ -46,7 +51,8 @@ export function openStore(path: string) {
     }
   }
 
-  const sessionColumns = 'id, robot_id AS robotId, agent, session_id AS sessionId, cwd'
+  const sessionColumns = `id, robot_id AS robotId, agent, session_id AS sessionId, cwd,
+    execution_mode AS executionMode, execution_revision AS executionRevision`
 
   function getRobotBinding(robotId: string) {
     return sessionBinding(db.prepare(`SELECT ${sessionColumns} FROM session_bindings WHERE robot_id = ?`)
@@ -70,9 +76,9 @@ export function openStore(path: string) {
       return existing
     }
     const id = randomUUID()
-    db.prepare('INSERT INTO session_bindings VALUES (?, ?, ?, ?, ?, ?)')
+    db.prepare('INSERT INTO session_bindings (id, robot_id, agent, session_id, cwd, chat_managed) VALUES (?, ?, ?, ?, ?, ?)')
       .run(id, robotId, session.agent, session.sessionId, session.cwd, 0)
-    return { id, robotId, session }
+    return { id, robotId, session, executionMode: 'direct', executionRevision: 0 }
   }
 
   function listLegacyChatBindings(): LegacyChatBinding[] {
@@ -120,6 +126,13 @@ export function openStore(path: string) {
     CREATE INDEX IF NOT EXISTS robot_messages_history ON robot_messages(binding_id, occurred_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS robot_messages_expiry ON robot_messages(occurred_at);
       `)
+      const bindingFields = new Set(db.prepare('PRAGMA table_info(session_bindings)').all().map(row => row.name))
+      if (!bindingFields.has('execution_mode')) db.exec("ALTER TABLE session_bindings ADD COLUMN execution_mode TEXT NOT NULL DEFAULT 'direct'")
+      if (!bindingFields.has('execution_revision')) db.exec('ALTER TABLE session_bindings ADD COLUMN execution_revision INTEGER NOT NULL DEFAULT 0')
+      const deliveryFields = new Set(db.prepare('PRAGMA table_info(deliveries)').all().map(row => row.name))
+      if (!deliveryFields.has('client_user_message_id')) db.exec('ALTER TABLE deliveries ADD COLUMN client_user_message_id TEXT')
+      if (!deliveryFields.has('queue_item_id')) db.exec('ALTER TABLE deliveries ADD COLUMN queue_item_id TEXT')
+      if (!deliveryFields.has('observe_until')) db.exec('ALTER TABLE deliveries ADD COLUMN observe_until INTEGER')
       if (!migrated) {
         const conflicts = new Set<string>()
         for (const binding of listLegacyChatBindings()) {
@@ -139,11 +152,15 @@ export function openStore(path: string) {
   }
 
   function isCurrentBinding(binding: DeliveryBinding) {
-    if ('robotId' in binding) return getRobotBinding(binding.robotId)?.id === binding.id
+    if ('robotId' in binding) {
+      const current = getRobotBinding(binding.robotId)
+      return current?.id === binding.id && current.executionRevision === (binding.executionRevision ?? 0)
+        && current.executionMode === (binding.executionMode ?? 'direct')
+    }
 
     // Pending jobs from earlier versions carry either a chat revision or the robot binding ID.
     const current = getRobotBinding(binding.chat.robotId)
-    if (current?.session.agent !== binding.session.agent || current.session.sessionId !== binding.session.sessionId) return false
+    if (current?.session.agent !== binding.session.agent || current.session.sessionId !== binding.session.sessionId || current.executionRevision !== 0) return false
     if (current.id === binding.revision) return true
     const legacyRoute = db.prepare("SELECT json_extract(payload, '$.revision') AS revision FROM bindings WHERE robot_id = ? AND chat_id = ?")
       .get(binding.chat.robotId, binding.chat.chatId)
@@ -159,6 +176,13 @@ export function openStore(path: string) {
   function finish(id: number, status: string) {
     db.prepare('UPDATE deliveries SET status = ?, message = NULL, binding = NULL, updated_at = ? WHERE id = ?')
       .run(status, Date.now(), id)
+  }
+
+  function requestSharedWithdrawals(robotId?: string) {
+    const statement = db.prepare(`UPDATE deliveries SET status = 'shared_withdrawing', updated_at = ?
+      WHERE status IN ('shared_submitting', 'shared_observing') ${robotId === undefined ? '' : 'AND robot_id = ?'}`)
+    if (robotId === undefined) statement.run(Date.now())
+    else statement.run(Date.now(), robotId)
   }
 
   return {
@@ -186,6 +210,17 @@ export function openStore(path: string) {
     bindSession(robotId: string, session: SessionRef) {
       return transaction(() => saveSessionBinding(robotId, session))
     },
+    setExecutionMode(robotId: string, bindingId: string, expectedRevision: number, mode: ExecutionMode) {
+      return transaction(() => {
+        const binding = getRobotBinding(robotId)
+        if (!binding || binding.id !== bindingId || binding.executionRevision !== expectedRevision) return undefined
+        if (binding.executionMode === mode) return binding
+        requestSharedWithdrawals(robotId)
+        db.prepare('UPDATE session_bindings SET execution_mode = ?, execution_revision = execution_revision + 1 WHERE id = ?')
+          .run(mode, bindingId)
+        return getRobotBinding(robotId)
+      })
+    },
     pendingRegistrationId,
     reserveRegistration(key: SessionKey) {
       return transaction(() => {
@@ -209,6 +244,7 @@ export function openStore(path: string) {
     },
     unbindSession(robotId: string) {
       transaction(() => {
+        requestSharedWithdrawals(robotId)
         db.prepare('DELETE FROM session_bindings WHERE robot_id = ?').run(robotId)
         db.prepare('DELETE FROM bindings WHERE robot_id = ?').run(robotId)
       })
@@ -278,23 +314,45 @@ export function openStore(path: string) {
       })
     },
     pendingSessions(): string[] {
-      return db.prepare("SELECT DISTINCT session_id FROM deliveries WHERE status = 'pending' AND updated_at > ? ORDER BY id")
-        .all(Date.now() - retentionMs).map(row => String(row.session_id))
+      return db.prepare(`SELECT DISTINCT session_id FROM deliveries WHERE status IN (${recoverable})
+        AND (status != 'pending' OR updated_at > ?) ORDER BY id`).all(Date.now() - retentionMs).map(row => String(row.session_id))
     },
     pendingFor(sessionId: string): Delivery | undefined {
-      const row = db.prepare(`SELECT id, message, binding FROM deliveries
-        WHERE status = 'pending' AND session_id = ? AND updated_at > ? ORDER BY id LIMIT 1`)
+      const row = db.prepare(`SELECT id, message, binding, status, client_user_message_id AS clientUserMessageId,
+          queue_item_id AS queueItemId, observe_until AS observeUntil FROM deliveries
+        WHERE status IN (${recoverable}) AND session_id = ? AND (status != 'pending' OR updated_at > ?)
+        ORDER BY status = 'pending', id LIMIT 1`)
         .get(sessionId, Date.now() - retentionMs) as DeliveryRow | undefined
-      return row && { id: row.id, message: JSON.parse(row.message), binding: JSON.parse(row.binding) }
+      return row && { ...row, message: JSON.parse(row.message), binding: JSON.parse(row.binding) }
     },
     claim(id: number) {
       db.prepare(`UPDATE deliveries SET status = 'running', updated_at = ?, binding = json_set(
         binding, '$.bindingId', (SELECT id FROM session_bindings WHERE robot_id = deliveries.robot_id))
         WHERE id = ?`).run(Date.now(), id)
     },
+    beginSharedSubmission(id: number, clientUserMessageId: string, observeUntil: number) {
+      return db.prepare(`UPDATE deliveries SET status = 'shared_submitting', client_user_message_id = ?, observe_until = ?, updated_at = ?
+        WHERE id = ? AND status = 'pending'`).run(clientUserMessageId, observeUntil, Date.now(), id).changes === 1
+    },
+    recordQueueReceipt(id: number, queueItemId: string) {
+      db.prepare(`UPDATE deliveries SET queue_item_id = ?, status = CASE WHEN status = 'shared_submitting'
+        THEN 'shared_observing' ELSE status END, updated_at = ? WHERE id = ?
+        AND status IN ('shared_submitting', 'shared_observing', 'shared_withdrawing')
+        AND (queue_item_id IS NULL OR queue_item_id = ?)`).run(queueItemId, Date.now(), id, queueItemId)
+    },
+    beginSharedReply(id: number, fromWithdrawal = false) {
+      return db.prepare(`UPDATE deliveries SET status = 'shared_sending', updated_at = ?, binding = json_set(binding, '$.bindingId', json_extract(binding, '$.id'))
+        WHERE id = ? AND (status IN ('pending', 'shared_submitting', 'shared_observing') OR (? AND status = 'shared_withdrawing'))`)
+        .run(Date.now(), id, Number(fromWithdrawal)).changes === 1
+    },
+    requestQueueWithdrawal(id: number) {
+      db.prepare(`UPDATE deliveries SET status = 'shared_withdrawing', updated_at = ?
+        WHERE id = ? AND status IN ('shared_submitting', 'shared_observing')`).run(Date.now(), id)
+    },
+    requestSharedWithdrawals,
     finish,
     recoverInterrupted() {
-      db.prepare("UPDATE deliveries SET status = 'uncertain', message = NULL, binding = NULL, updated_at = ? WHERE status = 'running'").run(Date.now())
+      db.prepare("UPDATE deliveries SET status = 'uncertain', message = NULL, binding = NULL, updated_at = ? WHERE status IN ('running', 'shared_sending')").run(Date.now())
     },
     lastDelivery() {
       return db.prepare("SELECT status, updated_at AS updatedAt FROM deliveries WHERE status != 'ignored' ORDER BY updated_at DESC, id DESC LIMIT 1").get() as

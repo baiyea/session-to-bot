@@ -1,5 +1,7 @@
 import { join } from 'node:path'
 import { createCodexAgent } from '../agents/codex/agent.js'
+import { createDesktopQueue } from '../agents/codex/desktop-queue.js'
+import { checkDesktopReadiness } from '../agents/codex/desktop-readiness.js'
 import { createDingTalkProvisioner } from '../channels/dingtalk/provisioning.js'
 import { codexExecutable } from '../agents/codex/executable.js'
 import { controlPaths, startControlServer } from './control.js'
@@ -58,8 +60,10 @@ export async function startDaemon(paths = controlPaths()) {
         console.error('机器人消息清理失败')
       }
     }, 60 * 60 * 1000).unref()
+    const executable = codexExecutable()
     runtime = createRuntime({
-      store, credentials: credentialStore(), agent: createCodexAgent(codexExecutable()),
+      store, credentials: credentialStore(), agent: createCodexAgent(executable),
+      desktopQueue: createDesktopQueue(executable, (session, signal, turnId) => checkDesktopReadiness(session, signal, executable, turnId)),
       openWeb: web.open, provisioner: createDingTalkProvisioner(),
     })
   } catch (error) {

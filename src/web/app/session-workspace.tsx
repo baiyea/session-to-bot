@@ -3,8 +3,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ROBOT_MESSAGE_RETENTION_MS } from '../../core/contracts.ts'
 import type {
-  ProvisioningInvitation, ProvisioningStatus, RobotMessage, SessionKey, SessionWorkspace as WorkspaceDetail,
-  WorkspaceHistory, WorkspacePlatform, WorkspaceSession, WorkspaceSessions,
+  ExecutionMode, ProvisioningInvitation, ProvisioningStatus, RobotMessage, SessionKey, SessionWorkspace as WorkspaceDetail,
+  WorkspaceBinding, WorkspaceHistory, WorkspacePlatform, WorkspaceSession, WorkspaceSessions,
 } from '../../core/contracts.ts'
 import type { ControlRequest } from '../../core/control-protocol.ts'
 
@@ -16,6 +16,7 @@ const sourceLabels = { desktop: '桌面端', cli: 'Codex CLI', unknown: '来源�
 const platforms = Object.keys(platformNames) as WorkspacePlatform[]
 const channelNames = { dingtalk: '钉钉', feishu: '飞书' } as const
 const agentLabels = { available: '可续接', busy: '处理中', unavailable: '暂不可用', unknown: '状态未知' }
+const desktopLabels = { ready: '就绪', busy: '会话忙碌', not_loaded: '请在桌面打开会话', unsupported: '当前平台或版本暂不支持', policy_unverified: '无法验证受管权限' }
 const robotLabels = { connected: '已连接', disconnected: '正在重连', stopped: '已停止', error: '连接失败' }
 const date = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
@@ -127,6 +128,9 @@ function SessionDetail({ session, call, onManualSetup }: { session: WorkspaceSes
   const [historyError, setHistoryError] = useState('')
   const [registration, setRegistration] = useState<ProvisioningInvitation | true>()
   const [dismissed, setDismissed] = useState<string>()
+  const [confirmShared, setConfirmShared] = useState(false)
+  const [changingMode, setChangingMode] = useState(false)
+  const [modeError, setModeError] = useState('')
   const scrollArea = useRef<HTMLDivElement>(null)
   const nearLatest = useRef(true)
   const { agent, sessionId } = session
@@ -141,14 +145,19 @@ function SessionDetail({ session, call, onManualSetup }: { session: WorkspaceSes
       try {
         const detail = await call<WorkspaceDetail>({ command: 'getSessionWorkspace', key })
         if (!active) return
-        setView(current => current?.detail.binding?.id === detail.binding?.id ? { ...current, detail } : { detail })
+        setView(current => {
+          if (current?.detail.binding?.id !== detail.binding?.id) return { detail }
+          return (current?.detail.binding?.executionRevision ?? 0) > (detail.binding?.executionRevision ?? 0)
+            ? current : { ...current, detail }
+        })
         setError('')
         if (!detail.binding) return
         try {
           const latest = await call<WorkspaceHistory>({ command: 'listRobotMessages', key })
           if (!active || latest.bindingId !== detail.binding.id) return
           setView(current => {
-            if (current?.detail.binding?.id !== latest.bindingId) return current
+            if (current?.detail.binding?.id !== latest.bindingId ||
+              (current?.detail.binding?.executionRevision ?? 0) > (detail.binding?.executionRevision ?? 0)) return current
             const history = current?.history
             const hasOverlap = history?.items.some(item => latest.items.some(recent => recent.id === item.id))
             if (current?.expanded && history && (hasOverlap || !latest.nextCursor)) {
@@ -194,6 +203,21 @@ function SessionDetail({ session, call, onManualSetup }: { session: WorkspaceSes
 
   const detail = view?.detail
   const binding = detail?.binding
+  async function changeExecutionMode(mode: ExecutionMode) {
+    if (!binding || changingMode) return
+    setChangingMode(true)
+    setModeError('')
+    try {
+      const updated = await call<WorkspaceBinding>({ command: 'setExecutionMode', robotId: binding.robotId,
+        bindingId: binding.id, expectedRevision: binding.executionRevision, mode,
+        ...(mode === 'desktop-queue' ? { acceptSharedContext: true } : {}) })
+      setView(current => current && current.detail.binding?.id === updated.id &&
+        current.detail.binding.executionRevision <= updated.executionRevision
+        ? { ...current, detail: { ...current.detail, binding: updated, desktopReadiness: undefined } } : current)
+      setConfirmShared(false)
+    } catch (cause) { setModeError(errorMessage(cause)) }
+    finally { setChangingMode(false) }
+  }
   const history = view?.history
   const restored = detail?.provisioning?.id !== dismissed ? detail?.provisioning : undefined
   const invitation = typeof registration === 'object' ? registration : restored
@@ -245,6 +269,20 @@ function SessionDetail({ session, call, onManualSetup }: { session: WorkspaceSes
             </span>
           </div>
         </div>
+        <section className="session-setup" aria-labelledby="execution-mode-title">
+          <h3 id="execution-mode-title">桌面共享</h3>
+          <p className="muted" role="status">{binding.executionMode === 'desktop-queue'
+            ? (detail.desktopReadiness ? desktopLabels[detail.desktopReadiness] : '正在核对桌面权限…') : '未启用'}</p>
+          {confirmShared && binding.executionMode !== 'desktop-queue' ? <>
+            <p>Codex 可能在回复中引用这条桌面会话的历史，以及此前来自其他钉钉聊天的内容。请确认机器人可用范围内的成员可以共享这些上下文。</p>
+            <button type="button" disabled={changingMode} onClick={() => void changeExecutionMode('desktop-queue')}>确认启用共享</button>
+            <button type="button" className="secondary" disabled={changingMode} onClick={() => { setConfirmShared(false); setModeError('') }}>取消</button>
+          </> : <button type="button" className="secondary" disabled={changingMode} onClick={() => {
+            if (binding.executionMode === 'desktop-queue') void changeExecutionMode('direct')
+            else setConfirmShared(true)
+          }}>{binding.executionMode === 'desktop-queue' ? '关闭共享' : '启用桌面共享'}</button>}
+          {modeError && <p className="inline-error" role="alert">{modeError}</p>}
+        </section>
         <section className="session-transcript" aria-labelledby="session-messages-title">
           <header className="session-message-heading">
             <h3 id="session-messages-title">机器人消息</h3><span className="muted">只读</span>

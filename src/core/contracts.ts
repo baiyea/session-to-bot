@@ -1,7 +1,8 @@
 export type ChatRef = { robotId: string; chatId: string }
 export type SessionRef = { agent: 'codex'; sessionId: string; cwd: string }
 export type SessionKey = Pick<SessionRef, 'agent' | 'sessionId'>
-export type SessionBinding = { id: string; robotId: string; session: SessionRef }
+export type ExecutionMode = 'direct' | 'desktop-queue'
+export type SessionBinding = { id: string; robotId: string; session: SessionRef; executionMode: ExecutionMode; executionRevision: number }
 export type ProvisioningInvitation = { id: string; verificationUrl?: string; qrCode?: string; expiresAt?: number }
 export type ProvisioningPollDiagnostic =
   | { state: 'waiting' | 'success' | 'expired' | 'rejected' | 'unknown' | 'network' | 'invalid_response' | 'invalid_receipt' }
@@ -63,12 +64,28 @@ export type TurnResult =
 export interface ChannelAdapter {
   connect(onMessage: (message: InboundMessage) => Promise<void>): Promise<void>
   disconnect(): Promise<void>
-  sendText(target: ReplyTarget, text: string, isCurrent?: () => boolean, onSent?: MessageSent): Promise<void>
+  sendText(target: ReplyTarget, text: string, isCurrent?: () => boolean, onSent?: MessageSent): Promise<boolean | void>
 }
 
 export interface AgentAdapter {
   listSessions(options?: { includeActive?: boolean }): Promise<SessionSummary[]>
   continueSession(session: SessionRef, text: string, signal: AbortSignal): Promise<TurnResult>
+}
+
+export type DesktopQueueReadiness = 'ready' | 'busy' | 'not_loaded' | 'unsupported' | 'policy_unverified'
+export type QueueRef = { session: SessionRef; clientUserMessageId: string; queueItemId?: string }
+export type QueueSubmission = { kind: 'accepted'; queueItemId: string }
+  | { kind: 'rejected' | 'uncertain' }
+  | { kind: 'blocked'; readiness: DesktopQueueReadiness | 'revoked' }
+export type QueueObservation = { kind: 'queued'; queueItemId: string }
+  | { kind: 'running' | 'failed'; turnId: string }
+  | { kind: 'completed'; turnId: string; text: string }
+  | { kind: 'unresolved' }
+export interface DesktopQueueAdapter {
+  check(session: SessionRef, signal: AbortSignal, turnId?: string): Promise<DesktopQueueReadiness>
+  submit(ref: QueueRef, text: string, maySubmit: () => boolean, signal: AbortSignal): Promise<QueueSubmission>
+  observe(ref: QueueRef, signal: AbortSignal): Promise<QueueObservation>
+  withdraw(ref: QueueRef, signal: AbortSignal): Promise<'withdrawn' | 'unconfirmed'>
 }
 
 export type BridgeState = 'stopped' | 'running' | 'starting' | 'stopping' | 'error'
@@ -86,11 +103,14 @@ export type WorkspaceBinding = {
   robotName: string
   channel: 'dingtalk'
   status: BridgeStatus['robots'][number]['status']
+  executionMode: ExecutionMode
+  executionRevision: number
 }
 export type WorkspaceSession = SessionSummary & { binding?: WorkspaceBinding }
 export type WorkspaceSessions = { items: WorkspaceSession[]; unavailable: boolean }
 export type SessionWorkspace = {
   agentStatus: SessionAvailability
+  desktopReadiness?: DesktopQueueReadiness
   binding?: WorkspaceBinding
   channels: Array<{ id: 'dingtalk' | 'feishu'; setup: 'qr' | 'manual' | 'unavailable' }>
   provisioning?: ProvisioningInvitation

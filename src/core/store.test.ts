@@ -32,6 +32,27 @@ function incoming(messageId: string, senderId = 'owner'): InboundMessage {
   }
 }
 
+it('persists execution revision and retains a late queue receipt for withdrawal without replay', () => {
+  const store = openStore(':memory:')
+  try {
+    const binding = store.bindSession('robot', session)
+    expect(binding).toMatchObject({ executionMode: 'direct', executionRevision: 0 })
+    const shared = store.setExecutionMode('robot', binding.id, 0, 'desktop-queue')!
+    expect(shared).toMatchObject({ id: binding.id, executionRevision: 1 })
+    expect(store.setExecutionMode('robot', binding.id, 0, 'direct')).toBeUndefined()
+    store.accept(incoming('owned'))
+    const { id } = store.pendingFor(session.sessionId)!
+    expect(store.beginSharedSubmission(id, 'client', Date.now()+5000)).toBe(true)
+    store.recoverInterrupted()
+    expect(store.pendingFor(session.sessionId)).toMatchObject({ clientUserMessageId: 'client', status: 'shared_submitting' })
+    store.requestQueueWithdrawal(id)
+    store.recordQueueReceipt(id, 'queue')
+    expect(store.pendingFor(session.sessionId)).toMatchObject({ queueItemId: 'queue', status: 'shared_withdrawing' })
+    expect(store.beginSharedReply(id)).toBe(false)
+    expect(store.isCurrentBinding(binding)).toBe(false)
+  } finally { store.close() }
+})
+
 it('routes the first direct and group messages as soon as the robot is bound', () => {
   const store = openStore(':memory:')
   try {

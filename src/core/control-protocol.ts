@@ -3,13 +3,14 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Socket } from 'node:net'
-import type { BindInput, RobotMessageCursor, SessionKey, WorkspacePlatform } from './contracts.js'
+import type { BindInput, ExecutionMode, RobotMessageCursor, SessionKey, WorkspacePlatform } from './contracts.js'
 
 export type RobotInput = { id?: string; name: string; appKey: string; appSecret: string }
 export type ControlRequest =
   | { command: 'status' | 'start' | 'stop' | 'shutdown' | 'openWeb' | 'listRobots' | 'listChats' | 'listSessions' | 'listBindings' }
   | { command: 'testRobot' | 'saveRobot'; robot: RobotInput }
   | { command: 'bind'; binding: BindInput }
+  | { command: 'setExecutionMode'; robotId: string; bindingId: string; expectedRevision: number; mode: ExecutionMode; acceptSharedContext?: true }
   | { command: 'unbind'; robotId: string }
   | { command: 'listWorkspaceSessions'; agent: WorkspacePlatform }
   | { command: 'getSessionWorkspace'; key: SessionKey }
@@ -105,6 +106,13 @@ export function parseControlRequest(payload: unknown): ControlRequest | undefine
     return
   }
   if (command === 'unbind' && nonempty(body.robotId)) return { command, robotId: body.robotId }
+  if (command === 'setExecutionMode') {
+    const { robotId, bindingId, expectedRevision, mode, acceptSharedContext } = body
+    if (!nonempty(robotId) || !nonempty(bindingId) || typeof expectedRevision !== 'number' ||
+      !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) return
+    if (mode === 'desktop-queue' && acceptSharedContext === true) return { command, robotId, bindingId, expectedRevision, mode, acceptSharedContext }
+    if (mode === 'direct') return { command, robotId, bindingId, expectedRevision, mode }
+  }
   if (command === 'testRobot' || command === 'saveRobot') {
     const robot = record(body.robot)
     if (!robot || !nonempty(robot.name, 80) || !nonempty(robot.appKey) || !nonempty(robot.appSecret)
