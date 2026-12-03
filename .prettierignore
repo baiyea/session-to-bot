@@ -1,0 +1,7 @@
+pnpm-lock.yaml
+.husky/_/
+node_modules/
+dist/
+release/
+.next/
+next-env.d.ts

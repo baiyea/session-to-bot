@@ -10,10 +10,14 @@
     "session-to-bot": "./dist/cli/main.js"
   },
   "scripts": {
+    "prepare": "node .husky/install.mjs",
     "test": "vitest run",
     "test:e2e": "pnpm test && pnpm run typecheck && pnpm run build:node && pnpm run build:web && python3 scripts/verification/desktop.py",
     "test:e2e:live": "node scripts/verification/live.mjs",
-    "typecheck": "tsc --noEmit",
+    "lint": "eslint --no-inline-config src",
+    "format": "prettier --write",
+    "format:check": "prettier --check",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.paths.json",
     "build:node": "tsc && node --input-type=module -e \"import { cpSync } from 'node:fs'; cpSync('src/tray/assets', 'dist/tray/assets', { recursive: true })\"",
     "build:web": "next build src/web && node --input-type=module -e \"import { cpSync, existsSync } from 'node:fs'; const root = 'src/web/'; const target = root + '.next/standalone/src/web/'; cpSync(root + '.next/static', target + '.next/static', { recursive: true }); if (existsSync(root + 'public')) cpSync(root + 'public', target + 'public', { recursive: true });\"",
     "dev:web": "next dev src/web -H 127.0.0.1",
@@ -21,6 +25,13 @@
     "dist:mac": "pnpm run package --mac",
     "dist:win": "pnpm run package --win-x64",
     "package": "pnpm run build:node && pnpm run build:web && node scripts/package.ts"
+  },
+  "lint-staged": {
+    "src/**/*.{ts,tsx,cts}": [
+      "eslint --no-inline-config --no-warn-ignored --max-warnings=0 --fix",
+      "prettier --write"
+    ],
+    "tests/**/*.ts": "prettier --write"
   },
   "dependencies": {
     "@trayjs/trayjs": "0.0.10",
@@ -32,8 +43,13 @@
     "@types/qrcode": "1.5.6",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "@typescript-eslint/parser": "^8.74.0",
+    "eslint": "^10.16.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.3",
     "next": "^16.4.0",
     "postject": "1.0.0-alpha.6",
+    "prettier": "3.10.2",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "typescript": "~5.9.3",

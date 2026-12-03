@@ -49,7 +49,11 @@
 
 在已绑定会话的详情中选择「启用桌面共享」。确认机器人可用范围内的成员可以共享原桌面会话和此前的钉钉消息后，保持原会话在 Codex Desktop 中打开。钉钉回复仍发回原单聊或原群聊。关闭共享可恢复原来由桥接续接的方式。
 
-共享执行目前只接受实测的 macOS Codex Desktop `26.1111.71025`。管理员需先部署项目专用的受管只读策略，并完全重启 Codex Desktop。源码构建后可用下列命令打印策略模板。请将工作目录替换为绑定会话的真实路径，由管理员审核并部署到 `/etc/codex/requirements.toml`。模板以该工作目录为唯一允许读取的项目，会约束同机加载此策略的 Codex 会话。
+**Windows 11** 使用原会话的 Desktop 权限，包括完全访问。能通过钉钉向机器人送达有效文本的成员都能发起任务，共享原会话上下文。应用不限制发送人、不添加逐条审批，也不会修改 Codex 权限。请在钉钉管理机器人可用范围。
+
+桌面共享通过 Windows Restart Manager 查询会话写锁，从同一用户的官方 Desktop 包进程获取内置 Codex 的实际路径。每次操作重新定位，入队前复核进程身份。无需配置安装目录，桌面共享不使用 `PATH` 或 `SESSION_TO_BOT_CODEX` 指定的程序。更新后请在 Desktop 打开原会话。没有持锁者、无法识别唯一 Desktop 后台或队列协议不可用时，不自动切换执行模式。当前支持包系列 `OpenAI.Codex_2p2nqsd0c76g0`，需要系统自带的 Windows PowerShell 和 CIM。
+
+**macOS** 共享执行目前只接受实测的 Codex Desktop `26.1111.71025`。管理员需先部署项目专用的受管只读策略，并完全重启 Codex Desktop。源码构建后可用下列命令打印策略模板。请将工作目录替换为绑定会话的真实路径，由管理员审核并部署到 `/etc/codex/requirements.toml`。模板以该工作目录为唯一允许读取的项目，会约束同机加载此策略的 Codex 会话。
 
 ```sh
 node --input-type=module -e "import { desktopQueuePolicy } from './dist/agents/codex/desktop-readiness.js'; console.log(desktopQueuePolicy('/absolute/project/path'))"
@@ -68,6 +72,8 @@ node --input-type=module -e "import { desktopQueuePolicy } from './dist/agents/c
 首版支持钉钉与 Codex 的文本收发。收到本机审批提示时，到电脑上的 Codex 处理。使用桥接续接时，若 Codex Desktop 持有会话写锁，等桌面端释放后再发一条消息。
 
 需要脚本控制或从源码构建时，参见 [开发者指南](AGENTS.md)。
+
+[跨平台检查](.github/workflows/check.yml) 在每个 PR 的 Windows 和 macOS runner 上执行 lint、类型检查、Vitest 和两项构建，也可手动触发。路径类型、目录边界和本机符号链接权限的测试规则见 [跨平台路径验证](docs/verification/paths.md)。
 
 源码回归运行 `pnpm run test:e2e`。真实钉钉单聊另有独立入口，默认只检查环境。测试范围、发送条件和失败后的恢复步骤见 [E2E 测试](docs/verification/e2e.md)。
 

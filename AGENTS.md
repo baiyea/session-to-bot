@@ -80,7 +80,7 @@ Next.js 提供浏览器访问的 HTTP 接口。`POST /api/control` 校验管理�
 | --- | --- |
 | 直接续接 `direct` | 应用通过 `thread/resume` 和 `turn/start` 在原会话执行。其他进程持锁时返回 `session_in_use`。 |
 | 项目会话 `project` | 首次启用时用 `thread/fork` 派生会话，在独立的 `CODEX_HOME` 中保存，后续复用 `projectSessionId`。新轮次只写入项目会话，Desktop 原会话中看不到这些消息。 |
-| 桌面共享 `desktop-queue` | 当前限 macOS 和 Desktop 内置 Codex。原会话须由 Desktop 后台加载并持锁，且受管权限文件 `/private/etc/codex/requirements.toml` 和运行时权限均须通过校验。应用提交队列，由 Desktop 在原会话执行。 |
+| 桌面共享 `desktop-queue` | 原会话须由 Desktop 后台加载并持锁。Windows 从持锁进程识别官方 Desktop 内置 Codex，按原会话权限执行，发送人范围由钉钉管理。macOS 仍须校验受管权限文件和运行时权限。 |
 
 桌面共享会检查持锁进程、权限和会话状态。原会话未加载时返回 `not_loaded`，权限无法核实时返回 `policy_unverified`。冷态入队后主动调用 `thread/resume` 属于实验路径，尚未接入日常共享模式。 [桌面共享验收记录](docs/verification/codex-desktop-shared-queue.md)
 
@@ -102,7 +102,7 @@ flowchart TD
     Mode -->|"direct"| Resume["应用续接原会话"]
     Mode -->|"project"| Fork["应用续接独立项目会话"]
     Mode -->|"desktop-queue"| Check{"桌面共享就绪？"}
-    Check -->|"是"| Shared["提交原会话队列，按关联 ID 查回轮次并复核权限"]
+    Check -->|"是"| Shared["提交原会话队列，按关联 ID 查回轮次并复核共享状态"]
     Check -->|"否"| Error["生成状态提示"]
     Resume --> Current{"回包前绑定仍有效？"}
     Fork --> Current
