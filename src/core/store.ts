@@ -6,7 +6,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { ROBOT_MESSAGE_RETENTION_MS as retentionMs } from './contracts.js';
 import type {
   ChatRef,
-  ExecutionMode,
   InboundMessage,
   LegacyChatBinding,
   RobotMessage,
@@ -45,14 +44,13 @@ export class BindingConflictError extends Error {}
 
 function sessionBinding(row: SessionBindingRow | undefined): SessionBinding | undefined {
   if (!row) return;
-  const { id, robotId, executionMode, executionRevision, projectSessionId, ...session } = row;
+  const { id, robotId, executionMode, executionRevision, ...session } = row;
   return {
     id,
     robotId,
     executionMode,
     executionRevision,
     session,
-    ...(projectSessionId ? { projectSessionId } : {}),
   };
 }
 
@@ -77,7 +75,7 @@ export function openStore(path: NativePath | ':memory:') {
   }
 
   const sessionColumns = `id, robot_id AS robotId, agent, session_id AS sessionId, cwd,
-    execution_mode AS executionMode, execution_revision AS executionRevision, project_session_id AS projectSessionId`;
+    'desktop-queue' AS executionMode, execution_revision AS executionRevision`;
 
   function getRobotBinding(robotId: string) {
     return sessionBinding(
@@ -113,9 +111,9 @@ export function openStore(path: NativePath | ':memory:') {
     }
     const id = randomUUID();
     db.prepare(
-      'INSERT INTO session_bindings (id, robot_id, agent, session_id, cwd, chat_managed) VALUES (?, ?, ?, ?, ?, ?)',
-    ).run(id, robotId, session.agent, session.sessionId, session.cwd, 0);
-    return { id, robotId, session, executionMode: 'direct', executionRevision: 0 };
+      'INSERT INTO session_bindings (id, robot_id, agent, session_id, cwd, chat_managed, execution_mode) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run(id, robotId, session.agent, session.sessionId, session.cwd, 0, 'desktop-queue');
+    return { id, robotId, session, executionMode: 'desktop-queue', executionRevision: 0 };
   }
 
   function listLegacyChatBindings(): LegacyChatBinding[] {
@@ -185,14 +183,12 @@ export function openStore(path: NativePath | ':memory:') {
       );
       if (!bindingFields.has('execution_mode'))
         db.exec(
-          "ALTER TABLE session_bindings ADD COLUMN execution_mode TEXT NOT NULL DEFAULT 'direct'",
+          "ALTER TABLE session_bindings ADD COLUMN execution_mode TEXT NOT NULL DEFAULT 'desktop-queue'",
         );
       if (!bindingFields.has('execution_revision'))
         db.exec(
           'ALTER TABLE session_bindings ADD COLUMN execution_revision INTEGER NOT NULL DEFAULT 0',
         );
-      if (!bindingFields.has('project_session_id'))
-        db.exec('ALTER TABLE session_bindings ADD COLUMN project_session_id TEXT');
       const deliveryFields = new Set(
         db
           .prepare('PRAGMA table_info(deliveries)')
@@ -323,26 +319,6 @@ export function openStore(path: NativePath | ':memory:') {
     },
     bindSession(robotId: string, session: SessionRef) {
       return transaction(() => saveSessionBinding(robotId, session));
-    },
-    setExecutionMode(
-      robotId: string,
-      bindingId: string,
-      expectedRevision: number,
-      mode: ExecutionMode,
-      projectSessionId?: string,
-    ) {
-      return transaction(() => {
-        const binding = getRobotBinding(robotId);
-        if (!binding || binding.id !== bindingId || binding.executionRevision !== expectedRevision)
-          return undefined;
-        if (binding.executionMode === mode) return binding;
-        if (mode === 'project' && !projectSessionId && !binding.projectSessionId) return undefined;
-        requestSharedWithdrawals(robotId);
-        db.prepare(
-          'UPDATE session_bindings SET execution_mode = ?, project_session_id = COALESCE(?, project_session_id), execution_revision = execution_revision + 1 WHERE id = ?',
-        ).run(mode, projectSessionId ?? null, bindingId);
-        return getRobotBinding(robotId);
-      });
     },
     pendingRegistrationId,
     reserveRegistration(key: SessionKey) {

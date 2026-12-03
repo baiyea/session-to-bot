@@ -1,6 +1,6 @@
 # Session to Bot 开发者指南
 
-Session to Bot 在本机桥接钉钉与 Codex。机器人与已有的 Codex 会话一对一绑定。后台按绑定的执行模式选择原会话或从它派生的项目会话，再把回复发回消息来源。安装和绑定步骤见 [README.md](README.md)。
+Session to Bot 在本机桥接钉钉与 Codex。机器人与已有的 Codex 会话一对一绑定。后台将任务提交到 Desktop 原会话队列，再把回复发回消息来源。安装和绑定步骤见 [README.md](README.md)。
 
 ## 技术栈
 
@@ -19,9 +19,9 @@ Session to Bot 在本机桥接钉钉与 Codex。机器人与已有的 Codex 会�
 | --- | --- |
 | [src/core](src/core) | `main.ts` 装配后台，`runtime.ts` 处理管理命令和渠道生命周期，`bridge.ts` 调度消息，`store.ts` 管理 SQLite。共享契约在 `contracts.ts`，控制协议在 `control-protocol.ts`。 |
 | [src/channels](src/channels) | `dingtalk/stream.ts` 建立 Stream 连接，`event.ts` 将钉钉事件转为通用消息，`channel.ts` 管理确认、重连和回复。渠道通过 `ChannelAdapter` 接入后台。 |
-| [src/agents](src/agents) | `codex/executable.ts` 查找本机 Codex，`app-server.ts` 收发 JSON-RPC，`agent.ts` 列出会话并执行轮次。`project-agent.ts` 管理独立项目会话。桌面共享由 `desktop-readiness.ts` 核验持锁进程和权限，`desktop-queue.ts` 提交消息并查回同轮结果。 |
+| [src/agents](src/agents) | agent.ts 列出会话，desktop-readiness.ts 和 windows-desktop.ts 定位持锁进程，desktop-queue.ts 通过 app-server.ts 提交队列并查回同轮结果。 |
 | [src/tray](src/tray) | `launch.cts` 是打包入口，`main.ts` 处理托盘事件，`menu.ts` 生成状态菜单，`browser.ts` 调用系统默认浏览器。 |
-| [src/cli](src/cli) | `main.ts` 提供桥接控制、绑定管理、执行模式切换和项目会话发信。CLI、托盘与 Next.js 服务端共用 `requestControl`。 |
+| [src/cli](src/cli) | `main.ts` 提供桥接控制、绑定管理、桌面共享状态查询。CLI、托盘与 Next.js 服务端共用 `requestControl`。 |
 | [src/web](src/web) | `app/page.tsx` 是管理界面，`app/api` 负责引导登录、就绪检查和转发管理命令，`admin-session.ts` 管理浏览器会话和 CSRF。后台的 `core/web-server.ts` 管理 Web 子进程。 |
 | [scripts](scripts) 和 [docs](docs) | `scripts/package.ts` 组装 macOS DMG 和 Windows x64 ZIP。`docs` 保存设计、实施计划与实机验收记录。 |
 
@@ -40,7 +40,6 @@ flowchart TD
     Agent["Codex Agent 适配器"]
     Codex["应用启动的 Codex App Server"]
     Original["绑定的原会话"]
-    Project["独立项目会话"]
     Desktop["Desktop 持锁后台"]
 
     Tray -->|"启动与控制 IPC"| Core
@@ -54,8 +53,6 @@ flowchart TD
     Channel <-->|"Stream 入站 / HTTP 回包"| DingTalk
     Core <--> Agent
     Agent <-->|"stdio JSON-RPC"| Codex
-    Codex -->|"direct · 直接续接"| Original
-    Codex -->|"project · 独立数据目录"| Project
     Codex -->|"desktop-queue · 原会话队列"| Desktop
     Desktop -->|"执行队列消息"| Original
 ```
@@ -72,17 +69,9 @@ Next.js 提供浏览器访问的 HTTP 接口。`POST /api/control` 校验管理�
 | 机器人与桥接状态 | SQLite 的 `robots`、后台运行状态和钉钉 Stream 连接状态 |
 | 机器人消息 | 按当前绑定查询 SQLite 的 `robot_messages`，保留 90 天。仅展示桥接收到的输入和已提交给钉钉的回复分段，Desktop 手动聊天另存于 Codex。 |
 
-### Codex 执行模式
+### 桌面共享
 
-绑定中的 `session.sessionId` 始终指向原会话。新绑定默认使用 `direct`。切换模式会更新绑定版本，后台按该模式执行，遇到写锁冲突或权限校验失败时返回提示。
-
-| 模式 | 执行位置与条件 |
-| --- | --- |
-| 直接续接 `direct` | 应用通过 `thread/resume` 和 `turn/start` 在原会话执行。其他进程持锁时返回 `session_in_use`。 |
-| 项目会话 `project` | 首次启用时用 `thread/fork` 派生会话，在独立的 `CODEX_HOME` 中保存，后续复用 `projectSessionId`。新轮次只写入项目会话，Desktop 原会话中看不到这些消息。 |
-| 桌面共享 `desktop-queue` | 原会话须由 Desktop 后台加载并持锁。Windows 从持锁进程识别官方 Desktop 内置 Codex，按原会话权限执行，发送人范围由钉钉管理。macOS 仍须校验受管权限文件和运行时权限。 |
-
-桌面共享会检查持锁进程、权限和会话状态。原会话未加载时返回 `not_loaded`，权限无法核实时返回 `policy_unverified`。冷态入队后主动调用 `thread/resume` 属于实验路径，尚未接入日常共享模式。 [桌面共享验收记录](docs/verification/codex-desktop-shared-queue.md)
+两个平台都只使用原会话队列。会话必须由运行中的官方 Desktop 后台加载并持锁。Windows 按锁文件定位进程并核对包身份，macOS 核对进程路径与签名。入队前复核持锁者和绑定。后台不调用 thread/resume、turn/start 或 thread/fork。发送人范围由钉钉管理，任务继承 Desktop 当前权限。
 
 ## 消息处理流程图
 
@@ -98,15 +87,10 @@ flowchart TD
     Ready -->|"离线"| Wait["等待连接恢复"]
     Wait --> Queue
     Ready -->|"绑定已变更"| Superseded["记录绑定已变更"]
-    Ready -->|"是"| Mode{"绑定的执行模式"}
-    Mode -->|"direct"| Resume["应用续接原会话"]
-    Mode -->|"project"| Fork["应用续接独立项目会话"]
-    Mode -->|"desktop-queue"| Check{"桌面共享就绪？"}
+    Ready -->|"是"| Check{"桌面共享就绪？"}
     Check -->|"是"| Shared["提交原会话队列，按关联 ID 查回轮次并复核共享状态"]
     Check -->|"否"| Error["生成状态提示"]
-    Resume --> Current{"回包前绑定仍有效？"}
-    Fork --> Current
-    Shared --> Current
+    Shared --> Current{"回包前绑定仍有效？"}
     Error --> Current
     Current -->|"否"| Superseded
     Current -->|"是"| Reply["发回原钉钉聊天并记录结果"]
@@ -131,9 +115,8 @@ pnpm run tray
 
 - 在 macOS 上用 `pnpm run dist:mac` 生成本机架构的 DMG。在 macOS 或 Windows x64 上用 `pnpm run dist:win` 生成 Windows x64 ZIP。两条命令均自动构建 Node 和 Web，产物与 SHA-256 写入 `release/`。原有 `pnpm run package` 仍可用。
 - 源码构建后的 CLI 入口为 `node dist/cli/main.js`。macOS 安装包的入口在应用内的 `Contents/Resources/app/bin/session-to-bot`，Windows 使用解压目录的 `session-to-bot.cmd`。常用命令有 `start`、`stop`、`status --json`、`bind` 和 `unbind`，参数可用 `--help` 查看。
-- `execution-mode --robot <机器人ID>` 查询绑定的执行模式。加 `--mode <模式>` 可切换，启用 `project` 或 `desktop-queue` 时还需 `--accept-shared-context`，确认机器人可用范围内的成员可共享会话上下文。
-- `project-send --session <原会话ID> --text <消息>` 按原会话 ID 查找已启用项目模式的绑定，在派生会话执行，结果以 JSON 返回本机调用方。
+- `execution-mode --robot <机器人ID>` 查询桌面共享状态。
 - 源码和安装版使用相同控制地址时会复用同一个后台。验收新构建前，用 `status --json` 返回的 PID 核对进程入口和启动时间，确认正在运行待验收的版本。
-- 本机验收可用 `SESSION_TO_BOT_HOME` 指向隔离目录，将控制地址和 SQLite 与日常实例分开。用 `SESSION_TO_BOT_CODEX` 指定 Codex 可执行文件的绝对路径。
+- 本机验收可用 `SESSION_TO_BOT_HOME` 指向隔离目录，将控制地址和 SQLite 与日常实例分开。
 
 [设计](docs/superpowers/specs/2026-11-23-session-to-bot-design.md) · [实施计划](docs/superpowers/plans/2026-11-23-session-to-bot-mvp.md) · [实机验收](docs/verification/mvp.md)

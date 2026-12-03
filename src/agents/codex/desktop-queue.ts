@@ -6,9 +6,8 @@ import type {
   SessionRef,
 } from '../../core/contracts.js';
 import { CodexRpcResponseError, openAppServer, type Rpc } from './app-server.js';
-import { desktopQueueProfile } from './desktop-readiness.js';
+import { desktopWriter } from './desktop-readiness.js';
 import { initializeCodex } from './agent.js';
-import { windowsDesktopWriter } from './windows-desktop.js';
 
 type Item = { type: string; clientId?: string; phase?: string; text?: string };
 type Turn = { id: string; status: string; items: Item[] };
@@ -16,18 +15,10 @@ type QueueItem = { id: string; clientUserMessageId: string };
 type Page<T> = { data: T[]; nextCursor: string | null };
 
 export function createDesktopQueue(
-  executable: string,
-  checkOwner: DesktopQueueAdapter['check'],
+  resolve = desktopWriter,
   createRpc = openAppServer,
 ): DesktopQueueAdapter {
-  return queue(executable, checkOwner, createRpc, 'managed');
-}
-
-export function createWindowsDesktopQueue(
-  resolve = windowsDesktopWriter,
-  createRpc = openAppServer,
-): DesktopQueueAdapter {
-  async function current(session: SessionRef, signal: AbortSignal) {
+  async function current(session: SessionRef | undefined, signal: AbortSignal) {
     const writer = await resolve(session, signal);
     if (typeof writer === 'string') return writer;
     return queue(
@@ -40,7 +31,6 @@ export function createWindowsDesktopQueue(
           : 'not_loaded';
       },
       createRpc,
-      'desktop',
     );
   }
   return {
@@ -59,7 +49,9 @@ export function createWindowsDesktopQueue(
       return typeof adapter === 'string' ? { kind: 'unresolved' } : adapter.observe(ref, signal);
     },
     async withdraw(ref, signal) {
-      const adapter = await current(ref.session, signal);
+      let adapter = await current(ref.session, signal);
+      // Withdrawal never executes a turn. The exact client and queue IDs still have to match.
+      if (adapter === 'not_loaded') adapter = await current(undefined, signal);
       return typeof adapter === 'string' ? 'unconfirmed' : adapter.withdraw(ref, signal);
     },
   };
@@ -69,7 +61,6 @@ function queue(
   executable: string,
   checkOwner: DesktopQueueAdapter['check'],
   createRpc: typeof openAppServer,
-  permissions: 'managed' | 'desktop',
 ): DesktopQueueAdapter {
   async function useRpc<T>(signal: AbortSignal, run: (rpc: Rpc) => Promise<T>) {
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
@@ -116,38 +107,7 @@ function queue(
       row => row.clientUserMessageId === ref.clientUserMessageId,
     );
 
-  async function managedPolicy(rpc: Rpc) {
-    const { requirements } = (await rpc.request('configRequirements/read', {})) as {
-      requirements?: {
-        allowedPermissionProfiles?: Record<string, boolean>;
-        defaultPermissions?: string;
-        allowedApprovalPolicies?: string[];
-        allowedWebSearchModes?: string[];
-        allowManagedHooksOnly?: boolean;
-        allowBrowserAndComputerUse?: boolean;
-        allowRemoteControl?: boolean;
-        featureRequirements?: Record<string, boolean>;
-      };
-    };
-    if (
-      !requirements ||
-      requirements.defaultPermissions !== desktopQueueProfile ||
-      Object.keys(requirements.allowedPermissionProfiles ?? {}).length !== 1 ||
-      requirements.allowedPermissionProfiles?.[desktopQueueProfile] !== true ||
-      requirements.allowedApprovalPolicies?.join(',') !== 'never' ||
-      requirements.allowedWebSearchModes?.join(',') !== 'disabled' ||
-      requirements.allowManagedHooksOnly !== true ||
-      requirements.allowBrowserAndComputerUse !== false ||
-      requirements.allowRemoteControl !== false ||
-      requirements.featureRequirements?.plugins !== false ||
-      requirements.featureRequirements?.memories !== false
-    )
-      return false;
-    return true;
-  }
-
   async function checkRuntime(rpc: Rpc, session: SessionRef) {
-    if (permissions === 'managed' && !(await managedPolicy(rpc))) return 'policy_unverified';
     const { thread } = (await rpc.request('thread/read', {
       threadId: session.sessionId,
       includeTurns: false,
@@ -156,24 +116,17 @@ function queue(
     };
     if (thread.id !== session.sessionId || thread.cwd !== session.cwd || thread.archived)
       return 'not_loaded';
-    if (permissions === 'desktop') {
-      const page = (await rpc.request('thread/queue/list', {
-        threadId: session.sessionId,
-        limit: 1,
-      })) as Page<QueueItem>;
-      if (!Array.isArray(page.data)) return 'unsupported';
-    }
+    const page = (await rpc.request('thread/queue/list', {
+      threadId: session.sessionId,
+      limit: 1,
+    })) as Page<QueueItem>;
+    if (!Array.isArray(page.data)) return 'unsupported';
     return 'ready';
   }
 
   return {
     async check(session, signal, turnId) {
-      // Windows just resolved the writer; submit rechecks it before adding the message.
-      const owner = permissions === 'desktop' ? 'ready' : await checkOwner(session, signal, turnId);
-      if (owner !== 'ready') return owner;
-      return useRpc(signal, rpc => checkRuntime(rpc, session)).catch(() =>
-        permissions === 'desktop' ? 'unsupported' : 'policy_unverified',
-      );
+      return useRpc(signal, rpc => checkRuntime(rpc, session)).catch(() => 'unsupported' as const);
     },
     async submit(ref, text, maySubmit, signal): Promise<QueueSubmission> {
       let sent = false;
@@ -197,8 +150,7 @@ function queue(
             : { kind: 'uncertain' };
         });
       } catch (error) {
-        if (!sent && permissions === 'desktop')
-          return { kind: 'blocked', readiness: 'unsupported' };
+        if (!sent) return { kind: 'blocked', readiness: 'unsupported' };
         return {
           kind:
             error instanceof CodexRpcResponseError && error.code === -32601

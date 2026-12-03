@@ -3,12 +3,11 @@ import parser from '@typescript-eslint/parser'
 const boundary = [
   'src/agents/codex/windows-desktop.ts',
   'src/agents/codex/agent.ts', 'src/agents/codex/desktop-readiness.ts',
-  'src/agents/codex/executable.ts', 'src/agents/codex/project-agent.ts',
   'src/core/control-protocol.ts', 'src/core/control.ts', 'src/core/web-server.ts', 'src/lib/fs.ts',
 ]
 const pathAdapters = [
   'src/lib/path.ts', 'src/lib/path-rules.ts', 'src/core/control-protocol.ts',
-  'src/agents/codex/executable.ts', 'src/tray/browser.ts', 'src/tray/launch.cts',
+  'src/tray/browser.ts', 'src/tray/launch.cts',
 ]
 
 const pathBoundary = {

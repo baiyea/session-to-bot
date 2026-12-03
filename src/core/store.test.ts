@@ -49,10 +49,7 @@ it('persists execution revision and retains a late queue receipt for withdrawal 
   const store = openStore(':memory:');
   try {
     const binding = store.bindSession('robot', session);
-    expect(binding).toMatchObject({ executionMode: 'direct', executionRevision: 0 });
-    const shared = store.setExecutionMode('robot', binding.id, 0, 'desktop-queue')!;
-    expect(shared).toMatchObject({ id: binding.id, executionRevision: 1 });
-    expect(store.setExecutionMode('robot', binding.id, 0, 'direct')).toBeUndefined();
+    expect(binding).toMatchObject({ executionMode: 'desktop-queue', executionRevision: 0 });
     store.accept(incoming('owned'));
     const { id } = store.pendingFor(session.sessionId)!;
     expect(store.beginSharedSubmission(id, 'client', Date.now() + 5000)).toBe(true);
@@ -61,7 +58,7 @@ it('persists execution revision and retains a late queue receipt for withdrawal 
       clientUserMessageId: 'client',
       status: 'shared_submitting',
     });
-    store.requestQueueWithdrawal(id);
+    store.unbindSession('robot', binding.id);
     store.recordQueueReceipt(id, 'queue');
     expect(store.pendingFor(session.sessionId)).toMatchObject({
       queueItemId: 'queue',
@@ -264,9 +261,11 @@ it('recovers an authorized legacy delivery and replies to its original group', a
   const bridge = createBridge({
     store,
     sendText,
-    agent: {
-      listSessions: async () => [],
-      continueSession: async () => ({ kind: 'completed', text: 'reply' }),
+    desktopQueue: {
+      check: async () => 'ready',
+      submit: async () => ({ kind: 'accepted', queueItemId: 'q' }),
+      observe: async () => ({ kind: 'completed', turnId: 't', text: 'reply' }),
+      withdraw: async () => 'unconfirmed',
     },
   });
   try {
@@ -283,14 +282,14 @@ it('requires explicit unbinding and isolates history when binding again', () => 
   const store = openStore(':memory:');
   try {
     const original = store.bindSession('robot', session);
-    const shared = store.setExecutionMode('robot', original.id, 0, 'desktop-queue')!;
+    expect(original.executionMode).toBe('desktop-queue');
     store.accept(incoming('previous'));
     expect(() => store.bindSession('robot', otherSession)).toThrow();
-    expect(store.getRobotBinding('robot')).toEqual(shared);
+    expect(store.getRobotBinding('robot')).toEqual(original);
     store.unbindSession('robot', original.id);
     const next = store.bindSession('robot', otherSession);
     expect(next.id).not.toBe(original.id);
-    expect(next.executionMode).toBe('direct');
+    expect(next.executionMode).toBe('desktop-queue');
     expect(store.listRobotMessages(next.id).items).toEqual([]);
   } finally {
     store.close();

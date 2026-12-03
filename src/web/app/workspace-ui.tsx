@@ -1,68 +1,139 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
-import type { BridgeStatus } from '../../core/contracts.ts'
-import { Icon } from './icons'
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import type { BridgeStatus } from '../../core/contracts.ts';
+import { Icon } from './icons';
 
-export const agentLabels = { available: '可续接', busy: '处理中', unavailable: '暂不可用', unknown: '状态未知' }
-export const modeLabels = { direct: '直接续接', 'desktop-queue': '桌面共享', project: '项目会话' }
-const connectionLabels = { connected: '已连接', disconnected: '正在重连', stopped: '已停止', error: '连接失败' }
+export const agentLabels = {
+  available: '可续接',
+  busy: '处理中',
+  unavailable: '暂不可用',
+  unknown: '状态未知',
+};
+export const modeLabels = { 'desktop-queue': '桌面共享' };
+const connectionLabels = {
+  connected: '已连接',
+  disconnected: '正在重连',
+  stopped: '已停止',
+  error: '连接失败',
+};
 
 export function RobotConnection({ status }: { status: BridgeStatus['robots'][number]['status'] }) {
-  return <span className="status" data-state={status}>{connectionLabels[status]}</span>
+  return (
+    <span className="status" data-state={status}>
+      {connectionLabels[status]}
+    </span>
+  );
 }
 
-export function Modal({ title, close, busy, children }: {
-  title: string
-  close(): void
-  busy?: boolean
-  children: ReactNode
+export function Modal({
+  title,
+  close,
+  busy,
+  children,
+}: {
+  title: string;
+  close(): void;
+  busy?: boolean;
+  children: ReactNode;
 }) {
-  const ref = useRef<HTMLDialogElement>(null)
+  const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
-    const dialog = ref.current!
-    dialog.showModal()
-    dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus()
+    const dialog = ref.current!;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
     return () => {
-      dialog.close()
+      dialog.close();
       if (document.activeElement === document.body) {
-        document.querySelector<HTMLElement>('.agents [aria-current=true]')?.focus()
+        document.querySelector<HTMLElement>('.agents [aria-current=true]')?.focus();
       }
-    }
-  }, [])
-  return <dialog ref={ref} aria-label={title} onCancel={event => {
-    event.preventDefault()
-    if (!busy) close()
-  }}>
-    <header className="spread"><h2>{title}</h2>
-      <button type="button" className="icon text-button" aria-label="关闭" disabled={busy} onClick={close}><Icon name="x" /></button>
-    </header>
-    {children}
-  </dialog>
+    };
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onCancel={event => {
+        event.preventDefault();
+        if (!busy) close();
+      }}
+    >
+      <header className="spread">
+        <h2>{title}</h2>
+        <button
+          type="button"
+          className="icon text-button"
+          aria-label="关闭"
+          disabled={busy}
+          onClick={close}
+        >
+          <Icon name="x" />
+        </button>
+      </header>
+      {children}
+    </dialog>
+  );
 }
 
-export function Search({ label, value, change }: { label: string; value: string; change(value: string): void }) {
-  return <label className="filter"><Icon name="search" />
-    <input type="search" aria-label={label} placeholder={label} value={value}
-      onChange={event => change(event.target.value)} />
-  </label>
+export function Search({
+  label,
+  value,
+  change,
+}: {
+  label: string;
+  value: string;
+  change(value: string): void;
+}) {
+  return (
+    <label className="filter">
+      <Icon name="search" />
+      <input
+        type="search"
+        aria-label={label}
+        placeholder={label}
+        value={value}
+        onChange={event => change(event.target.value)}
+      />
+    </label>
+  );
 }
 
 export function duplicates(values: string[]) {
-  const seen = new Set<string>()
-  const repeated = new Set<string>()
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
   for (const value of values) {
-    if (seen.has(value)) repeated.add(value)
-    seen.add(value)
+    if (seen.has(value)) repeated.add(value);
+    seen.add(value);
   }
-  return repeated
+  return repeated;
 }
 
-export function DirectoryRow({ name, id, duplicate, current, boundTo, select }: {
-  name: string; id: string; duplicate: boolean; current: boolean; boundTo?: string; select(id: string): void
+export function DirectoryRow({
+  name,
+  id,
+  duplicate,
+  current,
+  boundTo,
+  select,
+}: {
+  name: string;
+  id: string;
+  duplicate: boolean;
+  current: boolean;
+  boundTo?: string;
+  select(id: string): void;
 }) {
-  const label = name + (duplicate ? ' · ' + id : '') + (boundTo ? '，已绑定 ' + boundTo : '，未绑定')
-  return <button className="item" aria-current={current} aria-label={label} title={label} onClick={() => select(id)}>
-    <span className="truncate">{name}</span>
-    {duplicate && <small>{id.slice(-6)}</small>}
-    {boundTo && <Icon name="link-2" />}
-  </button>
+  const label =
+    name + (duplicate ? ' · ' + id : '') + (boundTo ? '，已绑定 ' + boundTo : '，未绑定');
+  return (
+    <button
+      className="item"
+      aria-current={current}
+      aria-label={label}
+      title={label}
+      onClick={() => select(id)}
+    >
+      <span className="truncate">{name}</span>
+      {duplicate && <small>{id.slice(-6)}</small>}
+      {boundTo && <Icon name="link-2" />}
+    </button>
+  );
 }

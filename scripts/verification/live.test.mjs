@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { peer, replyEvidence, turnEvidence, sameBinding, withDirect } from './live.mjs'
+import { peer, replyEvidence, turnEvidence, sameBinding } from './live.mjs'
 
 const incoming = { conversationId: 'cid', senderId: 'user', sender: '测试', messageId: '1', text: 'echo TOKEN' }
 const outgoing = { conversationId: 'cid', senderId: 'bot', sender: 'sessiontobot', messageId: '2', text: 'TOKEN' }
@@ -34,32 +34,10 @@ it('requires the request and completed reply in one specific Codex thread and tu
 })
 
 const initial = { id: 'b', robotId: 'r', session: { agent: 'codex', sessionId: 'original', cwd: '/work' },
-  projectSessionId: 'fork', executionMode: 'project', executionRevision: 1 }
+  executionMode: 'desktop-queue', executionRevision: 1 }
 
 it('never overwrites a replacement binding or an intervening mode change', () => {
   expect(sameBinding(initial, { ...initial, executionRevision: 2 })).toBe(false)
-  expect(sameBinding(initial, { ...initial, projectSessionId: 'other' })).toBe(false)
+  expect(sameBinding(initial, { ...initial, robotId: 'other' })).toBe(false)
   expect(sameBinding(initial, { ...initial, id: 'replacement' })).toBe(false)
-})
-
-it('leaves a competing direct switch alone when the bridge rejected our revision', async () => {
-  let state = initial
-  const changes = []
-  await expect(withDirect(initial, async () => state, async (_, mode) => {
-    changes.push(mode)
-    state = { ...initial, executionMode: 'direct', executionRevision: 2 }
-    throw Object.assign(Error('binding_changed'), { code: 'binding_changed' })
-  }, () => {})).rejects.toThrow('binding_changed')
-  expect(changes).toEqual(['direct'])
-})
-
-it.each(['probe failed', 'switch acknowledgement lost'])('restores after %s', async scenario => {
-  let state = initial
-  async function switchMode(previous, mode) {
-    expect(previous).toEqual(state)
-    state = { ...state, executionMode: mode, executionRevision: state.executionRevision + 1 }
-    if (mode === 'direct' && scenario.startsWith('switch')) throw Error(scenario)
-  }
-  await expect(withDirect(initial, async () => state, switchMode, () => { throw Error(scenario) })).rejects.toThrow(scenario)
-  expect(state).toEqual({ ...initial, executionRevision: 3 })
 })

@@ -17,7 +17,7 @@ def check(data):
         row.click()
         page.get_by_role("button", name="详情", exact=True).hover()
         expect(page.locator("#session-info")).to_contain_text(data["original"])
-        expect(page.locator("#session-info")).to_contain_text("项目会话已启用")
+        expect(page.locator("#session-info")).to_contain_text("桌面共享")
         page.keyboard.press("Escape")
         assert not page.locator(".work textarea, .work [contenteditable=true]").count()
         for probe in data["probes"]:

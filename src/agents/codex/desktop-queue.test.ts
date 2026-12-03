@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { createDesktopQueue, createWindowsDesktopQueue } from './desktop-queue.js';
+import { createDesktopQueue } from './desktop-queue.js';
 import type { Rpc } from './app-server.js';
 
 const ref = {
@@ -12,7 +12,7 @@ it('rediscovers the live Desktop path on update and inherits its permissions', a
   let writer = { executable: 'D:\\old\\codex.exe', identity: '42:1' };
   const paths: string[] = [];
   const calls: string[] = [];
-  const adapter = createWindowsDesktopQueue(
+  const adapter = createDesktopQueue(
     async () => writer,
     path => {
       paths.push(path);
@@ -50,7 +50,7 @@ it('does not submit when a PID is reused while checking the thread', async () =>
   const request = vi.fn(async (method: string) =>
     method === 'thread/read' ? { thread: { id: 'session', cwd: '/project' } } : { data: [] },
   );
-  const adapter = createWindowsDesktopQueue(
+  const adapter = createDesktopQueue(
     async () => ({ executable: 'codex.exe', identity: '42:' + generation++ }),
     () => ({
       request,
@@ -69,7 +69,7 @@ it('does not submit when a PID is reused while checking the thread', async () =>
 it('does not fall back to PATH for an unloaded or ambiguous session', async () => {
   const open = vi.fn();
   for (const reason of ['not_loaded', 'unsupported'] as const) {
-    const queue = createWindowsDesktopQueue(async () => reason, open);
+    const queue = createDesktopQueue(async () => reason, open);
     expect(await queue.check(ref.session, signal)).toBe(reason);
     expect(await queue.observe(ref, signal)).toEqual({ kind: 'unresolved' });
     expect(await queue.withdraw(ref, signal)).toBe('unconfirmed');
@@ -79,19 +79,7 @@ it('does not fall back to PATH for an unloaded or ambiguous session', async () =
 
 function fixture(respond: Rpc['request']) {
   const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
-    if (method === 'configRequirements/read')
-      return {
-        requirements: {
-          allowedPermissionProfiles: { 'stb-desktop-shared': true },
-          defaultPermissions: 'stb-desktop-shared',
-          allowedApprovalPolicies: ['never'],
-          allowedWebSearchModes: ['disabled'],
-          allowManagedHooksOnly: true,
-          allowBrowserAndComputerUse: false,
-          allowRemoteControl: false,
-          featureRequirements: { plugins: false, memories: false },
-        },
-      };
+    if (method === 'thread/queue/list' && params.limit === 1) return { data: [] };
     if (method === 'thread/read') return { thread: { id: 'session', cwd: '/project' } };
     if (method === 'thread/turns/list' && params.itemsView === 'summary') return { data: [] };
     return respond(method, params);
@@ -107,8 +95,7 @@ function fixture(respond: Rpc['request']) {
     onClose: vi.fn(),
   };
   const adapter = createDesktopQueue(
-    'codex',
-    async () => 'ready',
+    async () => ({ executable: 'codex', identity: '42' }),
     () => rpc,
   );
   return { adapter, request, close };
@@ -163,5 +150,31 @@ it('only withdraws the exact queue item and verifies the receipt', async () => {
   expect(request).toHaveBeenCalledWith('thread/queue/delete', {
     threadId: 'session',
     queuedSubmissionId: 'queue-id',
+  });
+});
+
+it('can withdraw exactly its own item after Desktop unloads the thread', async () => {
+  const queue = createDesktopQueue(
+    async session => (session ? 'not_loaded' : { executable: 'desktop', identity: 'p' }),
+    () => ({
+      async request(method) {
+        if (method === 'thread/queue/list')
+          return { data: [{ id: 'q', clientUserMessageId: 'ours' }] };
+        if (method === 'thread/queue/delete') return { deleted: true };
+        return {};
+      },
+      notify() {},
+      respond() {},
+      reject() {},
+      close() {},
+      onMessage() {},
+      onClose() {},
+    }),
+  );
+  expect(await queue.withdraw({ ...ref, queueItemId: 'q' }, signal)).toBe('withdrawn');
+  expect(await queue.withdraw({ ...ref, queueItemId: 'other' }, signal)).toBe('unconfirmed');
+  expect(await queue.submit(ref, 'text', () => true, signal)).toEqual({
+    kind: 'blocked',
+    readiness: 'not_loaded',
   });
 });

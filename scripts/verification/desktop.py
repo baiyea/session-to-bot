@@ -74,10 +74,10 @@ def verify(browser, backend, env):
     images.evaluate_all("imgs => Promise.all(imgs.map(img => img.decode()))")
     assert page.request.get(urljoin(page.url, "/_next/image")).status == 404
     reply = subprocess.check_output(
-        ["node", "dist/cli/main.js", "project-send", "--session", "demo-session-001", "--text", "test"],
+        ["node", "dist/cli/main.js", "execution-mode", "--robot", "r0"],
         env=env, text=True,
     )
-    assert "fixture reply" in reply
+    assert "desktop-queue" in reply and "ready" in reply
     click("Codex")
     expect(work).to_contain_text("请从中栏选择会话")
     expect(button("绑定已有机器人")).to_have_count(0)
@@ -103,15 +103,14 @@ def verify(browser, backend, env):
         expect(work).to_contain_text("旧版记录")
         button("详情").hover()
         card.hover()
-        expect(card).to_contain_text("项目会话已启用")
+        expect(card).to_contain_text("桌面共享")
         expect(page.locator("dialog[open]")).to_have_count(0)
         if width == 1024:
             screenshot("hover")
         page.mouse.move(150, 140)
         expect(card).to_be_hidden()
         button("详情").focus()
-        page.keyboard.press("Tab")
-        expect(button("恢复直接续接")).to_be_focused()
+        expect(card).to_contain_text("Desktop 当前权限")
         page.keyboard.press("Escape")
         expect(card).to_be_hidden()
         expect(button("详情")).to_be_focused()
@@ -153,13 +152,8 @@ def verify(browser, backend, env):
     click("机器人")
     click("查看会话")
     button("详情").hover()
-    click("恢复直接续接")
-    expect(page.locator(".context")).to_contain_text("直接续接")
-    fits()
-    button("详情").hover()
-    click("启用桌面共享")
-    expect(card).to_contain_text("共享这段历史")
-    click("确认启用桌面共享")
+    expect(card).to_contain_text("就绪")
+    expect(button("启用项目会话")).to_have_count(0)
     expect(page.locator(".context")).to_contain_text("桌面共享")
     fits()
     page.keyboard.press("Escape")

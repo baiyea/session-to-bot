@@ -50,30 +50,8 @@ export function turnEvidence(events, threadId, prompt, marker) {
 export function sameBinding(a, b) {
   return !!b && a.id === b.id && a.robotId === b.robotId && a.session.agent === b.session.agent &&
     a.session.sessionId === b.session.sessionId && a.session.cwd === b.session.cwd &&
-    a.projectSessionId === b.projectSessionId && a.executionMode === b.executionMode &&
+    a.executionMode === b.executionMode &&
     a.executionRevision === b.executionRevision
-}
-
-export async function withDirect(initial, read, change, probe) {
-  const direct = { ...initial, executionMode: 'direct', executionRevision: initial.executionRevision + 1 }
-  assert(initial.executionMode === 'project' && sameBinding(initial, await read()), 'Binding changed before test')
-  let rejected = false
-  try {
-    await change(initial, 'direct').catch(error => {
-      rejected = error.code === 'binding_changed'
-      throw error
-    })
-    assert(sameBinding(direct, await read()), 'Direct mode was not confirmed')
-    await probe(direct)
-  } finally {
-    const current = await read()
-    if (!rejected && !sameBinding(initial, current)) {
-      assert(sameBinding(direct, current), 'Concurrent binding change. Verify mode manually.')
-      await change(current, 'project')
-      assert(sameBinding({ ...initial, executionRevision: direct.executionRevision + 1 }, await read()),
-        'Project restoration was not confirmed')
-    }
-  }
 }
 
 function dws(args) {
@@ -120,8 +98,7 @@ async function main(args) {
   }
 
   const initial = await read()
-  assert(initial.executionMode === 'project' && initial.projectSessionId &&
-    initial.projectSessionId !== original, 'Existing project-mode binding required')
+  assert(initial.executionMode === 'desktop-queue', 'Desktop sharing required')
   const status = await control('status')
   assert(status.state === 'running' && status.robots.some(r => r.id === initial.robotId &&
     r.status === 'connected'), 'Robot must be connected')
@@ -143,10 +120,9 @@ async function main(args) {
     'No known Stream message matches the chosen private chat')
   const logs = new Map([
     [original, process.env.CODEX_HOME || join(homedir(), '.codex')],
-    [initial.projectSessionId, join(home, 'codex-projects')],
   ].map(([id, root]) => [id, one(globSync(join(root, 'sessions', '**', '*-' + id + '.jsonl')), 'Codex log')]))
   for (const [id, file] of logs) events(file, id)
-  console.log('Matched', botName, original, 'project', initial.projectSessionId, 'PID', status.pid)
+  console.log('Matched', botName, original, 'PID', status.pid)
   if (!send && !verify) {
     console.log('Preflight only. No messages sent.')
     return
@@ -155,28 +131,23 @@ async function main(args) {
   assert(db.prepare('PRAGMA table_info(robot_messages)').all().some(c => c.name === 'origin'), 'Restart the rebuilt bridge')
   const run = verify ? args[1] : randomUUID()
   console.log('Run ID', run)
-  const probes = ['project', 'direct'].map(mode => {
+  const probes = ['desktop-queue'].map(mode => {
     const marker = 'STB-E2E-' + mode + '-' + run
     return { mode, marker, prompt: '这是单聊回显测试。不要使用工具，不要访问文件。只原样回复下面的标记：' + marker,
-      thread: mode === 'project' ? initial.projectSessionId : original }
+      thread: original }
   })
   let interrupted = false
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { interrupted = true })
   const active = db.prepare("SELECT 1 FROM deliveries WHERE session_id=? AND (status IN ('pending','running') OR status LIKE 'shared_%')")
   const idle = () => !active.get(original)
 
-  async function change(binding, mode) {
-    if (mode === 'project') await waitFor('idle bridge', idle)
-    await control('setExecutionMode', { robotId: binding.robotId, bindingId: binding.id,
-      expectedRevision: binding.executionRevision, mode, ...(mode === 'project' && { acceptSharedContext: true }) })
-  }
   function delivery(probe) {
     const rows = db.prepare(`SELECT d.id,d.status,d.message_id,m.occurred_at FROM deliveries d JOIN robot_messages m
       ON d.id=m.delivery_id WHERE d.robot_id=? AND d.session_id=? AND m.binding_id=? AND m.direction='in' AND m.text=?`)
       .all(initial.robotId, original, initial.id, probe.prompt)
     if (!rows.length) return
     const entry = one(rows, 'Stream message')
-    if (!['running', 'pending'].includes(entry.status)) return entry
+    if (!entry.status.startsWith('shared_') && !['running', 'pending'].includes(entry.status)) return entry
   }
   async function submit(probe, binding) {
     assert(!interrupted && sameBinding(binding, await read()) && idle(), 'Cancelled, changed or busy')
@@ -196,12 +167,7 @@ async function main(args) {
     assert(entry.status === 'completed', 'Delivery did not complete: ' + entry.status)
   }
 
-  if (send) {
-    await submit(probes[0], initial)
-    assert(!interrupted && idle(), 'Cancelled or busy before switching')
-    await withDirect(initial, read, change, binding => submit(probes[1], binding))
-    console.log('Original binding and project mode restored')
-  }
+  if (send) await submit(probes[0], initial)
 
   for (const probe of probes) {
     const { mode, prompt, marker, thread } = probe
@@ -211,9 +177,6 @@ async function main(args) {
       WHERE binding_id=? AND delivery_id=? AND direction='out'`).all(initial.id, entry.id), 'local reply')
     assert(reply.origin === 'agent' && reply.text === marker, 'Agent reply mismatch')
     const turn = await waitFor('Codex completion', () => turnEvidence(events(logs.get(thread), thread), thread, prompt, marker), 12_000)
-    const other = thread === original ? initial.projectSessionId : original
-    assert(!events(logs.get(other), other).some(p => p.item?.type === 'UserMessage' &&
-      p.item.content.some(part => part.text === prompt)), 'Request reached the other thread')
     if (probe.task) api('+messages-query-send-status', '--open-task-id', probe.task)
     const remote = verify ? replyEvidence(recent, target, prompt, marker)
       : await waitFor('DingTalk readback', () => replyEvidence(messages(), target, prompt, marker), 45_000)
@@ -222,14 +185,14 @@ async function main(args) {
     console.log(JSON.stringify({ mode, delivery: entry.id, thread, turn, sent: remote.incoming.createTime,
       received: remote.outgoing.createTime, elapsedMs: reply.occurred_at - entry.occurred_at }))
   }
-  const expected = { ...initial, executionRevision: initial.executionRevision + (send ? 2 : 0) }
+  const expected = initial
   assert(sameBinding(expected, await read()), 'Final binding mismatch')
   const url = (await control('openWeb')).url
   execFileSync('python3', ['scripts/verification/live-ui.py'], {
     input: JSON.stringify({ url, original, probes: probes.map(({ prompt, marker }) => ({ prompt, marker })) }),
     stdio: ['pipe', 'inherit', 'inherit'], timeout: 60_000,
   })
-  console.log('Live E2E passed', run, 'project revision', expected.executionRevision)
+  console.log('Live E2E passed', run, 'binding revision', expected.executionRevision)
 }
 
 if (import.meta.main) {

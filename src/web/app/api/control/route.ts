@@ -1,22 +1,37 @@
-import { requestControl } from '../../../../core/control-client.ts'
-import { parseControlRequest, type ControlRequest } from '../../../../core/control-protocol.ts'
-import { currentAdminAuth } from '../../../admin-session'
+import { requestControl } from '../../../../core/control-client.ts';
+import { parseControlRequest, type ControlRequest } from '../../../../core/control-protocol.ts';
+import { currentAdminAuth } from '../../../admin-session';
 
 const webCommands = new Set<ControlRequest['command']>([
-  'status', 'start', 'stop', 'listBindings', 'testRobot', 'saveRobot', 'bind', 'unbind',
-  'listWorkspaceSessions', 'getSessionWorkspace', 'listRobotMessages', 'setExecutionMode',
-  'startProvisioning', 'provisioningStatus', 'cancelProvisioning',
-])
+  'status',
+  'start',
+  'stop',
+  'listBindings',
+  'testRobot',
+  'saveRobot',
+  'bind',
+  'unbind',
+  'listWorkspaceSessions',
+  'getSessionWorkspace',
+  'listRobotMessages',
+  'startProvisioning',
+  'provisioningStatus',
+  'cancelProvisioning',
+]);
 
 export async function POST(request: Request) {
-  const auth = currentAdminAuth()
-  const status = auth?.authorize(request.headers) ?? 503
+  const auth = currentAdminAuth();
+  const status = auth?.authorize(request.headers) ?? 503;
   if (status !== 200) {
-    return Response.json({ ok: false, message: '请从托盘打开管理后台' }, { status })
+    return Response.json({ ok: false, message: '请从托盘打开管理后台' }, { status });
   }
-  const command = parseControlRequest(await request.json().catch(() => null))
-  if (!command || !webCommands.has(command.command) || (command.command === 'unbind' && !command.bindingId)) {
-    return Response.json({ ok: false, message: '管理命令无效' }, { status: 400 })
+  const command = parseControlRequest(await request.json().catch(() => null));
+  if (
+    !command ||
+    !webCommands.has(command.command) ||
+    (command.command === 'unbind' && !command.bindingId)
+  ) {
+    return Response.json({ ok: false, message: '管理命令无效' }, { status: 400 });
   }
-  return Response.json(await requestControl(command), { headers: { 'cache-control': 'no-store' } })
+  return Response.json(await requestControl(command), { headers: { 'cache-control': 'no-store' } });
 }

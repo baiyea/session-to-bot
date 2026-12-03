@@ -15,8 +15,8 @@
 
 ## 安装前准备
 
-- **安装包。** macOS Apple Silicon 使用 `session-to-bot-0.1.2-darwin-arm64.dmg`，复制其中的 `SessionToBot.app` 到「应用程序」。Windows x64 使用 `session-to-bot-0.1.2-win32-x64.zip`，解压后启动 `Session to Bot.exe`。Windows 便携包实机验收待完成。
-- **一个 Codex 会话。** 在运行 Session to Bot 的电脑上安装并登录 Codex，先完成一轮对话。电脑需要开机联网，目标会话需要能被续接。
+- **安装包。** macOS Apple Silicon 使用 `session-to-bot-0.1.2-darwin-arm64.dmg`，复制其中的 `SessionToBot.app` 到「应用程序」。Windows x64 使用 `session-to-bot-0.1.2-win32-x64.zip`，解压后启动 `Session to Bot.exe`。
+- **一个 Codex 会话。** 在运行 Session to Bot 的电脑上启动并登录 ChatGPT Desktop，打开目标 Codex 会话，先完成一轮对话。保持电脑开机联网。
 - **一个钉钉机器人。** 可在管理页扫码创建或关联钉钉机器人，也可使用已启用 Stream 并开通发送消息权限的企业应用机器人。要在群里用时，先把机器人加入目标群。
 
 ## 升级与备份
@@ -41,25 +41,13 @@
 
 ## 日常操作
 
-### 使用项目会话
+### 与 ChatGPT Desktop 共用原会话
 
-在机器人绑定详情点「查看会话」，将鼠标移到「详情」，选择「启用项目会话」。Session to Bot 会以原会话历史创建一个由本机项目后台执行的分支。钉钉机器人使用该分支，管理页展示只读对话，Codex Desktop 可以继续使用原会话。
+Windows 和 macOS 都只使用桌面共享。打开原会话后绑定机器人，启动桥接即可。会话详情显示共享状态。钉钉消息进入原会话队列，Desktop 执行后，桥接按消息关联 ID 查回该轮最终回复，发回原单聊或群聊。
 
-### 与 Codex Desktop 共用原会话
+**机器人可用范围由钉钉管理。** 能向机器人送达有效文本的人都能共享原会话历史并发起任务。任务按 Desktop 当前权限执行，包括完全访问。应用不添加发送人限制、逐条审批或权限配置。
 
-在已绑定会话的详情中选择「启用桌面共享」。确认机器人可用范围内的成员可以共享原桌面会话和此前的钉钉消息后，保持原会话在 Codex Desktop 中打开。钉钉回复仍发回原单聊或原群聊。关闭共享可恢复原来由桥接续接的方式。
-
-**Windows 11** 使用原会话的 Desktop 权限，包括完全访问。能通过钉钉向机器人送达有效文本的成员都能发起任务，共享原会话上下文。应用不限制发送人、不添加逐条审批，也不会修改 Codex 权限。请在钉钉管理机器人可用范围。
-
-桌面共享通过 Windows Restart Manager 查询会话写锁，从同一用户的官方 Desktop 包进程获取内置 Codex 的实际路径。每次操作重新定位，入队前复核进程身份。无需配置安装目录，桌面共享不使用 `PATH` 或 `SESSION_TO_BOT_CODEX` 指定的程序。更新后请在 Desktop 打开原会话。没有持锁者、无法识别唯一 Desktop 后台或队列协议不可用时，不自动切换执行模式。当前支持包系列 `OpenAI.Codex_2p2nqsd0c76g0`，需要系统自带的 Windows PowerShell 和 CIM。
-
-**macOS** 共享执行目前只接受实测的 Codex Desktop `26.1111.71025`。管理员需先部署项目专用的受管只读策略，并完全重启 Codex Desktop。源码构建后可用下列命令打印策略模板。请将工作目录替换为绑定会话的真实路径，由管理员审核并部署到 `/etc/codex/requirements.toml`。模板以该工作目录为唯一允许读取的项目，会约束同机加载此策略的 Codex 会话。
-
-```sh
-node --input-type=module -e "import { desktopQueuePolicy } from './dist/agents/codex/desktop-readiness.js'; console.log(desktopQueuePolicy('/absolute/project/path'))"
-```
-
-受管策略应由管理员持有，普通用户不可写。每次重启桌面后，在原会话完成一轮简短的桌面对话，桥接才能核对新后台的权限。只有确认共享队列已排空后才可移除策略。桥接报告结果未知时，先查看桌面原会话，避免重复执行。 [Codex CLI 队列文档](https://learn.chatgpt.com/docs/cli/reference#codex-queue)
+桥接从运行中的 Desktop 查找内置 Codex。每次投递按原会话的写锁定位唯一后台，入队前复核进程身份。Windows 使用系统自带的 Windows PowerShell、CIM 和 Restart Manager，支持官方包系列 `OpenAI.Codex_2p2nqsd0c76g0`。macOS 核对进程所属应用和 OpenAI 签名。无需设置 Codex 路径，更新后请重新打开原会话。若当前客户端不支持队列或进程无法识别，桥接会提示暂不可用。
 
 | 你想做什么 | 怎么操作 |
 | --- | --- |
@@ -69,7 +57,7 @@ node --input-type=module -e "import { desktopQueuePolicy } from './dist/agents/c
 | 让机器人停止触发 Codex | 在「机器人」中选中机器人，点「解除绑定」并确认。 |
 | 结束本机服务 | 在托盘点「退出」，托盘、桥接后台和管理页服务都会关闭。 |
 
-首版支持钉钉与 Codex 的文本收发。收到本机审批提示时，到电脑上的 Codex 处理。使用桥接续接时，若 Codex Desktop 持有会话写锁，等桌面端释放后再发一条消息。
+首版支持钉钉与 Codex 的文本收发。收到本机审批提示时，到电脑上的 Codex 处理。若提示结果未知，先查看 Desktop 原会话，避免重复执行。
 
 需要脚本控制或从源码构建时，参见 [开发者指南](AGENTS.md)。
 

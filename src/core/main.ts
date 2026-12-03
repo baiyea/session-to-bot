@@ -1,10 +1,8 @@
 import { joinNative } from '../lib/path.js';
 import { createCodexAgent } from '../agents/codex/agent.js';
-import { createProjectAgent } from '../agents/codex/project-agent.js';
-import { createDesktopQueue, createWindowsDesktopQueue } from '../agents/codex/desktop-queue.js';
-import { checkDesktopReadiness } from '../agents/codex/desktop-readiness.js';
+import { createDesktopQueue } from '../agents/codex/desktop-queue.js';
+import { desktopExecutable } from '../agents/codex/desktop-readiness.js';
 import { createDingTalkProvisioner } from '../channels/dingtalk/provisioning.js';
-import { codexExecutable } from '../agents/codex/executable.js';
 import { controlPaths, startControlServer } from './control.js';
 import { createRuntime } from './runtime.js';
 import { BindingConflictError, openStore } from './store.js';
@@ -46,16 +44,10 @@ export async function startDaemon(paths = controlPaths()) {
 
   try {
     const store = openStore(joinNative(paths.directory, 'bridge.sqlite'));
-    const executable = codexExecutable();
-    const projectAgent = createProjectAgent(
-      executable,
-      joinNative(paths.directory, 'codex-projects'),
-    );
     const web = createAdminWeb();
     let cleanup: NodeJS.Timeout | undefined;
     closeRuntime = async () => {
       clearInterval(cleanup);
-      await projectAgent.close();
       await web.close();
       store.close();
     };
@@ -74,14 +66,11 @@ export async function startDaemon(paths = controlPaths()) {
     runtime = createRuntime({
       store,
       credentials: store.credentials,
-      agent: createCodexAgent(executable),
-      projectAgent,
-      desktopQueue:
-        process.platform === 'win32'
-          ? createWindowsDesktopQueue()
-          : createDesktopQueue(executable, (session, signal, turnId) =>
-              checkDesktopReadiness(session, signal, executable, turnId),
-            ),
+      agent: {
+        listSessions: async options =>
+          createCodexAgent(await desktopExecutable()).listSessions(options),
+      },
+      desktopQueue: createDesktopQueue(),
       openWeb: web.open,
       provisioner: createDingTalkProvisioner(),
     });

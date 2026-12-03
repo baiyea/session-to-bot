@@ -3,13 +3,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { applyLatest, applyOlder, type DetailView } from './session-history';
 import type {
-  ExecutionMode,
   ProvisioningInvitation,
   ProvisioningStatus,
   RobotMessage,
   SessionKey,
   SessionWorkspace as WorkspaceDetail,
-  WorkspaceBinding,
   WorkspaceHistory,
   WorkspaceSession,
 } from '../../core/contracts.ts';
@@ -38,7 +36,6 @@ const desktopLabels = {
   busy: '会话忙碌',
   not_loaded: '请在桌面打开会话',
   unsupported: '当前平台或版本暂不支持',
-  policy_unverified: '无法验证受管权限',
 };
 
 const date = new Intl.DateTimeFormat('zh-CN', {
@@ -223,14 +220,10 @@ export default function SessionDetail({
   const [historyError, setHistoryError] = useState('');
   const [registration, setRegistration] = useState<ProvisioningInvitation | true>();
   const [dismissed, setDismissed] = useState<string>();
-  const [confirmShared, setConfirmShared] = useState<'project' | 'desktop-queue'>();
-  const [changingMode, setChangingMode] = useState(false);
-  const [modeError, setModeError] = useState('');
   const [detailsOpen, setDetailsOpen] = useState(false);
   const detailsButton = useRef<HTMLButtonElement>(null);
   function closeDetails() {
     setDetailsOpen(false);
-    setConfirmShared(undefined);
   }
   useEffect(() => {
     if (!detailsOpen) return;
@@ -323,41 +316,6 @@ export default function SessionDetail({
   const detail = view?.detail;
   const binding = detail?.binding;
   const cannotBind = blocked || !!error || detail?.agentStatus !== 'available';
-  async function changeExecutionMode(mode: ExecutionMode) {
-    if (!binding || changingMode) return;
-    setChangingMode(true);
-    setModeError('');
-    try {
-      const updated = await call<WorkspaceBinding>({
-        command: 'setExecutionMode',
-        robotId: binding.robotId,
-        bindingId: binding.id,
-        expectedRevision: binding.executionRevision,
-        mode,
-        ...(mode !== 'direct' ? { acceptSharedContext: true } : {}),
-      });
-      setView(current =>
-        current &&
-        current.detail.binding?.id === updated.id &&
-        current.detail.binding.executionRevision <= updated.executionRevision
-          ? {
-              ...current,
-              detail: { ...current.detail, binding: updated, desktopReadiness: undefined },
-            }
-          : current,
-      );
-      setConfirmShared(undefined);
-    } catch (cause) {
-      setModeError(errorMessage(cause));
-    } finally {
-      setChangingMode(false);
-    }
-  }
-  useLayoutEffect(() => {
-    setConfirmShared(undefined);
-    setModeError('');
-  }, [binding?.id, binding?.executionRevision]);
-
   const history = view?.history;
   const restored = detail?.provisioning?.id !== dismissed ? detail?.provisioning : undefined;
   const invitation = typeof registration === 'object' ? registration : restored;
@@ -449,80 +407,15 @@ export default function SessionDetail({
             </dl>
             {detail && binding && (
               <section className="session-setup" aria-labelledby="execution-mode-title">
-                <h3 id="execution-mode-title">会话执行方式</h3>
+                <h3 id="execution-mode-title">桌面共享</h3>
                 <p className="muted" role="status">
-                  {binding.executionMode === 'project'
-                    ? '项目会话已启用'
-                    : binding.executionMode === 'desktop-queue'
-                      ? detail.desktopReadiness
-                        ? desktopLabels[detail.desktopReadiness]
-                        : '正在核对桌面权限…'
-                      : '直接续接原会话'}
+                  {detail.desktopReadiness
+                    ? desktopLabels[detail.desktopReadiness]
+                    : '正在检查桌面会话…'}
                 </p>
-                {confirmShared ? (
-                  <>
-                    <p>
-                      {confirmShared === 'project'
-                        ? '项目会话会复制原会话历史。钉钉机器人随后使用该项目会话，机器人回复可能引用这段历史。'
-                        : '桌面共享会让钉钉可用范围内的成员共享原会话历史。Windows 按 Desktop 当前权限执行，包括完全访问。请在钉钉管理可用范围。'}
-                    </p>
-                    <button
-                      type="button"
-                      disabled={changingMode}
-                      onClick={() => void changeExecutionMode(confirmShared)}
-                    >
-                      {confirmShared === 'project' ? '确认启用项目会话' : '确认启用桌面共享'}
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={changingMode}
-                      onClick={() => {
-                        setConfirmShared(undefined);
-                        setModeError('');
-                      }}
-                    >
-                      取消
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    {binding.executionMode !== 'project' && (
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={changingMode}
-                        onClick={() => setConfirmShared('project')}
-                      >
-                        启用项目会话
-                      </button>
-                    )}
-                    {binding.executionMode === 'direct' ? (
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={changingMode}
-                        onClick={() => setConfirmShared('desktop-queue')}
-                      >
-                        启用桌面共享
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={changingMode}
-                        onClick={() => void changeExecutionMode('direct')}
-                      >
-                        恢复直接续接
-                      </button>
-                    )}
-                  </>
-                )}
-                {modeError && (
-                  <p className="inline-error" role="alert">
-                    {modeError}
-                  </p>
-                )}
+                <p>
+                  钉钉可用范围内的成员共享原会话历史，任务按 Desktop 当前权限执行，包括完全访问。
+                </p>
               </section>
             )}
           </section>
@@ -562,6 +455,7 @@ export default function SessionDetail({
       {detail && !binding && fromList && !registration && !restored && (
         <section className="session-setup" aria-labelledby="session-setup-title">
           <h3 id="session-setup-title">未绑定机器人</h3>
+          <p>绑定后，钉钉可用范围内的成员共享此会话，任务按 Desktop 当前权限执行。</p>
           <p className="muted">
             {session.cwd} · {sessionId}
           </p>

@@ -4,13 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { joinNative, nativePath } from '../lib/path.ts';
 import { createInterface } from 'node:readline';
 import type { Socket } from 'node:net';
-import type {
-  BindInput,
-  ExecutionMode,
-  RobotMessageCursor,
-  SessionKey,
-  WorkspacePlatform,
-} from './contracts.js';
+import type { BindInput, RobotMessageCursor, SessionKey, WorkspacePlatform } from './contracts.js';
 
 export type RobotInput = { id?: string; name: string; appKey: string; appSecret: string };
 export type ControlRequest =
@@ -28,18 +22,9 @@ export type ControlRequest =
     }
   | { command: 'testRobot' | 'saveRobot'; robot: RobotInput }
   | { command: 'bind'; binding: BindInput }
-  | {
-      command: 'setExecutionMode';
-      robotId: string;
-      bindingId: string;
-      expectedRevision: number;
-      mode: ExecutionMode;
-      acceptSharedContext?: true;
-    }
   | { command: 'unbind'; robotId: string; bindingId?: string }
   | { command: 'listWorkspaceSessions'; agent: WorkspacePlatform; refresh?: boolean }
   | { command: 'getSessionWorkspace'; key: SessionKey }
-  | { command: 'runProjectTurn'; key: SessionKey; text: string }
   | { command: 'listRobotMessages'; key: SessionKey; before?: RobotMessageCursor }
   | { command: 'startProvisioning'; channel: 'dingtalk'; key: SessionKey }
   | { command: 'provisioningStatus' | 'cancelProvisioning'; id: string };
@@ -180,28 +165,10 @@ export function parseControlRequest(payload: unknown): ControlRequest | undefine
     if (before) return { command, key, before };
     return;
   }
-  if (command === 'runProjectTurn' && nonempty(body.text, 8000)) {
-    const key = sessionKey(body.key);
-    if (key) return { command, key, text: body.text.trim() };
-  }
   if (command === 'unbind' && nonempty(body.robotId)) {
     if (body.bindingId === undefined) return { command, robotId: body.robotId };
     if (nonempty(body.bindingId))
       return { command, robotId: body.robotId, bindingId: body.bindingId };
-  }
-  if (command === 'setExecutionMode') {
-    const { robotId, bindingId, expectedRevision, mode, acceptSharedContext } = body;
-    if (
-      !nonempty(robotId) ||
-      !nonempty(bindingId) ||
-      typeof expectedRevision !== 'number' ||
-      !Number.isSafeInteger(expectedRevision) ||
-      expectedRevision < 0
-    )
-      return;
-    if ((mode === 'desktop-queue' || mode === 'project') && acceptSharedContext === true)
-      return { command, robotId, bindingId, expectedRevision, mode, acceptSharedContext };
-    if (mode === 'direct') return { command, robotId, bindingId, expectedRevision, mode };
   }
   if (command === 'testRobot' || command === 'saveRobot') {
     const robot = record(body.robot);

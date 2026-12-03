@@ -75,16 +75,11 @@ exchange(
   'macOS 上怎么验证消息回传？',
   '从菜单栏打开管理后台，确认「发布助手」绑定到「版本发布检查」。在钉钉研发群发送测试消息后，核对这里的回复与群里收到的内容。',
 )
-store.setExecutionMode('r0', store.getRobotBinding('r0').id, 0, 'project', 'demo-project-001')
 const runtime = createRuntime({
   store,
   credentials: store.credentials,
   agent: { listSessions: async () => sessions },
   openWeb: web.open,
-  projectAgent: {
-    fork: async () => 'demo-project',
-    continueSession: async () => ({ kind: 'completed', text: 'fixture reply' }),
-  },
   desktopQueue: { check: async () => 'ready' },
   channel: ({ robotId }) => ({ connected: robotId !== 'r1', async connect() {}, async disconnect() {} }),
   provisioner: {

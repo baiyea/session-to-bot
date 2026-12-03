@@ -12,7 +12,7 @@ export type DesktopWriter = { executable: string; identity: string } | 'not_load
 const probe = String.raw`
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-if (!(Test-Path -LiteralPath $env:STB_WRITER_LOCK -PathType Leaf)) { 'null'; exit }
+if ($env:STB_WRITER_LOCK -and !(Test-Path -LiteralPath $env:STB_WRITER_LOCK -PathType Leaf)) { 'null'; exit }
 Add-Type @'
 using System;
 using System.Diagnostics;
@@ -60,8 +60,7 @@ public static class Writer {
     }
 }
 '@
-$writer = [Writer]::Find($env:STB_WRITER_LOCK)
-if (!$writer) { 'null'; exit }
+function Inspect($writer) {
 $package = [Writer]::Package($writer)
 if ($writer.ProcessName -ne 'codex' -or $package -notmatch '^OpenAI\.Codex_[^_]+_[^_]+_[^_]*_2p2nqsd0c76g0$') { throw 'Unknown Desktop package' }
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -77,23 +76,38 @@ if ($desktop.ProcessName -notin 'ChatGPT','Codex' -or $child.CommandLine -notmat
 @{
     executable = $writer.MainModule.FileName
     identity = "$package/$($desktop.Id)/$($desktop.StartTime.Ticks)/$($writer.Id)/$($writer.StartTime.Ticks)"
-} | ConvertTo-Json -Compress
+}
+}
+if ($env:STB_WRITER_LOCK) {
+    $writer = [Writer]::Find($env:STB_WRITER_LOCK)
+    if (!$writer) { 'null'; exit }
+    Inspect $writer | ConvertTo-Json -Compress
+} else {
+    # Listing has no target lock. Multiple windows are fine if their verified images agree.
+    $images = @(Get-Process -Name codex -ErrorAction SilentlyContinue | ForEach-Object {
+        try { Inspect $_ } catch { }
+    } | Sort-Object -Property { $_.executable } -Unique)
+    if ($images.Count -ne 1) { 'null'; exit }
+    $images[0] | ConvertTo-Json -Compress
+}
 `;
 
 export async function windowsDesktopWriter(
-  session: SessionRef,
+  session: SessionRef | undefined,
   signal: AbortSignal,
 ): Promise<DesktopWriter> {
   if (
     process.platform !== 'win32' ||
-    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(session.sessionId)
+    (session && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(session.sessionId))
   )
     return 'unsupported';
   try {
     const home = process.env.CODEX_HOME
       ? nativePath(process.env.CODEX_HOME)
       : joinNative(nativePath(homedir()), '.codex');
-    const lock = joinNative(home, 'thread-writer-locks', session.sessionId + '.lock');
+    const lock = session
+      ? joinNative(home, 'thread-writer-locks', session.sessionId + '.lock')
+      : '';
     const shell = joinNative(
       nativePath(process.env.SystemRoot ?? ''),
       'System32',
