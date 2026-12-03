@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { AgentAdapter, DesktopQueueAdapter, InboundMessage, MessageSent, QueueRef, ReplyTarget, TurnResult } from './contracts.js'
+import type { AgentAdapter, DesktopQueueAdapter, InboundMessage, MessageSent, ProjectAgent, QueueRef, ReplyTarget, TurnResult } from './contracts.js'
 import type { BridgeStore, Delivery } from './store.js'
 
 type BridgeOptions = {
   store: BridgeStore
   agent: AgentAdapter
   desktopQueue?: DesktopQueueAdapter
+  projectAgent?: ProjectAgent
   canDeliver?(robotId: string): boolean
   sendText(robotId: string, target: ReplyTarget, text: string, isCurrent: () => boolean, onSent: MessageSent): Promise<boolean | void>
 }
@@ -28,7 +29,7 @@ const sharedFailure = {
   withdrawn: '等待超时，已从桌面队列撤回本条消息。',
 }
 
-export function createBridge({ store, agent, desktopQueue, sendText, canDeliver = () => true }: BridgeOptions) {
+export function createBridge({ store, agent, desktopQueue, projectAgent, sendText, canDeliver = () => true }: BridgeOptions) {
   const workers = new Map<string, Promise<void>>()
   let active: AbortController | undefined
 
@@ -46,7 +47,7 @@ export function createBridge({ store, agent, desktopQueue, sendText, canDeliver 
       }
       try {
         const sent = await sendText(message.chat.robotId, message.replyTarget, text, readyToReply,
-          (part, fragment, at) => store.recordSent(id, part, fragment, at))
+          (part, fragment, at) => store.recordSent(id, part, fragment, at, status === 'completed' ? 'agent' : 'system'))
         store.finish(id, sent === false ? 'uncertain' : current() ? status : 'binding_changed')
       } catch {
         store.finish(id, 'uncertain')
@@ -139,7 +140,13 @@ export function createBridge({ store, agent, desktopQueue, sendText, canDeliver 
       }
       if (!canDeliver(message.chat.robotId)) return
       store.claim(id)
-      const result: TurnResult = await agent.continueSession(binding.session, message.text, signal)
+      const project = 'executionMode' in binding && binding.executionMode === 'project'
+      const runner = project
+        ? projectAgent && binding.projectSessionId
+          ? projectAgent.continueSession({ ...binding.session, sessionId: binding.projectSessionId }, message.text, signal)
+          : Promise.resolve({ kind: 'session_unavailable' } as const)
+        : agent.continueSession(binding.session, message.text, signal)
+      const result: TurnResult = await runner
         .catch(() => ({ kind: 'failed' }))
       if (!isCurrent()) {
         store.finish(id, 'binding_changed')
@@ -152,7 +159,7 @@ export function createBridge({ store, agent, desktopQueue, sendText, canDeliver 
           await sendText(message.chat.robotId, message.replyTarget,
             result.kind === 'completed' ? result.text : failureText[result.kind], mayReply, (part, text, occurredAt) => {
               try {
-                store.recordSent(id, part, text, occurredAt)
+                store.recordSent(id, part, text, occurredAt, result.kind === 'completed' ? 'agent' : 'system')
               } catch (error) {
                 archiveFailed = true
                 throw error

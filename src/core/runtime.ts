@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { createDingTalkChannel, type DingTalkConfig } from '../channels/dingtalk/channel.js'
 import { createBridge } from './bridge.js'
 import type {
-  AgentAdapter, BindInput, BridgeState, BridgeStatus, DesktopQueueAdapter, SessionBinding, SessionKey, SessionRef, SessionSummary,
+  AgentAdapter, BindInput, BridgeState, BridgeStatus, DesktopQueueAdapter, ProjectAgent, SessionBinding, SessionKey, SessionRef, SessionSummary,
   SessionWorkspace, WorkspaceBinding, WorkspaceSessions,
 } from './contracts.js'
 import { errorResponse, type ControlHandler, type ControlRequest, type ControlResponse, type RobotInput } from './control-protocol.js'
@@ -15,6 +15,7 @@ type RuntimeOptions = {
   credentials: CredentialStore
   agent: AgentAdapter
   desktopQueue?: DesktopQueueAdapter
+  projectAgent?: ProjectAgent
   openWeb(): Promise<URL>
   channel?: typeof createDingTalkChannel
   provisioner?: ProvisioningProvider
@@ -22,7 +23,7 @@ type RuntimeOptions = {
 
 const okay = (data?: unknown): ControlResponse => ({ ok: true, data })
 
-export function createRuntime({ store, credentials, agent, desktopQueue, openWeb, channel = createDingTalkChannel, provisioner }: RuntimeOptions) {
+export function createRuntime({ store, credentials, agent, desktopQueue, projectAgent, openWeb, channel = createDingTalkChannel, provisioner }: RuntimeOptions) {
   const channels = new Map<string, ReturnType<typeof createDingTalkChannel>>()
   const failures = new Set<string>()
   let state: BridgeState = 'stopped'
@@ -30,7 +31,7 @@ export function createRuntime({ store, credentials, agent, desktopQueue, openWeb
   let workspaceSnapshot: { expiresAt: number; sessions: Promise<SessionSummary[] | undefined> } | undefined
   const provisioning = provisioner && createProvisioning(provisioner, persistProvisionedRobot)
   const bridge = createBridge({
-    agent, store, desktopQueue,
+    agent, store, desktopQueue, projectAgent,
     canDeliver: robotId => channels.get(robotId)?.connected === true,
     async sendText(robotId, to, text, isCurrent, onSent) {
       const adapter = channels.get(robotId)
@@ -78,13 +79,26 @@ export function createRuntime({ store, credentials, agent, desktopQueue, openWeb
     }
   }
 
-  async function listWorkspaceSessions(): Promise<WorkspaceSessions> {
+  function availability(id: string, binding: SessionBinding | undefined, listed: SessionSummary | undefined,
+    available: boolean): SessionWorkspace['agentStatus'] {
+    if (bridge.isBusy(id)) return 'busy'
+    if (binding?.executionMode === 'project' && binding.projectSessionId && projectAgent) return 'available'
+    if (!available) return 'unavailable'
+    return listed ? listed.availability ?? 'available' : 'unknown'
+  }
+
+  async function listWorkspaceSessions(refresh?: boolean): Promise<WorkspaceSessions> {
+    if (refresh) workspaceSnapshot = undefined
     const available = await readWorkspaceSessions()
     const sessions = new Map((available ?? []).map(session => [session.sessionId, session]))
     const bindings = new Map(store.listSessionBindings('codex').map(binding => [binding.session.sessionId, binding]))
     const { robots } = status()
     for (const [id, binding] of bindings) {
-      if (!sessions.has(id)) sessions.set(id, { ...binding.session, title: id })
+      const listed = sessions.get(id)
+      sessions.set(id, {
+        ...(listed ?? { ...binding.session, title: id }),
+        availability: availability(id, binding, listed, !!available),
+      })
     }
     return {
       unavailable: !available,
@@ -99,12 +113,8 @@ export function createRuntime({ store, credentials, agent, desktopQueue, openWeb
     const sessions = await readWorkspaceSessions()
     const binding = store.getSessionBinding(key)
     const listed = sessions?.find(session => session.agent === key.agent && session.sessionId === key.sessionId)
-    let agentStatus: SessionWorkspace['agentStatus'] = 'unknown'
-    if (bridge.isBusy(key.sessionId)) agentStatus = 'busy'
-    else if (!sessions) agentStatus = 'unavailable'
-    else if (listed) agentStatus = listed.availability ?? 'available'
     return {
-      agentStatus,
+      agentStatus: availability(key.sessionId, binding, listed, !!sessions),
       ...(binding?.executionMode === 'desktop-queue' ? { desktopReadiness: await sharedReadiness(binding) } : {}),
       binding: binding && workspaceBinding(binding, status().robots),
       channels: [{ id: 'dingtalk', setup: provisioning ? 'qr' : 'manual' }, { id: 'feishu', setup: 'unavailable' }],
@@ -122,7 +132,7 @@ export function createRuntime({ store, credentials, agent, desktopQueue, openWeb
       if (!binding || binding.id !== request.bindingId || binding.executionRevision !== request.expectedRevision) {
         return errorResponse('binding_changed', '机器人绑定已变更，请刷新后重试。')
       }
-      if (request.mode === 'desktop-queue' && request.acceptSharedContext !== true) {
+      if (request.mode !== 'direct' && request.acceptSharedContext !== true) {
         return errorResponse('confirmation_required', '请先确认共享会话的上下文范围。')
       }
       if (request.mode === binding.executionMode) return okay(workspaceBinding(binding, status().robots))
@@ -133,7 +143,16 @@ export function createRuntime({ store, credentials, agent, desktopQueue, openWeb
             : readiness === 'unsupported' ? '当前平台或 Codex 版本暂不支持桌面共享。' : '当前环境无法验证 Codex 权限。')
         }
       }
-      const updated = store.setExecutionMode(binding.robotId, binding.id, request.expectedRevision, request.mode)
+      let projectSessionId: string | undefined
+      if (request.mode === 'project') {
+        if (!projectAgent) return errorResponse('unavailable', '项目后台不可用')
+        try {
+          projectSessionId = binding.projectSessionId ?? await projectAgent.fork(binding.session)
+        } catch {
+          return errorResponse('project_unavailable', '无法创建项目会话，请确认 Codex 已登录且原会话历史可读取')
+        }
+      }
+      const updated = store.setExecutionMode(binding.robotId, binding.id, request.expectedRevision, request.mode, projectSessionId)
       if (!updated) return errorResponse('binding_changed', '机器人绑定已变更，请刷新后重试。')
       bridge.wake()
       if (state === 'stopped') await bridge.withdrawRevoked()
@@ -241,8 +260,12 @@ export function createRuntime({ store, credentials, agent, desktopQueue, openWeb
   function bind(input: BindInput) {
     return serialize(async () => {
       if (!store.robotAccount(input.robotId)) return errorResponse('not_found', '请先添加钉钉机器人')
-      const session = (await agent.listSessions()).find(row => row.sessionId === input.session.sessionId && row.agent === input.session.agent)
-      if (!session) return errorResponse('not_found', '会话当前无法续接，请刷新列表后选择空闲会话')
+      const session = (await agent.listSessions({ includeActive: true }))
+        .find(row => row.sessionId === input.session.sessionId && row.agent === input.session.agent)
+      workspaceSnapshot = undefined
+      if (!session || session.availability === 'busy' || session.availability === 'unavailable') {
+        return errorResponse('not_found', '会话当前无法续接，请刷新列表后选择空闲会话')
+      }
       const reserved = store.pendingRegistrationId(session)
       if (provisioning?.hasWork(session) || (reserved && await credentials.get(reserved))) {
         return errorResponse('provisioning_pending', '该会话正在扫码接入，请先取消扫码或完成保存')
@@ -275,9 +298,17 @@ export function createRuntime({ store, credentials, agent, desktopQueue, openWeb
       case 'listSessions':
         return agent.listSessions().then(okay, () => errorResponse('codex_unavailable', '无法列出 Codex 会话，请确认本机已安装并登录 Codex'))
       case 'listWorkspaceSessions':
-        return okay(request.agent === 'codex' ? await listWorkspaceSessions() : { unavailable: true, items: [] })
+        return okay(request.agent === 'codex' ? await listWorkspaceSessions(request.refresh) : { unavailable: true, items: [] })
       case 'getSessionWorkspace':
         return okay(await getSessionWorkspace(request.key))
+      case 'runProjectTurn': {
+        const binding = store.getSessionBinding(request.key)
+        if (!projectAgent || binding?.executionMode !== 'project' || !binding.projectSessionId) {
+          return errorResponse('project_unavailable', '请先启用项目会话')
+        }
+        const session = { ...binding.session, sessionId: binding.projectSessionId }
+        return okay(await projectAgent.continueSession(session, request.text, AbortSignal.timeout(80_000)).catch(() => ({ kind: 'failed' })))
+      }
       case 'startProvisioning': {
         if (!provisioning) return errorResponse('unavailable', '钉钉扫码接入不可用')
         if (store.getSessionBinding(request.key)) return errorResponse('binding_conflict', '该会话已有绑定')
@@ -309,7 +340,9 @@ export function createRuntime({ store, credentials, agent, desktopQueue, openWeb
       case 'bind': return bind(request.binding)
       case 'setExecutionMode': return setExecutionMode(request)
       case 'unbind': return serialize(async () => {
-        store.unbindSession(request.robotId)
+        if (!store.unbindSession(request.robotId, request.bindingId)) {
+          return errorResponse('binding_changed', '机器人绑定已变更，请核对当前绑定后重试。')
+        }
         bridge.wake()
         if (state === 'stopped') await bridge.withdrawRevoked()
         return okay()

@@ -18,16 +18,19 @@ export interface Rpc {
   onMessage(handler: (message: JsonObject) => void): void
   onClose(handler: () => void): void
   close(): void
+  waitForExit?(): Promise<void>
 }
 
-export function openAppServer(executable: string): Rpc {
+export function openAppServer(executable: string, env = process.env): Rpc {
   const args = ['app-server', '--listen', 'stdio://']
   const script = executable.toLowerCase().endsWith('.js')
   const child = spawn(script ? process.execPath : executable, script ? [executable, ...args] : args, {
     windowsHide: true,
+    env,
     stdio: ['pipe', 'pipe', 'ignore'],
   })
   const lines = createInterface({ input: child.stdout })
+  const exited = new Promise<void>(resolve => child.once('close', () => resolve()))
   const pending = new Map<RpcId, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
   let nextId = 0
   let closed = false
@@ -100,5 +103,6 @@ export function openAppServer(executable: string): Rpc {
       child.stdin.end()
       child.kill()
     },
+    waitForExit: () => exited,
   }
 }

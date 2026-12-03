@@ -52,10 +52,10 @@ export function createProgram({ request = requestControl, launch = ensureDaemon,
     })
   program.command('execution-mode').description('查看或切换绑定的执行方式')
     .requiredOption('--robot <id>')
-    .addOption(new Option('--mode <mode>').choices(['direct', 'desktop-queue']))
+    .addOption(new Option('--mode <mode>').choices(['direct', 'desktop-queue', 'project']))
     .option('--accept-shared-context', '确认机器人可用范围内的成员可以共享会话上下文')
     .action(async ({ robot, mode, acceptSharedContext }: { robot: string; mode?: ExecutionMode; acceptSharedContext?: boolean }) => {
-      if (mode === 'desktop-queue' && !acceptSharedContext) throw new Error('请使用 --accept-shared-context 确认共享范围。')
+      if (mode && mode !== 'direct' && !acceptSharedContext) throw new Error('请使用 --accept-shared-context 确认共享范围。')
       const response = await request({ command: 'listBindings' })
       if (!response.ok) return result(response)
       const binding = (response.data as SessionBinding[]).find(entry => entry.robotId === robot)
@@ -63,6 +63,11 @@ export function createProgram({ request = requestControl, launch = ensureDaemon,
       if (!mode) return result(await request({ command: 'getSessionWorkspace', key: binding.session }), true)
       await result(await request({ command: 'setExecutionMode', robotId: robot, bindingId: binding.id,
         expectedRevision: binding.executionRevision, mode, ...(acceptSharedContext ? { acceptSharedContext: true } : {}) }), true)
+    })
+  program.command('project-send').description('向项目会话发送本机消息')
+    .requiredOption('--session <id>').requiredOption('--text <text>')
+    .action(async ({ session, text }) => {
+      await result(await request({ command: 'runProjectTurn', key: { agent: 'codex', sessionId: session }, text }), true)
     })
   return program
 }

@@ -20,18 +20,23 @@ type TurnEvent = {
   turn?: { id: string; status: string }
 }
 
-async function initialize(rpc: Rpc) {
-  await rpc.request('initialize', { clientInfo: { name: 'session_to_bot', title: 'Session to Bot', version: '0.1.0' } })
+export const projectPermission = 'stb-project-readonly'
+
+export async function initializeCodex(rpc: Rpc, experimental = false) {
+  await rpc.request('initialize', {
+    clientInfo: { name: 'session_to_bot', title: 'Session to Bot', version: '0.1.0' },
+    ...(experimental ? { capabilities: { experimentalApi: true } } : {}),
+  })
   rpc.notify('initialized')
 }
 
-export function createCodexAgent(executable: string, createRpc = openAppServer): AgentAdapter {
+export function createCodexAgent(executable: string, createRpc: (executable: string) => Rpc = openAppServer, project = false): AgentAdapter {
   return {
     async listSessions({ includeActive = false } = {}) {
       const rpc = createRpc(executable)
       const sessions: SessionSummary[] = []
       try {
-        await initialize(rpc)
+        await initializeCodex(rpc)
         let cursor: string | null = null
         const visited = new Set<string>()
         do {
@@ -130,13 +135,19 @@ export function createCodexAgent(executable: string, createRpc = openAppServer):
       const timeout = setTimeout(abort, 30 * 60_000)
       timeout.unref()
       try {
-        await initialize(rpc)
+        if (!project) await initializeCodex(rpc)
         let resumed: { thread: RemoteThread }
         try {
-          resumed = await rpc.request('thread/resume', {
-            threadId: session.sessionId, excludeTurns: true,
-            approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'workspace-write',
-          }) as typeof resumed
+          const loaded = project && (await rpc.request('thread/loaded/list', { limit: 100 }) as { data: string[] }).data
+            .includes(session.sessionId)
+          resumed = loaded
+            ? await rpc.request('thread/read', { threadId: session.sessionId, includeTurns: false }) as typeof resumed
+            : await rpc.request('thread/resume', {
+              threadId: session.sessionId, excludeTurns: true,
+              ...(project
+                ? { cwd: session.cwd, runtimeWorkspaceRoots: [session.cwd], approvalPolicy: 'never', permissions: projectPermission }
+                : { approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'workspace-write' }),
+            }) as typeof resumed
         } catch (error) {
           if (signal.aborted) return { kind: 'interrupted' }
           return { kind: error instanceof CodexActiveWriterError ? 'session_in_use' : 'session_unavailable' }
@@ -146,9 +157,10 @@ export function createCodexAgent(executable: string, createRpc = openAppServer):
         const started = await rpc.request('turn/start', {
           threadId: session.sessionId,
           input: [{ type: 'text', text, text_elements: [] }],
-          approvalPolicy: 'on-request',
-          approvalsReviewer: 'user',
-          sandboxPolicy: { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true },
+          ...(project
+            ? { cwd: session.cwd, approvalPolicy: 'never', permissions: projectPermission }
+            : { approvalPolicy: 'on-request', approvalsReviewer: 'user',
+              sandboxPolicy: { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true } }),
         }) as { turn: { id: string } }
         turnId = started.turn.id
         if (needsApproval) settle({ kind: 'approval_required' })
@@ -161,7 +173,11 @@ export function createCodexAgent(executable: string, createRpc = openAppServer):
       } finally {
         clearTimeout(timeout)
         signal.removeEventListener('abort', abort)
-        rpc.close()
+        if (!project || signal.aborted) rpc.close()
+        else {
+          rpc.onMessage(() => {})
+          rpc.onClose(() => {})
+        }
       }
     },
   }

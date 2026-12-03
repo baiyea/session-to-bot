@@ -15,17 +15,21 @@
 
 ## 安装前准备
 
-- **安装包。** macOS Apple Silicon 使用 `session-to-bot-0.1.0-darwin-arm64.dmg`，复制其中的 Session to Bot 到「应用程序」。Windows x64 使用 `session-to-bot-0.1.0-win32-x64.zip`，解压后启动 `Session to Bot.exe`。macOS 已实机验收，Windows 便携包已构建，实机验收待完成。 [验收记录](docs/verification/mvp.md)
+- **安装包。** macOS Apple Silicon 使用 `session-to-bot-0.1.0-darwin-arm64.dmg`，复制其中的 `SessionToBot.app` 到「应用程序」。Windows x64 使用 `session-to-bot-0.1.0-win32-x64.zip`，解压后启动 `Session to Bot.exe`。macOS 已实机验收，Windows 便携包已构建，实机验收待完成。 [验收记录](docs/verification/mvp.md)
 - **一个 Codex 会话。** 在运行 Session to Bot 的电脑上安装并登录 Codex，先完成一轮对话。电脑需要开机联网，目标会话需要能被续接。
 - **一个钉钉机器人。** 可在管理页扫码创建或关联钉钉机器人，也可使用已启用 Stream 并开通发送消息权限的企业应用机器人。要在群里用时，先把机器人加入目标群。
 
 ## 第一次绑定
 
 1. 启动 Session to Bot。在 macOS 菜单栏或 Windows 系统托盘点「打开管理后台」。
-2. 选中原 Codex 会话，选择钉钉并扫码确认，机器人会自动绑定。已有机器人也可以在「机器人与会话绑定」录入凭据并直接选中会话保存。
-3. 点「启动桥接」。显示「已连接」后，在钉钉单聊里发文本任务，或在可用群里 @机器人。钉钉送达的文本进入原 Codex 会话，最终答复发回原聊天。
+2. 点左栏「Codex」，在中栏选中原会话。右栏可点「钉钉扫码创建」并扫码确认，或点「绑定已有机器人」，选择空闲机器人并确认。尚未录入的机器人可在弹窗内添加，测试连接并保存后，再确认绑定。
+3. 点右上角桥接状态，选择「启动桥接」。显示「已连接」后，在钉钉单聊里发文本任务，或在可用群里 @机器人。钉钉送达的文本进入原 Codex 会话，最终答复发回原聊天。
 
 ## 日常操作
+
+### 使用项目会话
+
+在机器人绑定详情点「查看会话」，将鼠标移到「详情」，选择「启用项目会话」。Session to Bot 会以原会话历史创建一个由本机项目后台执行的分支。钉钉机器人使用该分支，管理页展示只读对话，Codex Desktop 可以继续使用原会话。
 
 ### 与 Codex Desktop 共用原会话
 
@@ -43,7 +47,8 @@ node --input-type=module -e "import { desktopQueuePolicy } from './dist/agents/c
 | --- | --- |
 | 暂停钉钉收发 | 在托盘或管理页点「停止桥接」。配置和绑定会保留。 |
 | 恢复收发 | 点「启动桥接」。 |
-| 让机器人停止触发 Codex | 在「机器人与会话绑定」中找到该机器人，点「解绑」。 |
+| 绑定机器人 | 从 Codex 中栏选中未绑定会话，在右栏完成绑定。已有绑定须先解除。命令行也可用 `bind --robot <id> --session <id>`。 |
+| 让机器人停止触发 Codex | 在「机器人」中选中机器人，点「解除绑定」并确认。 |
 | 结束本机服务 | 在托盘点「退出」，托盘、桥接后台和管理页服务都会关闭。 |
 
 首版支持钉钉与 Codex 的文本收发。收到本机审批提示时，到电脑上的 Codex 处理。使用桥接续接时，若 Codex Desktop 持有会话写锁，等桌面端释放后再发一条消息。

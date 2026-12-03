@@ -40,3 +40,9 @@ dist/
 next-env.d.ts
 *.tsbuildinfo
 release/
+
+# macos
+.DS_Store
+
+# docs
+/docs/design/Beta

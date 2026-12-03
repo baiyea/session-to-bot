@@ -4,7 +4,6 @@ import { cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileS
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
-const appName = 'Session to Bot'
 const identifier = 'dev.session-to-bot.desktop'
 const crossWin = process.argv.includes('--win-x64') && process.platform === 'darwin'
 const targetPlatform = crossWin ? 'win32' : process.platform
@@ -12,6 +11,7 @@ const targetArch = crossWin ? 'x64' : process.arch
 const mac = targetPlatform === 'darwin'
 const win = targetPlatform === 'win32'
 if (!mac && !win) throw new Error('请使用 macOS 或 Windows 构建安装包')
+const appName = mac ? 'SessionToBot' : 'Session to Bot'
 const repository = process.cwd()
 const release = resolve('release')
 const stage = mkdtempSync(join(tmpdir(), 'session-to-bot-package-'))

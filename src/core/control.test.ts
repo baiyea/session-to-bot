@@ -17,6 +17,13 @@ it('requires an explicit shared-context confirmation and a valid binding revisio
   expect(parseControlRequest({ ...request, expectedRevision: -1, acceptSharedContext: true })).toBeUndefined()
 })
 
+it('preserves the binding confirmed by the unbind caller', () => {
+  const request = { command: 'unbind', robotId: 'robot' }
+  expect(parseControlRequest(request)).toEqual(request)
+  expect(parseControlRequest({ ...request, bindingId: 'old-binding' })).toEqual({ ...request, bindingId: 'old-binding' })
+  expect(parseControlRequest({ ...request, bindingId: '' })).toBeUndefined()
+})
+
 it('validates workspace platforms and history cursors at the control boundary', () => {
   const key = { agent: 'codex', sessionId: 'existing' }
   const request = { command: 'listRobotMessages', key, before: { occurredAt: 100, id: 1 } }
@@ -70,4 +77,9 @@ describe('local control', () => {
     await server.close()
     expect(await requestControl({ command: 'status' }, paths)).toMatchObject({ ok: false, code: 'unavailable' })
   })
+})
+it('rejects legacy requests to replace a binding', () => {
+  const binding = { robotId: 'robot', session: { agent: 'codex', sessionId: 'next' }, replace: { id: 'old', executionRevision: 1 } }
+  expect(parseControlRequest({ command: 'bind', binding })).toBeUndefined()
+  expect(parseControlRequest({ command: 'bind', binding: { ...binding, replace: {} } })).toBeUndefined()
 })

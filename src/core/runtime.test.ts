@@ -6,6 +6,32 @@ import type { ProvisioningInvitation, SessionSummary } from './contracts.js'
 
 const workspaceSession: SessionSummary = { agent: 'codex', sessionId: 'existing', cwd: '/work', title: '检查发布' }
 
+it('keeps the robot binding and routes management input to its isolated project thread', async () => {
+  const store = openStore(':memory:')
+  try {
+    const binding = store.bindSession('robot', workspaceSession)
+    const project = { ...workspaceSession, sessionId: 'project-fork' }
+    const agent = {
+      fork: vi.fn(async () => project.sessionId),
+      continueSession: vi.fn(async () => ({ kind: 'completed', text: 'from project' } as const)),
+    }
+    const runtime = createRuntime({
+      store, agent: { listSessions: async () => [workspaceSession], continueSession: async () => ({ kind: 'session_in_use' }) },
+      projectAgent: agent,
+      credentials: { get: async () => null, set: async () => {}, delete: async () => {} },
+      openWeb: async () => new URL('http://127.0.0.1'),
+    })
+    await expect(runtime.handle({ command: 'setExecutionMode', robotId: 'robot', bindingId: binding.id,
+      expectedRevision: 0, mode: 'project', acceptSharedContext: true })).resolves.toMatchObject({ ok: true })
+    expect(store.getRobotBinding('robot')).toMatchObject({
+      id: binding.id, session: { sessionId: workspaceSession.sessionId, cwd: workspaceSession.cwd }, projectSessionId: project.sessionId,
+    })
+    await expect(runtime.handle({ command: 'runProjectTurn', key: workspaceSession, text: 'test' }))
+      .resolves.toMatchObject({ ok: true, data: { kind: 'completed', text: 'from project' } })
+    expect(agent.continueSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: project.sessionId }), 'test', expect.any(AbortSignal))
+  } finally { store.close() }
+})
+
 function workspaceRuntime(store: ReturnType<typeof openStore>, listSessions = async () => [workspaceSession]) {
   return createRuntime({
     store, agent: { listSessions, continueSession: async () => ({ kind: 'failed' }) },
@@ -43,6 +69,22 @@ it('binds an existing robot without a chat and revokes the robot binding from th
     await expect(runtime.handle({ command: 'listBindings' })).resolves.toEqual({ ok: true, data: [binding] })
     await expect(runtime.handle({ command: 'unbind', robotId: robot.id })).resolves.toMatchObject({ ok: true })
     expect(store.getRobotBinding(robot.id)).toBeUndefined()
+  } finally { store.close() }
+})
+
+it('keeps a replacement binding when the user confirmed an earlier one', async () => {
+  const store = openStore(':memory:')
+  try {
+    const robotId = 'robot'
+    const earlier = store.bindSession(robotId, workspaceSession)
+    store.unbindSession(robotId)
+    const replacement = store.bindSession(robotId, { agent: 'codex', sessionId: 'replacement', cwd: workspaceSession.cwd })
+    const runtime = workspaceRuntime(store)
+    await expect(runtime.handle({ command: 'unbind', robotId, bindingId: earlier.id }))
+      .resolves.toMatchObject({ ok: false, code: 'binding_changed' })
+    expect(store.getRobotBinding(robotId)).toEqual(replacement)
+    await expect(runtime.handle({ command: 'unbind', robotId, bindingId: replacement.id })).resolves.toMatchObject({ ok: true })
+    expect(store.getRobotBinding(robotId)).toBeUndefined()
   } finally { store.close() }
 })
 
@@ -241,5 +283,16 @@ it('preserves a robot identity while permitting secret rotation', async () => {
     expect(credentials.set).not.toHaveBeenCalled()
     await expect(runtime.handle({ command: 'saveRobot', robot: { ...robot, appKey: 'existing' } })).resolves.toMatchObject({ ok: true })
     expect(store.getRobotBinding(chat.robotId)).toEqual(oldBinding)
+  } finally { store.close() }
+})
+it('keeps the current binding if the target became unavailable', async () => {
+  const store = openStore(':memory:')
+  try {
+    store.addRobot({ id: 'robot', name: 'Robot' }, 'account')
+    const previous = store.bindSession('robot', { agent: 'codex', cwd: workspaceSession.cwd, sessionId: 'previous' })
+    const runtime = workspaceRuntime(store, async () => [{ ...workspaceSession, availability: 'unavailable' as const }])
+    await expect(runtime.handle({ command: 'bind', binding: { robotId: 'robot', session: workspaceSession } }))
+      .resolves.toMatchObject({ ok: false })
+    expect(store.getRobotBinding('robot')).toEqual(previous)
   } finally { store.close() }
 })

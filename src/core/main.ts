@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { createCodexAgent } from '../agents/codex/agent.js'
+import { createProjectAgent } from '../agents/codex/project-agent.js'
 import { createDesktopQueue } from '../agents/codex/desktop-queue.js'
 import { checkDesktopReadiness } from '../agents/codex/desktop-readiness.js'
 import { createDingTalkProvisioner } from '../channels/dingtalk/provisioning.js'
@@ -44,10 +45,13 @@ export async function startDaemon(paths = controlPaths()) {
 
   try {
     const store = openStore(join(paths.directory, 'bridge.sqlite'))
+    const executable = codexExecutable()
+    const projectAgent = createProjectAgent(executable, join(paths.directory, 'codex-projects'))
     const web = createAdminWeb()
     let cleanup: NodeJS.Timeout | undefined
     closeRuntime = async () => {
       clearInterval(cleanup)
+      await projectAgent.close()
       await web.close()
       store.close()
     }
@@ -60,9 +64,8 @@ export async function startDaemon(paths = controlPaths()) {
         console.error('机器人消息清理失败')
       }
     }, 60 * 60 * 1000).unref()
-    const executable = codexExecutable()
     runtime = createRuntime({
-      store, credentials: credentialStore(), agent: createCodexAgent(executable),
+      store, credentials: credentialStore(), agent: createCodexAgent(executable), projectAgent,
       desktopQueue: createDesktopQueue(executable, (session, signal, turnId) => checkDesktopReadiness(session, signal, executable, turnId)),
       openWeb: web.open, provisioner: createDingTalkProvisioner(),
     })

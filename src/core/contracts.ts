@@ -1,8 +1,8 @@
 export type ChatRef = { robotId: string; chatId: string }
 export type SessionRef = { agent: 'codex'; sessionId: string; cwd: string }
 export type SessionKey = Pick<SessionRef, 'agent' | 'sessionId'>
-export type ExecutionMode = 'direct' | 'desktop-queue'
-export type SessionBinding = { id: string; robotId: string; session: SessionRef; executionMode: ExecutionMode; executionRevision: number }
+export type ExecutionMode = 'direct' | 'desktop-queue' | 'project'
+export type SessionBinding = { id: string; robotId: string; session: SessionRef; executionMode: ExecutionMode; executionRevision: number; projectSessionId?: string }
 export type ProvisioningInvitation = { id: string; verificationUrl?: string; qrCode?: string; expiresAt?: number }
 export type ProvisioningPollDiagnostic =
   | { state: 'waiting' | 'success' | 'expired' | 'rejected' | 'unknown' | 'network' | 'invalid_response' | 'invalid_receipt' }
@@ -16,6 +16,7 @@ export type ProvisioningStatus = { diagnostic?: ProvisioningPollDiagnostic } & (
 export type RobotMessage = {
   id: number
   direction: 'in' | 'out'
+  origin?: 'agent' | 'system'
   text: string
   speaker: string
   chatName: string
@@ -70,6 +71,10 @@ export interface ChannelAdapter {
 export interface AgentAdapter {
   listSessions(options?: { includeActive?: boolean }): Promise<SessionSummary[]>
   continueSession(session: SessionRef, text: string, signal: AbortSignal): Promise<TurnResult>
+}
+
+export interface ProjectAgent extends Pick<AgentAdapter, 'continueSession'> {
+  fork(session: SessionRef): Promise<string>
 }
 
 export type DesktopQueueReadiness = 'ready' | 'busy' | 'not_loaded' | 'unsupported' | 'policy_unverified'

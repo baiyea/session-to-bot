@@ -11,9 +11,10 @@ export type ControlRequest =
   | { command: 'testRobot' | 'saveRobot'; robot: RobotInput }
   | { command: 'bind'; binding: BindInput }
   | { command: 'setExecutionMode'; robotId: string; bindingId: string; expectedRevision: number; mode: ExecutionMode; acceptSharedContext?: true }
-  | { command: 'unbind'; robotId: string }
-  | { command: 'listWorkspaceSessions'; agent: WorkspacePlatform }
+  | { command: 'unbind'; robotId: string; bindingId?: string }
+  | { command: 'listWorkspaceSessions'; agent: WorkspacePlatform; refresh?: boolean }
   | { command: 'getSessionWorkspace'; key: SessionKey }
+  | { command: 'runProjectTurn'; key: SessionKey; text: string }
   | { command: 'listRobotMessages'; key: SessionKey; before?: RobotMessageCursor }
   | { command: 'startProvisioning'; channel: 'dingtalk'; key: SessionKey }
   | { command: 'provisioningStatus' | 'cancelProvisioning'; id: string }
@@ -88,7 +89,7 @@ export function parseControlRequest(payload: unknown): ControlRequest | undefine
   const command = body.command
   if (noPayload.has(command)) return { command } as ControlRequest
   if (command === 'listWorkspaceSessions' && (body.agent === 'codex' || body.agent === 'claude')) {
-    return { command, agent: body.agent }
+    return { command, agent: body.agent, ...(body.refresh === true ? { refresh: true } : {}) }
   }
   if (command === 'startProvisioning' && body.channel === 'dingtalk') {
     const key = sessionKey(body.key)
@@ -105,12 +106,19 @@ export function parseControlRequest(payload: unknown): ControlRequest | undefine
     if (before) return { command, key, before }
     return
   }
-  if (command === 'unbind' && nonempty(body.robotId)) return { command, robotId: body.robotId }
+  if (command === 'runProjectTurn' && nonempty(body.text, 8000)) {
+    const key = sessionKey(body.key)
+    if (key) return { command, key, text: body.text.trim() }
+  }
+  if (command === 'unbind' && nonempty(body.robotId)) {
+    if (body.bindingId === undefined) return { command, robotId: body.robotId }
+    if (nonempty(body.bindingId)) return { command, robotId: body.robotId, bindingId: body.bindingId }
+  }
   if (command === 'setExecutionMode') {
     const { robotId, bindingId, expectedRevision, mode, acceptSharedContext } = body
     if (!nonempty(robotId) || !nonempty(bindingId) || typeof expectedRevision !== 'number' ||
       !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) return
-    if (mode === 'desktop-queue' && acceptSharedContext === true) return { command, robotId, bindingId, expectedRevision, mode, acceptSharedContext }
+    if ((mode === 'desktop-queue' || mode === 'project') && acceptSharedContext === true) return { command, robotId, bindingId, expectedRevision, mode, acceptSharedContext }
     if (mode === 'direct') return { command, robotId, bindingId, expectedRevision, mode }
   }
   if (command === 'testRobot' || command === 'saveRobot') {
@@ -122,6 +130,8 @@ export function parseControlRequest(payload: unknown): ControlRequest | undefine
   if (command === 'bind') {
     const binding = record(body.binding)
     const session = sessionKey(binding?.session)
-    if (session && nonempty(binding?.robotId)) return { command, binding: { robotId: binding.robotId, session } }
+    if (!session || !nonempty(binding?.robotId)) return
+    if (binding.replace !== undefined) return
+    return { command, binding: { robotId: binding.robotId, session } }
   }
 }

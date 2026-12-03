@@ -28,8 +28,8 @@ export class BindingConflictError extends Error {}
 
 function sessionBinding(row: SessionBindingRow | undefined): SessionBinding | undefined {
   if (!row) return
-  const { id, robotId, executionMode, executionRevision, ...session } = row
-  return { id, robotId, executionMode, executionRevision, session }
+  const { id, robotId, executionMode, executionRevision, projectSessionId, ...session } = row
+  return { id, robotId, executionMode, executionRevision, session, ...(projectSessionId ? { projectSessionId } : {}) }
 }
 
 export function openStore(path: string) {
@@ -52,7 +52,7 @@ export function openStore(path: string) {
   }
 
   const sessionColumns = `id, robot_id AS robotId, agent, session_id AS sessionId, cwd,
-    execution_mode AS executionMode, execution_revision AS executionRevision`
+    execution_mode AS executionMode, execution_revision AS executionRevision, project_session_id AS projectSessionId`
 
   function getRobotBinding(robotId: string) {
     return sessionBinding(db.prepare(`SELECT ${sessionColumns} FROM session_bindings WHERE robot_id = ?`)
@@ -126,9 +126,13 @@ export function openStore(path: string) {
     CREATE INDEX IF NOT EXISTS robot_messages_history ON robot_messages(binding_id, occurred_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS robot_messages_expiry ON robot_messages(occurred_at);
       `)
+      if (!db.prepare('PRAGMA table_info(robot_messages)').all().some(row => row.name === 'origin')) {
+        db.exec('ALTER TABLE robot_messages ADD COLUMN origin TEXT')
+      }
       const bindingFields = new Set(db.prepare('PRAGMA table_info(session_bindings)').all().map(row => row.name))
       if (!bindingFields.has('execution_mode')) db.exec("ALTER TABLE session_bindings ADD COLUMN execution_mode TEXT NOT NULL DEFAULT 'direct'")
       if (!bindingFields.has('execution_revision')) db.exec('ALTER TABLE session_bindings ADD COLUMN execution_revision INTEGER NOT NULL DEFAULT 0')
+      if (!bindingFields.has('project_session_id')) db.exec('ALTER TABLE session_bindings ADD COLUMN project_session_id TEXT')
       const deliveryFields = new Set(db.prepare('PRAGMA table_info(deliveries)').all().map(row => row.name))
       if (!deliveryFields.has('client_user_message_id')) db.exec('ALTER TABLE deliveries ADD COLUMN client_user_message_id TEXT')
       if (!deliveryFields.has('queue_item_id')) db.exec('ALTER TABLE deliveries ADD COLUMN queue_item_id TEXT')
@@ -210,14 +214,15 @@ export function openStore(path: string) {
     bindSession(robotId: string, session: SessionRef) {
       return transaction(() => saveSessionBinding(robotId, session))
     },
-    setExecutionMode(robotId: string, bindingId: string, expectedRevision: number, mode: ExecutionMode) {
+    setExecutionMode(robotId: string, bindingId: string, expectedRevision: number, mode: ExecutionMode, projectSessionId?: string) {
       return transaction(() => {
         const binding = getRobotBinding(robotId)
         if (!binding || binding.id !== bindingId || binding.executionRevision !== expectedRevision) return undefined
         if (binding.executionMode === mode) return binding
+        if (mode === 'project' && !projectSessionId && !binding.projectSessionId) return undefined
         requestSharedWithdrawals(robotId)
-        db.prepare('UPDATE session_bindings SET execution_mode = ?, execution_revision = execution_revision + 1 WHERE id = ?')
-          .run(mode, bindingId)
+        db.prepare('UPDATE session_bindings SET execution_mode = ?, project_session_id = COALESCE(?, project_session_id), execution_revision = execution_revision + 1 WHERE id = ?')
+          .run(mode, projectSessionId ?? null, bindingId)
         return getRobotBinding(robotId)
       })
     },
@@ -242,11 +247,13 @@ export function openStore(path: string) {
         return binding
       })
     },
-    unbindSession(robotId: string) {
-      transaction(() => {
+    unbindSession(robotId: string, bindingId?: string) {
+      return transaction(() => {
+        if (bindingId !== undefined && getRobotBinding(robotId)?.id !== bindingId) return false
         requestSharedWithdrawals(robotId)
         db.prepare('DELETE FROM session_bindings WHERE robot_id = ?').run(robotId)
         db.prepare('DELETE FROM bindings WHERE robot_id = ?').run(robotId)
+        return true
       })
     },
     accept(message: InboundMessage) {
@@ -278,7 +285,7 @@ export function openStore(path: string) {
       })
     },
     listRobotMessages(bindingId: string, before?: RobotMessageCursor): RobotMessagePage {
-      const query = db.prepare(`SELECT id, direction, text, speaker, chat_name AS chatName, occurred_at AS occurredAt
+      const query = db.prepare(`SELECT id, direction, origin, text, speaker, chat_name AS chatName, occurred_at AS occurredAt
         FROM robot_messages WHERE binding_id = ? AND occurred_at > ?
         ${before ? 'AND (occurred_at, id) < (?, ?)' : ''}
         ORDER BY occurred_at DESC, id DESC LIMIT ?`)
@@ -288,6 +295,7 @@ export function openStore(path: string) {
       const items: RobotMessage[] = []
       let bytes = 0
       for (const row of rows) {
+        if (row.origin == null) delete row.origin
         bytes += Buffer.byteLength(JSON.stringify(row)) + 1
         const last = items.at(-1)
         if (last && (bytes > historyPageBytes || items.length === historyPageSize)) {
@@ -297,13 +305,13 @@ export function openStore(path: string) {
       }
       return { items }
     },
-    recordSent(deliveryId: number, part: number, text: string, occurredAt: number) {
+    recordSent(deliveryId: number, part: number, text: string, occurredAt: number, origin?: RobotMessage['origin']) {
       db.prepare(`INSERT INTO robot_messages
-        (binding_id, delivery_id, direction, part, text, speaker, chat_name, occurred_at)
+        (binding_id, delivery_id, direction, part, text, speaker, chat_name, occurred_at, origin)
         SELECT json_extract(d.binding, '$.bindingId'), d.id, 'out', ?, ?,
-          COALESCE(r.name, '机器人'), json_extract(d.message, '$.chatName'), ?
+          COALESCE(r.name, '机器人'), json_extract(d.message, '$.chatName'), ?, ?
         FROM deliveries d LEFT JOIN robots r ON r.id = d.robot_id WHERE d.id = ?
-        ON CONFLICT(delivery_id, direction, part) DO NOTHING`).run(part, text, occurredAt, deliveryId)
+        ON CONFLICT(delivery_id, direction, part) DO NOTHING`).run(part, text, occurredAt, origin ?? null, deliveryId)
     },
     purgeExpiredMessages(now: number) {
       const cutoff = now - retentionMs

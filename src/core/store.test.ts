@@ -211,3 +211,18 @@ it('recovers an authorized legacy delivery and replies to its original group', a
     expect(store.deliveryStatus('robot', 'queued')).toBe('completed')
   } finally { await bridge.stop(); store.close() }
 })
+it('requires explicit unbinding and isolates history when binding again', () => {
+  const store = openStore(':memory:')
+  try {
+    const original = store.bindSession('robot', session)
+    const shared = store.setExecutionMode('robot', original.id, 0, 'desktop-queue')!
+    store.accept(incoming('previous'))
+    expect(() => store.bindSession('robot', otherSession)).toThrow()
+    expect(store.getRobotBinding('robot')).toEqual(shared)
+    store.unbindSession('robot', original.id)
+    const next = store.bindSession('robot', otherSession)
+    expect(next.id).not.toBe(original.id)
+    expect(next.executionMode).toBe('direct')
+    expect(store.listRobotMessages(next.id).items).toEqual([])
+  } finally { store.close() }
+})

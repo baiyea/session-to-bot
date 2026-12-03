@@ -1,0 +1,47 @@
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import type { BridgeStatus } from '../../core/contracts.ts'
+import { Icon } from './icons'
+
+export const agentLabels = { available: '可续接', busy: '处理中', unavailable: '暂不可用', unknown: '状态未知' }
+export const modeLabels = { direct: '直接续接', 'desktop-queue': '桌面共享', project: '项目会话' }
+const connectionLabels = { connected: '已连接', disconnected: '正在重连', stopped: '已停止', error: '连接失败' }
+
+export function RobotConnection({ status }: { status: BridgeStatus['robots'][number]['status'] }) {
+  return <span className="status" data-state={status}>{connectionLabels[status]}</span>
+}
+
+export function Modal({ title, close, busy, children }: {
+  title: string
+  close(): void
+  busy?: boolean
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus()
+    return () => {
+      dialog.close()
+      if (document.activeElement === document.body) {
+        document.querySelector<HTMLElement>('.agents [aria-current=true]')?.focus()
+      }
+    }
+  }, [])
+  return <dialog ref={ref} aria-label={title} onCancel={event => {
+    event.preventDefault()
+    if (!busy) close()
+  }}>
+    <header className="spread"><h2>{title}</h2>
+      <button type="button" className="icon text-button" aria-label="关闭" disabled={busy} onClick={close}><Icon name="x" /></button>
+    </header>
+    {children}
+  </dialog>
+}
+
+export function Search({ label, value, change }: { label: string; value: string; change(value: string): void }) {
+  return <label className="filter"><Icon name="search" />
+    <input type="search" aria-label={label} placeholder={label} value={value}
+      onChange={event => change(event.target.value)} />
+  </label>
+}

@@ -31,7 +31,9 @@ it.each(['ready', 'policy_unverified'] as const)('checks the recovered original 
     observe: vi.fn(async () => ({ kind: 'completed', turnId: 'turn', text: 'shared reply' } as const)),
     withdraw: async () => 'unconfirmed',
   }
-  const sendText = vi.fn(async () => {})
+  const sendText = vi.fn<Parameters<typeof createBridge>[0]['sendText']>(async (_robot, _target, text, _current, onSent) => {
+    onSent(0, text, Date.now())
+  })
   const continueSession = vi.fn<() => Promise<TurnResult>>()
   const bridge = createBridge({ store, agent: { listSessions: async () => [], continueSession }, desktopQueue, sendText })
   try {
@@ -44,6 +46,7 @@ it.each(['ready', 'policy_unverified'] as const)('checks the recovered original 
     expect(sendText).toHaveBeenCalledWith('robot', { type: 'group', id: 'group' },
       readiness === 'ready' ? 'shared reply' : '本次结果未知，请在桌面查看。', expect.any(Function), expect.any(Function))
     expect(store.deliveryStatus('robot', 'recover')).toBe(readiness === 'ready' ? 'completed' : 'uncertain')
+    expect(store.listRobotMessages(binding.id).items[0].origin).toBe(readiness === 'ready' ? 'agent' : 'system')
   } finally { await bridge.stop(); store.close() }
 })
 
@@ -180,6 +183,7 @@ describe('message bridge', () => {
       await bridge.accept(message('question'))
       await bridge.idle()
       const archived = store.listRobotMessages(store.getSessionBinding(session)!.id).items
+      expect(archived[0].origin).toBe('agent')
       expect(archived.map(item => [item.direction, item.text])).toEqual([
         ['out', 'confirmed chunk'], ['in', 'question'],
       ])
