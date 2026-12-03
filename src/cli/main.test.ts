@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { createProgram } from './main.js'
+import manifest from '../../package.json'
 
 describe('CLI', () => {
+  it('reports the packaged version', () => {
+    expect(createProgram().version()).toBe(manifest.version)
+  })
+
   it('prints exactly one JSON result when the daemon is stopped', async () => {
     const lines: string[] = []
     const program = createProgram({

@@ -132,6 +132,8 @@ export function parseControlRequest(payload: unknown): ControlRequest | undefine
     const session = sessionKey(binding?.session)
     if (!session || !nonempty(binding?.robotId)) return
     if (binding.replace !== undefined) return
-    return { command, binding: { robotId: binding.robotId, session } }
+    const { expectedCwd } = binding
+    if (expectedCwd !== undefined && typeof expectedCwd !== 'string') return
+    return { command, binding: { robotId: binding.robotId, session, expectedCwd } }
   }
 }

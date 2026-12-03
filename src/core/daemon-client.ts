@@ -20,7 +20,7 @@ async function launch() {
     const response = await requestControl({ command: 'status' })
     if (response.ok || !['unavailable', 'starting'].includes(response.code)) return response
   }
-  return errorResponse('unavailable', '后台启动失败，请检查应用安装和系统凭据权限')
+  return errorResponse('unavailable', '后台启动失败，请检查应用安装和本机数据目录权限')
 }
 
 export function ensureDaemon(): Promise<ControlResponse> {

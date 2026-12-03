@@ -56,6 +56,7 @@ export type LegacyChatBinding = {
 export type BindInput = {
   robotId: string
   session: SessionKey
+  expectedCwd?: string
 }
 
 export type TurnResult =

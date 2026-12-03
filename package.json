@@ -1,6 +1,6 @@
 {
   "name": "session-to-bot",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "engines": {
@@ -11,32 +11,33 @@
   },
   "scripts": {
     "test": "vitest run",
+    "test:e2e": "pnpm test && pnpm run typecheck && pnpm run build:node && pnpm run build:web && python3 scripts/verification/desktop.py",
+    "test:e2e:live": "node scripts/verification/live.mjs",
     "typecheck": "tsc --noEmit",
     "build:node": "tsc && node --input-type=module -e \"import { cpSync } from 'node:fs'; cpSync('src/tray/assets', 'dist/tray/assets', { recursive: true })\"",
-    "build:web": "next build src/web",
+    "build:web": "next build src/web && node --input-type=module -e \"import { cpSync, existsSync } from 'node:fs'; const root = 'src/web/'; const target = root + '.next/standalone/src/web/'; cpSync(root + '.next/static', target + '.next/static', { recursive: true }); if (existsSync(root + 'public')) cpSync(root + 'public', target + 'public', { recursive: true });\"",
     "dev:web": "next dev src/web -H 127.0.0.1",
     "tray": "node dist/tray/main.js",
-    "package": "node scripts/package.ts",
-    "prepackage": "npm run build:node && npm run build:web",
-    "postbuild:web": "node --input-type=module -e \"import { cpSync, existsSync } from 'node:fs'; const root = 'src/web/'; const target = root + '.next/standalone/src/web/'; cpSync(root + '.next/static', target + '.next/static', { recursive: true }); if (existsSync(root + 'public')) cpSync(root + 'public', target + 'public', { recursive: true });\""
+    "dist:mac": "pnpm run package --mac",
+    "dist:win": "pnpm run package --win-x64",
+    "package": "pnpm run build:node && pnpm run build:web && node scripts/package.ts"
   },
   "dependencies": {
-    "@napi-rs/keyring": "^2.1.2",
     "@trayjs/trayjs": "0.0.10",
     "commander": "^14.0.0",
-    "next": "^16.4.0",
-    "qrcode": "1.5.4",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "qrcode": "1.5.4"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/qrcode": "1.5.6",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "next": "^16.4.0",
     "postject": "1.0.0-alpha.6",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
     "typescript": "~5.9.3",
     "vitest": "^4.1.0"
   },
-  "packageManager": "npm@11.21.3"
+  "packageManager": "pnpm@10.31.0"
 }

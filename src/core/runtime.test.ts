@@ -296,3 +296,76 @@ it('keeps the current binding if the target became unavailable', async () => {
     expect(store.getRobotBinding('robot')).toEqual(previous)
   } finally { store.close() }
 })
+
+it.each(['busy', 'unavailable', 'missing', 'confirmed', 'repeat', 'cancelled'] as const)(
+  'checks the selected session throughout QR setup (%s)', async scenario => {
+    const store = openStore(':memory:')
+    let listed = [workspaceSession]
+    const receipt = { appKey: 'demo', appSecret: 'private' }
+    let confirm!: () => void
+    const first = new Promise<typeof receipt>(resolve => { confirm = () => resolve(receipt) })
+    const begin = vi.fn(async () => ({
+      verificationUrl: 'https://example.org', deviceCode: 'test', intervalMs: 1000, expiresAt: Date.now() + 30_000,
+    }))
+    const save = vi.fn(async () => {})
+    const runtime = createRuntime({
+      store, credentials: { get: async () => null, set: save, delete: async () => {} },
+      agent: { listSessions: async () => listed, continueSession: async () => ({ kind: 'failed' }) },
+      openWeb: async () => new URL('http://127.0.0.1'),
+      provisioner: { begin, waitForRobot: () => first },
+    })
+    const start = { command: 'startProvisioning', channel: 'dingtalk', key: workspaceSession } as const
+    try {
+      await runtime.handle({ command: 'listWorkspaceSessions', agent: 'codex' })
+      if (scenario === 'busy' || scenario === 'unavailable' || scenario === 'missing') {
+        listed = scenario === 'missing' ? [] : [{ ...workspaceSession, availability: scenario }]
+        expect(await runtime.handle(start)).toMatchObject({ ok: false, code: 'not_found' })
+        expect(store.pendingRegistrationId(workspaceSession)).toBeFalsy()
+        expect(begin).not.toHaveBeenCalled()
+        return
+      }
+      const response = await runtime.handle(start)
+      if (!response.ok) throw new Error(response.message)
+      const { id } = response.data as ProvisioningInvitation
+      const status = () => runtime.handle({ command: 'provisioningStatus', id })
+      if (scenario === 'cancelled') {
+        const cancel = () => runtime.handle({ command: 'cancelProvisioning', id })
+        expect(await cancel()).toMatchObject({ data: { state: 'cancelled' } })
+        const next = await runtime.handle(start)
+        expect(next).not.toMatchObject({ data: { id } })
+        expect(await status()).toMatchObject({ ok: true, data: { state: 'expired' } })
+        expect(await cancel()).toMatchObject({ ok: true, data: { state: 'expired' } })
+        return
+      }
+      if (scenario === 'confirmed') listed = []
+      confirm()
+      if (scenario === 'confirmed') {
+        await vi.waitFor(async () => expect(await status()).toMatchObject({ data: { state: 'failed', retryable: true } }))
+        expect(store.getSessionBinding(workspaceSession)).toBeUndefined()
+        expect(save).toHaveBeenCalledWith(store.pendingRegistrationId(workspaceSession), receipt)
+        listed = [workspaceSession]
+        expect(await runtime.handle(start)).toMatchObject({ ok: true, data: { id } })
+      }
+      await vi.waitFor(async () => expect(await status()).toMatchObject({ data: { state: 'bound' } }))
+      if (scenario === 'repeat') {
+        const link = store.getSessionBinding(workspaceSession)!
+        await runtime.handle({ command: 'unbind', robotId: link.robotId, bindingId: link.id })
+        const next = await runtime.handle(start)
+        expect(next.ok && (next.data as ProvisioningInvitation).id).toEqual(expect.any(String))
+        expect(begin).toHaveBeenCalledTimes(2)
+        expect(next).not.toMatchObject({ data: { id } })
+      }
+    } finally { confirm(); await runtime.stop(); store.close() }
+  },
+)
+
+it('rejects a changed project directory at binding time', async () => {
+  const store = openStore(':memory:')
+  try {
+    store.addRobot({ id: 'r', name: '助手' }, 'test')
+    const runtime = workspaceRuntime(store)
+    const binding = { robotId: 'r', session: workspaceSession, expectedCwd: '/previous' }
+    expect(await runtime.handle({ command: 'bind', binding })).toMatchObject({ ok: false, code: 'session_changed' })
+    expect(store.getRobotBinding('r')).toBeUndefined()
+  } finally { store.close() }
+})

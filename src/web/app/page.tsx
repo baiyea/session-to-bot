@@ -2,16 +2,15 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { BridgeStatus, SessionBinding, WorkspaceSessions } from '../../core/contracts.ts'
+import type { BridgeStatus, SessionBinding, SessionSummary, WorkspaceSessions } from '../../core/contracts.ts'
 import type { ControlRequest, RobotInput } from '../../core/control-protocol.ts'
 import codexIcon from './robot-codex.png'
-import dingTalkIcon from './robot-dingtalk.png'
+import { RobotDetail, RobotList } from './robot-workspace'
 import SessionDetail from './session-workspace'
 import { SessionList, sessionTitle } from './session-list'
-import { agentLabels, modeLabels, Modal, RobotConnection, Search } from './workspace-ui'
+import { duplicates, Modal, Search } from './workspace-ui'
 import { Icon } from './icons'
 import claudeIcon from './claude.png'
-import feishuIcon from './feishu.png'
 import './robot-management.css'
 
 const emptyRobot: RobotInput = { name: '', appKey: '', appSecret: '' }
@@ -43,8 +42,8 @@ type Tab = 'robots' | 'codex' | 'claude'
 type Robot = BridgeStatus['robots'][number]
 type Panel =
   | { type: 'bridge' }
-  | { type: 'form'; preferred?: string }
-  | { type: 'assign'; sessionId: string }
+  | { type: 'form'; preferred?: SessionSummary }
+  | { type: 'assign'; session: SessionSummary }
   | { type: 'unbind'; robot: Robot; binding: SessionBinding }
 
 const headings = { robots: '机器人列表', codex: 'Codex 会话', claude: 'Claude Code 会话' }
@@ -85,7 +84,7 @@ export default function Page() {
   const boundId = binding?.session.sessionId
   const session = byId.get(sessionId)
   const query = queries[tab].trim().toLowerCase()
-  const matching = robots.filter(item => item.name.toLowerCase().includes(query))
+  const repeatedNames = duplicates(robots.map(item => item.name))
 
   useEffect(() => { void signIn().then(setCsrf, () => setCsrf('')) }, [])
   const call = useCallback(async <T,>(command: ControlRequest): Promise<T> => {
@@ -197,7 +196,7 @@ export default function Page() {
   }
 
   function edit(item?: Robot) {
-    show({ type: 'form', preferred: panel?.type === 'assign' ? panel.sessionId : undefined })
+    show({ type: 'form', preferred: panel?.type === 'assign' ? panel.session : undefined })
     setRobot(item ? { ...emptyRobot, id: item.id, name: item.name } : emptyRobot)
   }
 
@@ -219,9 +218,9 @@ export default function Page() {
     }, '机器人已保存')
   }
 
-  function assign(id: string, selectedRobot = '') {
+  function assign(session: SessionSummary, selectedRobot = '') {
     setTarget(selectedRobot)
-    show({ type: 'assign', sessionId: id })
+    show({ type: 'assign', session })
   }
 
   function changeBinding(command: Extract<ControlRequest, { command: 'bind' | 'unbind' }>) {
@@ -249,26 +248,8 @@ export default function Page() {
     <div className="entries" key={tab} ref={directory} onScroll={event => {
       if (event.currentTarget.clientHeight) positions.current[tab] = event.currentTarget.scrollTop
     }}>
-      {tab === 'robots' && <>
-        <section aria-label="钉钉">
-          <h3 className="group muted"><img src={dingTalkIcon.src} alt="" />钉钉
-            <button className="icon text-button" aria-label="添加钉钉机器人" title="添加钉钉机器人" onClick={() => edit()}><Icon name="plus" /></button>
-          </h3>
-          {matching.map(item => {
-            const link = byRobot.get(item.id)
-            const summary = link ? '已绑定 / ' + title(link.session.sessionId) : '未绑定'
-            const label = item.name + '，' + summary
-            return <button key={item.id} className="item" title={label} aria-label={label}
-              aria-current={item.id === robotId} onClick={() => navigate('robots', item.id)}>
-              <span className="truncate">{item.name}</span>{link && <Icon name="link-2" />}
-            </button>
-          })}
-          {!matching.length && <p className="empty">{!status ? statusError || '正在读取机器人…' : query ? '没有匹配的机器人' : '暂无机器人'}</p>}
-        </section>
-        <section aria-label="飞书"><h3 className="group muted">
-          <img src={feishuIcon.src} className="feishu" alt="" />飞书<small>尚未接入</small>
-        </h3></section>
-      </>}
+      {tab === 'robots' && <RobotList repeatedNames={repeatedNames} robots={status?.robots} statusError={statusError} query={query}
+        robotId={robotId} byRobot={byRobot} title={title} edit={edit} select={id => navigate('robots', id)} />}
       {tab === 'codex' && <>{readError}
         {workspace ? <SessionList sessions={sessions} owners={owners} selected={sessionId} query={query}
           select={id => navigate('codex', id)} /> : !sessionError && <p className="empty">正在读取会话…</p>}
@@ -278,6 +259,7 @@ export default function Page() {
   </>
   const changed = panel?.type === 'unbind' && binding?.id !== panel.binding.id
   const blocked = !!statusError || !!sessionError || !session ||
+    (panel?.type === 'assign' && (panel.session.sessionId !== sessionId || panel.session.cwd !== session.cwd)) ||
     owners.has(sessionId) || session.availability === 'busy' || session.availability === 'unavailable'
   const invalidRobot = !!target && (!names.has(target) || byRobot.has(target))
   const cancel = <button className="secondary" type="button" disabled={!!busy}
@@ -307,39 +289,16 @@ export default function Page() {
         {statusError && <p role="alert" className="inline-error">{statusError}
           <button className="text-button" onClick={() => void refresh()}>重试</button></p>}
         {tab === 'robots' && (selected ? <>
-          <header className="detail-heading"><h1>{selected.name}</h1>
-            <button className="text-button" onClick={() => edit(selected)}><Icon name="pencil" />编辑机器人</button></header>
-          <div className="context">
-            {boundId && <button className="secondary" onClick={() => navigate('codex', boundId)}><Icon name="link-2" />查看会话</button>}
-            <RobotConnection status={selected.status} />
-            {binding && <span className="muted">{modeLabels[binding.executionMode]}</span>}
-            {binding && <button className="text-button warn" onClick={() => show({ type: 'unbind', robot: selected, binding })}>解除绑定</button>}
-          </div>
-          <section className="detail-body" aria-labelledby="binding-title">
-            <h3 id="binding-title">绑定详情</h3>
-            <div className="pair" aria-live="polite">
-              <div className="endpoint"><img src={dingTalkIcon.src} alt="" />
-                <div><small>钉钉机器人</small><strong>{selected.name}</strong></div></div>
-              <div className="joint"><Icon name={binding ? 'link-2' : 'unlink'} /><small>{binding ? '已绑定' : '未绑定'}</small></div>
-              <div className="endpoint"><img src={codexIcon.src} alt="" />
-                <div><small>Codex 会话</small><strong>{boundId ? title(boundId) : '暂无会话'}</strong></div></div>
-            </div>
-            {binding && boundId ? <dl>
-                <dt>会话状态</dt><dd>{agentLabels[byId.get(boundId)?.availability ?? 'unknown']}</dd>
-                <dt>项目目录</dt><dd><code>{binding.session.cwd}</code></dd>
-                <dt>会话 ID</dt><dd><code>{boundId}</code></dd>
-                {binding.executionMode === 'project' && binding.projectSessionId &&
-                  <><dt>项目会话 ID</dt><dd><code>{binding.projectSessionId}</code></dd></>}
-            </dl> : <p className="empty">请在左栏打开 Codex，从中栏选中会话后绑定机器人。</p>}
-            {readError}
-          </section>
+          <RobotDetail selected={selected} binding={binding} session={boundId ? byId.get(boundId) : undefined}
+            edit={edit} open={id => navigate('codex', id)} unbind={link => show({ type: 'unbind', robot: selected, binding: link })} />
+          {readError}
         </> : <div className="empty-view">
           <h1>{!status ? '正在读取机器人…' : robots.length ? '请重新选择机器人' : '还未添加机器人'}</h1>
           {status && !robots.length && <button onClick={() => edit()}>添加钉钉机器人</button>}
         </div>)}
         {tab === 'codex' && (session
           ? <SessionDetail key={bindings.find(link => link.session.sessionId === sessionId)?.id ?? ''}
-            session={session} call={call} onManualSetup={assign} fromList={fromList} blocked={blocked}
+            session={session} call={call} onManualSetup={() => assign(session)} fromList={fromList} blocked={blocked}
             onRobot={id => navigate('robots', id)} />
           : <div className="empty-view">{readError || (!workspace ? '正在读取会话…' : sessionId ? '所选会话已不存在，请重新选择。' : sessions.length ? '请从中栏选择会话' : '暂无可选会话。')}</div>)}
         {tab === 'claude' && <div className="empty-view">
@@ -384,26 +343,27 @@ export default function Page() {
         </div>
       </form>}
       {panel.type === 'assign' && <>
-        <strong>{title(panel.sessionId)}</strong>
-        <p className="muted">{session?.cwd} · {panel.sessionId}</p>
+        <strong>{sessionTitle(panel.session)}</strong>
+        <p className="muted">{panel.session.cwd} · {panel.session.sessionId}</p>
         <fieldset className="options" disabled={!!busy || blocked} aria-label="钉钉机器人">
           {robots.map(item => {
             const link = byRobot.get(item.id)
             return <label className="option" key={item.id}>
               <input type="radio" name="robot" disabled={!!link} checked={target === item.id && !link}
                 onChange={() => setTarget(item.id)} />
-              <span>{item.name}{robots.some(other => other.name === item.name && other.id !== item.id) && <small>{item.id}</small>}
+              <span>{item.name}{repeatedNames.has(item.name) && <small>{item.id}</small>}
                 <small>{link ? '已绑定 / ' + title(link.session.sessionId) : '未绑定'}</small></span>
             </label>
           })}
         </fieldset>
         {!robots.some(item => !byRobot.has(item.id)) && <p className="muted">暂无空闲机器人</p>}
         <button className="text-button" disabled={!!busy || blocked} onClick={() => edit()}><Icon name="plus" />添加钉钉机器人</button>
-        {!busy && blocked && <p role="alert" className="inline-error">该会话已绑定或暂不可用，请关闭后重新核对。</p>}
+        {!busy && blocked && <p role="alert" className="inline-error">会话已绑定、目录已变更或当前不可用，请关闭后重新核对。</p>}
         {!busy && invalidRobot && <p role="alert" className="inline-error">所选机器人已被占用或移除，请重新选择。</p>}
         <div className="actions">{cancel}
           <button disabled={!!busy || blocked || !target || invalidRobot} onClick={() =>
-            changeBinding({ command: 'bind', binding: { robotId: target, session: { agent: 'codex', sessionId: panel.sessionId } } })
+            changeBinding({ command: 'bind', binding: { robotId: target, expectedCwd: panel.session.cwd,
+              session: { agent: panel.session.agent, sessionId: panel.session.sessionId } } })
           }>{busy === 'bind' ? '正在绑定…' : '确认绑定'}</button></div>
       </>}
       {panel.type === 'unbind' && <>

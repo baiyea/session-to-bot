@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { CommanderError, Command, Option } from 'commander'
+import { version } from '../version.js'
 import { requestControl } from '../core/control-client.js'
 import { ensureDaemon } from '../core/daemon-client.js'
 import type { ControlRequest, ControlResponse } from '../core/control-protocol.js'
@@ -13,7 +14,7 @@ type CliOptions = {
 
 export function createProgram({ request = requestControl, launch = ensureDaemon, write = console.log }: CliOptions = {}) {
   const program = new Command('session-to-bot')
-  program.description('本机钉钉与 Codex 会话桥接').version('0.1.0').exitOverride()
+  program.description('本机钉钉与 Codex 会话桥接').version(version).exitOverride()
 
   async function result(response: ControlResponse, json = false) {
     if (!response.ok) throw new Error(response.message)

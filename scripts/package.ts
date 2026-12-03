@@ -11,6 +11,8 @@ const targetArch = crossWin ? 'x64' : process.arch
 const mac = targetPlatform === 'darwin'
 const win = targetPlatform === 'win32'
 if (!mac && !win) throw new Error('请使用 macOS 或 Windows 构建安装包')
+if (process.argv.includes('--mac') && !mac) throw new Error('dist:mac 需要 macOS')
+if (process.argv.includes('--win-x64') && targetArch !== 'x64') throw new Error('dist:win 需要 macOS 或 Windows x64')
 const appName = mac ? 'SessionToBot' : 'Session to Bot'
 const repository = process.cwd()
 const release = resolve('release')
@@ -18,7 +20,6 @@ const stage = mkdtempSync(join(tmpdir(), 'session-to-bot-package-'))
 const bundle = join(stage, mac ? appName + '.app' : appName)
 const entryFolder = mac ? join(bundle, 'Contents', 'MacOS') : bundle
 const app = mac ? join(bundle, 'Contents', 'Resources', 'app') : join(bundle, 'app')
-const runtimeName = win ? 'node.exe' : 'node'
 
 function run(bin: string, args: string[], cwd = repository) {
   const result = spawnSync(bin, args, { stdio: 'inherit', cwd, windowsHide: true })
@@ -35,7 +36,7 @@ function guiSubsystem(file: string) {
     || ![0x10b, 0x20b].includes(format)) throw new Error('Windows 启动器不是有效的 PE 文件')
   binary.writeUInt16LE(2, header + 68)
   binary.writeUInt32LE(0, header + 64)
-  // The injected launcher is a new executable. Keep the original signature on the bundled runtime only.
+  // Injection invalidates the original Node.js signature.
   const certificate = header + (format === 0x20b ? 112 : 96) + 4 * 8
   binary.fill(0, certificate, certificate + 8)
   writeFileSync(file, binary)
@@ -80,7 +81,6 @@ async function nodeDistribution() {
 try {
   mkdirSync(release, { recursive: true })
   mkdirSync(entryFolder, { recursive: true })
-  mkdirSync(join(app, 'runtime'), { recursive: true })
   mkdirSync(join(app, 'bin'), { recursive: true })
   const standalone = join(repository, 'src', 'web', '.next', 'standalone')
   if (!existsSync(join(standalone, 'src', 'web', 'server.js'))) throw new Error('缺少 Next.js standalone 构建')
@@ -89,29 +89,28 @@ try {
   cpSync(join(repository, 'dist'), join(app, 'dist'), { recursive: true })
   cpSync(join(repository, 'LICENSE'), join(app, 'LICENSE'))
   const runtime = await nodeDistribution()
-  cpSync(runtime.executable, join(app, 'runtime', runtimeName))
-  cpSync(runtime.license, join(app, 'runtime', 'LICENSE'))
+  cpSync(runtime.license, join(app, 'LICENSE-Node'))
 
   const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
-  const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'))
-  const dependencies = { ...manifest.dependencies }
-  for (const name of ['next', 'react', 'react-dom']) delete dependencies[name]
-  if (crossWin) {
-    const sharp = lock.packages['node_modules/sharp']?.version
-    if (!sharp) throw new Error('缺少管理后台的 Sharp 锁定版本')
-    dependencies.sharp = sharp
-    // Let the standalone server resolve the Windows Sharp from the packaged runtime dependencies.
-    for (const name of ['sharp', '@img']) rmSync(join(app, 'web', 'node_modules', name), { recursive: true, force: true })
+  // Next traces its optional image optimizer even with images.unoptimized.
+  for (const name of ['sharp', '@img']) rmSync(join(app, 'web', 'node_modules', name), { recursive: true, force: true })
+  const pnpm = process.env.npm_execpath
+  if (!pnpm || !process.env.npm_config_user_agent?.startsWith('pnpm/')) throw new Error('请通过 pnpm run dist:mac 或 dist:win 打包')
+  for (const name of ['package.json', 'pnpm-lock.yaml']) cpSync(name, join(app, name))
+  // Sign private copies, never hard links to the pnpm store. Web dependencies are in standalone.
+  writeFileSync(join(app, 'pnpm-workspace.yaml'), JSON.stringify({
+    packages: ['.'], nodeLinker: 'hoisted', packageImportMethod: 'copy',
+    supportedArchitectures: { os: [targetPlatform], cpu: [targetArch] },
+  }))
+  const args = ['install', '--prod', '--frozen-lockfile', '--ignore-scripts']
+  if (/\.[cm]?js$/.test(pnpm)) run(process.execPath, [pnpm, ...args], app)
+  else run(pnpm, args, app)
+  for (const name of ['pnpm-lock.yaml', 'pnpm-workspace.yaml', 'node_modules/.modules.yaml',
+    'node_modules/.pnpm', 'node_modules/.pnpm-workspace-state-v1.json']) {
+    rmSync(join(app, name), { recursive: true, force: true })
   }
-  const executableManifest = { name: manifest.name, version: manifest.version, private: true, type: 'module', dependencies }
-  lock.packages[''] = { name: manifest.name, version: manifest.version, dependencies }
-  writeFileSync(join(app, 'package.json'), JSON.stringify(executableManifest))
-  writeFileSync(join(app, 'package-lock.json'), JSON.stringify(lock))
-  const npm = process.env.npm_execpath
-  if (!npm) throw new Error('请通过 npm run package 构建安装包')
-  const targetOptions = crossWin ? ['--os=win32', '--cpu=x64', '--ignore-scripts'] : []
-  run(process.execPath, [npm, 'ci', '--omit=dev', '--no-audit', '--no-fund', ...targetOptions], app)
-  rmSync(join(app, 'package-lock.json'))
+  const { name, version, dependencies } = manifest
+  writeFileSync(join(app, 'package.json'), JSON.stringify({ name, version, private: true, type: 'module', dependencies }))
 
   const blob = join(stage, 'launcher.blob')
   const config = join(stage, 'sea.json')
@@ -134,7 +133,7 @@ try {
     writeFileSync(join(app, 'bin', 'session-to-bot'), [
       '#!/bin/sh',
       'app_dir="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"',
-      'exec "$app_dir/runtime/node" "$app_dir/dist/cli/main.js" "$@"',
+      'exec "$app_dir/../../MacOS/SessionToBot" "$app_dir/dist/cli/main.js" "$@"',
       '',
     ].join('\n'), { mode: 0o755 })
     writeFileSync(join(bundle, 'Contents', 'Info.plist'), [
@@ -158,7 +157,7 @@ try {
     run('hdiutil', ['create', '-ov', '-format', 'UDZO', '-fs', 'HFS+', '-volname', appName, '-srcfolder', stage, artifact])
   } else {
     writeFileSync(join(bundle, 'session-to-bot.cmd'),
-      '@echo off\r\n"%~dp0app\\runtime\\node.exe" "%~dp0app\\dist\\cli\\main.js" %*\r\n')
+      '@echo off\r\n"%~dp0Session to Bot.exe" "%~dp0app\\dist\\cli\\main.js" %*\r\n')
     artifact = join(release, stem + '.zip')
     rmSync(artifact, { force: true })
     if (crossWin) run('/usr/bin/ditto', ['-c', '-k', '--keepParent', bundle, artifact])

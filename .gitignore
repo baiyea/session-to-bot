@@ -41,6 +41,11 @@ next-env.d.ts
 *.tsbuildinfo
 release/
 
+# Local bridge data when SESSION_TO_BOT_HOME is inside the checkout
+bridge*.sqlite*
+credentials.key
+control.key
+
 # macos
 .DS_Store
 

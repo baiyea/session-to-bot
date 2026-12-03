@@ -11,13 +11,27 @@
 - **沿用已有上下文。** 直接绑定已保存的 Codex 会话，省去重新说明项目背景和前面的讨论。
 - **从常用聊天入口继续工作。** 手机和电脑都可以用钉钉发消息。群聊中通过 @机器人发起。可以在钉钉侧管理机器人的可用范围。
 - **随用随管。** 桥接在电脑上通过托盘常驻。设置页按需用默认浏览器打开，关掉浏览器后仍能收发消息。
-- **本机管理。** 设置页只供这台电脑访问，机器人凭据存放在系统凭据库。发给机器人和机器人回复的文本会经过钉钉。
+- **本机管理。** 设置页只供这台电脑访问，机器人凭据加密存入本机 SQLite。发给机器人和机器人回复的文本会经过钉钉。
 
 ## 安装前准备
 
-- **安装包。** macOS Apple Silicon 使用 `session-to-bot-0.1.0-darwin-arm64.dmg`，复制其中的 `SessionToBot.app` 到「应用程序」。Windows x64 使用 `session-to-bot-0.1.0-win32-x64.zip`，解压后启动 `Session to Bot.exe`。macOS 已实机验收，Windows 便携包已构建，实机验收待完成。 [验收记录](docs/verification/mvp.md)
+- **安装包。** macOS Apple Silicon 使用 `session-to-bot-0.1.2-darwin-arm64.dmg`，复制其中的 `SessionToBot.app` 到「应用程序」。Windows x64 使用 `session-to-bot-0.1.2-win32-x64.zip`，解压后启动 `Session to Bot.exe`。Windows 便携包实机验收待完成。
 - **一个 Codex 会话。** 在运行 Session to Bot 的电脑上安装并登录 Codex，先完成一轮对话。电脑需要开机联网，目标会话需要能被续接。
 - **一个钉钉机器人。** 可在管理页扫码创建或关联钉钉机器人，也可使用已启用 Stream 并开通发送消息权限的企业应用机器人。要在群里用时，先把机器人加入目标群。
+
+## 升级与备份
+
+从 0.1.2 起，App Key 和 App Secret 用 AES-256-GCM 加密，按机器人 ID 存入 `bridge.sqlite` 的 `robot_credentials` 表。解密需要同一目录里的 `credentials.key`。默认目录是 Mac 的 `~/.session-to-bot` 或 Windows 的 `%LOCALAPPDATA%\SessionToBot`。退出应用后分别安全备份数据库和密钥。丢失密钥将无法解密，能读取两个文件的人也能解密。
+
+旧版用户升级前先完成待处理的扫码。新版不会自动读取系统凭据。可在管理页编辑原机器人，填回同一应用的凭据并测试保存，原绑定保持不变。
+
+已有源码的 0.1.1 用户也可在替换旧应用前迁移。先运行 `pnpm run build:node`，用旧版 CLI 的 `status --json` 查看机器人 ID。用旧版主程序运行[迁移脚本](scripts/migrate-credentials.mjs)，每个机器人执行一次。Mac 命令如下，将 `ROBOT_ID` 替换为实际 ID。
+
+```sh
+/Applications/SessionToBot.app/Contents/MacOS/SessionToBot scripts/migrate-credentials.mjs ROBOT_ID
+```
+
+迁移可能需要一次系统授权。脚本核对应用身份和写入结果，跳过已有凭据，保留旧系统条目供回退。迁移期间请勿编辑机器人。新安装包不包含该脚本或系统凭据库依赖。
 
 ## 第一次绑定
 
@@ -54,3 +68,14 @@ node --input-type=module -e "import { desktopQueuePolicy } from './dist/agents/c
 首版支持钉钉与 Codex 的文本收发。收到本机审批提示时，到电脑上的 Codex 处理。使用桥接续接时，若 Codex Desktop 持有会话写锁，等桌面端释放后再发一条消息。
 
 需要脚本控制或从源码构建时，参见 [开发者指南](AGENTS.md)。
+
+源码回归运行 `pnpm run test:e2e`。真实钉钉单聊另有独立入口，默认只检查环境。测试范围、发送条件和失败后的恢复步骤见 [E2E 测试](docs/verification/e2e.md)。
+
+本地或 CI 打包前，使用 [.node-version](.node-version) 指定的 Node.js 和 pnpm 10.31.0 运行 `pnpm install --frozen-lockfile`。之后选择一条命令，安装包和 SHA-256 校验文件会写入 `release/`。
+
+| 命令 | 构建机 | 产物 |
+|---|---|---|
+| `pnpm run dist:mac` | macOS | 本机架构的 DMG |
+| `pnpm run dist:win` | macOS 或 Windows x64 | Windows x64 ZIP |
+
+在 GitHub Actions 手动运行 [Package desktop apps](.github/workflows/dist.yml)，可在同一台 Mac 上生成两个平台的安装包。工作流检查测试、类型和产物完整性后上传到本次运行的 Artifacts，不发布 Release。

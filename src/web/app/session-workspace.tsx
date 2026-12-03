@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ROBOT_MESSAGE_RETENTION_MS } from '../../core/contracts.ts'
+import { applyLatest, applyOlder, type DetailView } from './session-history'
 import type {
   ExecutionMode, ProvisioningInvitation, ProvisioningStatus, RobotMessage, SessionKey, SessionWorkspace as WorkspaceDetail,
   WorkspaceBinding, WorkspaceHistory, WorkspaceSession,
@@ -15,7 +15,7 @@ import codexIcon from './robot-codex.png'
 import dingTalkIcon from './robot-dingtalk.png'
 
 type Call = <T>(command: ControlRequest) => Promise<T>
-type Props = { fromList: boolean; blocked: boolean; call: Call; session: WorkspaceSession; onRobot(id: string): void; onManualSetup(sessionId: string): void }
+type Props = { fromList: boolean; blocked: boolean; call: Call; session: WorkspaceSession; onRobot(id: string): void; onManualSetup(): void }
 
 const sourceLabels = { desktop: '桌面端', cli: 'Codex CLI', unknown: '来源未确认' } as const
 
@@ -27,20 +27,8 @@ const date = new Intl.DateTimeFormat('zh-CN', {
 })
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : '读取会话失败'
 
-function mergeMessages(...pages: RobotMessage[][]) {
-  const cutoff = Date.now() - ROBOT_MESSAGE_RETENTION_MS
-  const messages = new Map<number, RobotMessage>()
-  for (const page of pages) {
-    for (const message of page) {
-      if (message.occurredAt > cutoff) messages.set(message.id, message)
-    }
-  }
-  return [...messages.values()].sort((a, b) => b.occurredAt - a.occurredAt || b.id - a.id)
-}
-
-type DetailView = { detail: WorkspaceDetail; history?: WorkspaceHistory; expanded?: boolean }
-
-function DingTalkRegistration({ invitation, session, call, onInvitation, onBack }: {
+function DingTalkRegistration({ blocked, invitation, session, call, onInvitation, onBack }: {
+  blocked: boolean
   invitation?: ProvisioningInvitation
   session: SessionKey
   call: Call
@@ -118,7 +106,7 @@ function DingTalkRegistration({ invitation, session, call, onInvitation, onBack 
         && <button type="button" className="secondary" disabled={busy}
         onClick={() => void back()}>返回绑定选项</button>}
       {(!invitation || status?.state === 'expired' || status?.state === 'failed' || status?.state === 'cancelled') &&
-        <button type="button" disabled={busy} onClick={() => void start()}>
+        <button type="button" disabled={busy || blocked} onClick={() => void start()}>
           {busy ? '正在处理…' : status?.state === 'failed' && status.retryable ? '重试保存' : '获取钉钉二维码'}
         </button>}
     </div>
@@ -177,17 +165,8 @@ export default function SessionDetail({ fromList, blocked, session, call, onManu
         if (!detail.binding) return
         try {
           const latest = await call<WorkspaceHistory>({ command: 'listRobotMessages', key })
-          if (!active || latest.bindingId !== detail.binding.id) return
-          setView(current => {
-            if (current?.detail.binding?.id !== latest.bindingId ||
-              (current?.detail.binding?.executionRevision ?? 0) > (detail.binding?.executionRevision ?? 0)) return current
-            const history = current?.history
-            const hasOverlap = history?.items.some(item => latest.items.some(recent => recent.id === item.id))
-            if (current?.expanded && history && (hasOverlap || !latest.nextCursor)) {
-              return { detail, expanded: true, history: { ...history, items: mergeMessages(latest.items, history.items) } }
-            }
-            return { detail, history: latest }
-          })
+          if (!active) return
+          setView(current => applyLatest(current, detail, latest))
           setHistoryError('')
         } catch (cause) {
           if (active) setHistoryError(errorMessage(cause))
@@ -217,12 +196,7 @@ export default function SessionDetail({ fromList, blocked, session, call, onManu
       if (row && area && older.bindingId === history.bindingId) {
         anchor.current = { row, offset: row.getBoundingClientRect().top - area.getBoundingClientRect().top }
       }
-      setView(current => {
-        if (!current?.history || current.history.bindingId !== older.bindingId) return current
-        const cursor = current.history.nextCursor
-        if (cursor?.id !== before.id || cursor.occurredAt !== before.occurredAt) return current
-        return { ...current, expanded: true, history: { ...older, items: mergeMessages(current.history.items, older.items) } }
-      })
+      setView(current => applyOlder(current, history, older))
       setHistoryError('')
     } catch (cause) {
       setHistoryError(errorMessage(cause))
@@ -231,6 +205,7 @@ export default function SessionDetail({ fromList, blocked, session, call, onManu
 
   const detail = view?.detail
   const binding = detail?.binding
+  const cannotBind = blocked || !!error || detail?.agentStatus !== 'available'
   async function changeExecutionMode(mode: ExecutionMode) {
     if (!binding || changingMode) return
     setChangingMode(true)
@@ -317,8 +292,9 @@ export default function SessionDetail({ fromList, blocked, session, call, onManu
       {error && <p className="inline-error" role="alert">{error}
         <button className="text-button" onClick={() => setRetry(value => value + 1)}>重试</button></p>}
       {!detail && !error && <p className="muted" role="status">正在读取会话…</p>}
+      {detail && !binding && fromList && cannotBind && <p role="status">会话暂时无法绑定，请刷新后重试。</p>}
       {detail && !binding && !fromList && <p className="empty">请从中栏选中会话后绑定机器人。</p>}
-      {detail && !binding && fromList && (registration || restored) && <DingTalkRegistration invitation={invitation}
+      {detail && !binding && fromList && (registration || restored) && <DingTalkRegistration key={invitation?.id} blocked={cannotBind} invitation={invitation}
         session={{ agent, sessionId }} call={call} onInvitation={setRegistration} onBack={id => {
           setDismissed(id)
           setRegistration(undefined)
@@ -326,12 +302,11 @@ export default function SessionDetail({ fromList, blocked, session, call, onManu
       {detail && !binding && fromList && !registration && !restored && <section className="session-setup" aria-labelledby="session-setup-title">
         <h3 id="session-setup-title">未绑定机器人</h3>
         <p className="muted">{session.cwd} · {sessionId}</p>
-        {(blocked || error) && <p role="status">会话暂时无法绑定，请刷新后重试。</p>}
         <div className="session-channels">
-          <button type="button" disabled={blocked || !!error}
-            onClick={() => onManualSetup(sessionId)}>绑定已有机器人</button>
+          <button type="button" disabled={cannotBind}
+            onClick={onManualSetup}>绑定已有机器人</button>
           {detail.channels.some(channel => channel.id === 'dingtalk' && channel.setup === 'qr') &&
-            <button type="button" className="secondary" disabled={blocked || !!error} onClick={() => setRegistration(true)}>
+            <button type="button" className="secondary" disabled={cannotBind} onClick={() => setRegistration(true)}>
               <img src={dingTalkIcon.src} alt="" />钉钉扫码创建
             </button>}
         </div>

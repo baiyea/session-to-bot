@@ -1,4 +1,5 @@
 import { resolve } from 'node:path'
+import { version } from '../../version.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { AgentAdapter, SessionSummary, TurnResult } from '../../core/contracts.js'
 import { CodexActiveWriterError, openAppServer, type Rpc } from './app-server.js'
@@ -24,7 +25,7 @@ export const projectPermission = 'stb-project-readonly'
 
 export async function initializeCodex(rpc: Rpc, experimental = false) {
   await rpc.request('initialize', {
-    clientInfo: { name: 'session_to_bot', title: 'Session to Bot', version: '0.1.0' },
+    clientInfo: { name: 'session_to_bot', title: 'Session to Bot', version },
     ...(experimental ? { capabilities: { experimentalApi: true } } : {}),
   })
   rpc.notify('initialized')

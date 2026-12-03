@@ -79,6 +79,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .group img.feishu { width: 20px; height: 20px; margin-inline: -2px; }
   .item{width:100%;justify-content:start;text-align:left;gap:12px;padding:10px 12px}
   .item span{min-width:0}
+  .item .name{flex:1}
+  .item small{flex:none}
   .item small,.item .name{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
   .item svg{margin-left:auto}
   .item[aria-current=true]{background:var(--selected);font-weight:590}
@@ -288,8 +290,10 @@ function preview(root){
       const entries=robots.map((name,i)=>{
         const target=bound[i]
         const summary=target<0?'未绑定':'已绑定 / '+sessions[target]
-        return button('robot:'+i,'<span class="name">'+name+'</span>'+(target<0?'':icon('link-2')),'item',
-          `aria-current="${i===r}" title="${name}，${summary}" aria-label="${name}，${summary}"`)
+        const id=robots.indexOf(name)!==robots.lastIndexOf(name)?'demo-robot-'+(i+1):''
+        const label=name+(id?' · '+id:'')+'，'+summary
+        return button('robot:'+i,'<span class="name">'+name+'</span>'+(id?'<small>'+id.slice(-6)+'</small>':'')+(target<0?'':icon('link-2')),'item',
+          `aria-current="${i===r}" title="${label}" aria-label="${label}"`)
       }).join('')
       return `<section class="channel" aria-label="钉钉">
         <h2 class="sub group">${image('dingtalk')}钉钉${button('add',icon('plus'),'icon','aria-label="添加钉钉机器人" title="添加钉钉机器人"')}</h2>${entries}${empty}

@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { chmodSync } from 'node:fs'
+import { credentialStore } from './credentials.js'
 import { DatabaseSync } from 'node:sqlite'
 import { ROBOT_MESSAGE_RETENTION_MS as retentionMs } from './contracts.js'
 import type {
@@ -34,6 +36,7 @@ function sessionBinding(row: SessionBindingRow | undefined): SessionBinding | un
 
 export function openStore(path: string) {
   const db = new DatabaseSync(path)
+  if (path !== ':memory:' && process.platform !== 'win32') chmodSync(path, 0o600)
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -91,6 +94,8 @@ export function openStore(path: string) {
       const migrated = db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'session_bindings'").get()
       db.exec(`
     CREATE TABLE IF NOT EXISTS robots (id TEXT PRIMARY KEY, name TEXT NOT NULL, account TEXT UNIQUE NOT NULL);
+    -- A pending registration can receive credentials before the robot is created.
+    CREATE TABLE IF NOT EXISTS robot_credentials (robot_id TEXT PRIMARY KEY NOT NULL, payload BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS chats (
       robot_id TEXT NOT NULL, chat_id TEXT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL,
       PRIMARY KEY (robot_id, chat_id)
@@ -190,6 +195,7 @@ export function openStore(path: string) {
   }
 
   return {
+    credentials: credentialStore(db, path),
     close() { db.close() },
     listRobots() { return db.prepare('SELECT id, name FROM robots ORDER BY name').all() as Robot[] },
     robotAccount(id: string) { return db.prepare('SELECT account FROM robots WHERE id = ?').get(id)?.account },

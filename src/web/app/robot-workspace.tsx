@@ -1,0 +1,66 @@
+import type { BridgeStatus, SessionBinding, WorkspaceSession } from '../../core/contracts.ts'
+import { agentLabels, DirectoryRow, modeLabels, RobotConnection } from './workspace-ui'
+import { sessionTitle } from './session-list'
+import { Icon } from './icons'
+import dingTalkIcon from './robot-dingtalk.png'
+import feishuIcon from './feishu.png'
+import codexIcon from './robot-codex.png'
+
+type Robot = BridgeStatus['robots'][number]
+
+export function RobotList({ robots, repeatedNames, statusError, query, robotId, byRobot, title, edit, select }: {
+  robots?: Robot[]; repeatedNames: Set<string>; statusError: string; query: string; robotId: string
+  byRobot: Map<string, SessionBinding>; title(id: string): string; edit(): void; select(id: string): void
+}) {
+  const matching = robots?.filter(item => item.name.toLowerCase().includes(query)) ?? []
+  return <>
+    <section aria-label="钉钉">
+      <h3 className="group muted"><img src={dingTalkIcon.src} alt="" />钉钉
+        <button className="icon text-button" aria-label="添加钉钉机器人" title="添加钉钉机器人" onClick={() => edit()}><Icon name="plus" /></button>
+      </h3>
+      {matching.map(item => {
+        const link = byRobot.get(item.id)
+        return <DirectoryRow key={item.id} id={item.id} name={item.name} duplicate={repeatedNames.has(item.name)}
+          current={item.id === robotId} boundTo={link && title(link.session.sessionId)} select={select} />
+      })}
+      {!matching.length && <p className="empty">{!robots ? statusError || '正在读取机器人…' : query ? '没有匹配的机器人' : '暂无机器人'}</p>}
+    </section>
+    <section aria-label="飞书"><h3 className="group muted">
+      <img src={feishuIcon.src} className="feishu" alt="" />飞书<small>尚未接入</small>
+    </h3></section>
+  </>
+}
+
+export function RobotDetail({ selected, binding, session, edit, open, unbind }: {
+  selected: Robot; binding?: SessionBinding; session?: WorkspaceSession
+  edit(robot: Robot): void; open(id: string): void; unbind(binding: SessionBinding): void
+}) {
+  const boundId = binding?.session.sessionId
+  return <>
+    <header className="detail-heading"><h1>{selected.name}</h1>
+      <button className="text-button" onClick={() => edit(selected)}><Icon name="pencil" />编辑机器人</button></header>
+    <div className="context">
+      {boundId && <button className="secondary" onClick={() => open(boundId)}><Icon name="link-2" />查看会话</button>}
+      <RobotConnection status={selected.status} />
+      {binding && <span className="muted">{modeLabels[binding.executionMode]}</span>}
+      {binding && <button className="text-button warn" onClick={() => unbind(binding)}>解除绑定</button>}
+    </div>
+    <section className="detail-body" aria-labelledby="binding-title">
+      <h3 id="binding-title">绑定详情</h3>
+      <div className="pair" aria-live="polite">
+        <div className="endpoint"><img src={dingTalkIcon.src} alt="" />
+          <div><small>钉钉机器人</small><strong>{selected.name}</strong></div></div>
+        <div className="joint"><Icon name={binding ? 'link-2' : 'unlink'} /><small>{binding ? '已绑定' : '未绑定'}</small></div>
+        <div className="endpoint"><img src={codexIcon.src} alt="" />
+          <div><small>Codex 会话</small><strong>{session ? sessionTitle(session) : boundId ?? '暂无会话'}</strong></div></div>
+      </div>
+      {binding && boundId ? <dl>
+        <dt>会话状态</dt><dd>{agentLabels[session?.availability ?? 'unknown']}</dd>
+        <dt>项目目录</dt><dd><code>{binding.session.cwd}</code></dd>
+        <dt>会话 ID</dt><dd><code>{boundId}</code></dd>
+        {binding.executionMode === 'project' && binding.projectSessionId &&
+          <><dt>项目会话 ID</dt><dd><code>{binding.projectSessionId}</code></dd></>}
+      </dl> : <p className="empty">请在左栏打开 Codex，从中栏选中会话后绑定机器人。</p>}
+    </section>
+  </>
+}

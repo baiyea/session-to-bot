@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 
 const config: NextConfig = {
   output: 'standalone',
+  images: { unoptimized: true },
   outputFileTracingRoot: fileURLToPath(new URL('../../', import.meta.url)),
   poweredByHeader: false,
   experimental: {

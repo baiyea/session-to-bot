@@ -15,6 +15,7 @@ export type ProvisioningProvider = {
 
 export class RegistrationExpired extends Error {}
 export class RegistrationConflict extends Error {}
+export class RegistrationSessionUnavailable extends Error {}
 export class ReceiptStorageError extends Error {}
 
 type Attempt = {
@@ -63,9 +64,11 @@ export function createProvisioning(
       }
       attempt.status = {
         state: 'failed', retryable: true,
-        message: error instanceof ReceiptStorageError
-          ? '系统凭据库暂不可用。请保持后台运行，恢复凭据库后重试保存。'
-          : '机器人已确认创建，保存绑定失败。可重试保存。',
+        message: error instanceof RegistrationSessionUnavailable
+          ? '机器人已创建，原会话当前不可用。请检查项目目录，待原会话恢复后重试保存。'
+          : error instanceof ReceiptStorageError
+            ? '无法保存机器人凭据。请保持后台运行，检查本机数据目录和加密密钥后重试。'
+            : '机器人已确认创建，保存绑定失败。可重试保存。',
       }
     }
   }
@@ -101,7 +104,7 @@ export function createProvisioning(
       if (closed) return Promise.reject(new Error('管理后台正在退出'))
       const key = sessionKey(session)
       const current = attempts.get(key)
-      if (current?.status.state === 'pending' || current?.status.state === 'bound') return current.start
+      if (current?.status.state === 'pending') return current.start
       if (current?.receipt) {
         current.work = save(current)
         return current.start

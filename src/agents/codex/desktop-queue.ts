@@ -1,6 +1,7 @@
 import type { DesktopQueueAdapter, QueueObservation, QueueRef, QueueSubmission, SessionRef } from '../../core/contracts.js'
 import { CodexRpcResponseError, openAppServer, type Rpc } from './app-server.js'
 import { desktopQueueProfile } from './desktop-readiness.js'
+import { initializeCodex } from './agent.js'
 
 type Item = { type: string; clientId?: string; phase?: string; text?: string }
 type Turn = { id: string; status: string; items: Item[] }
@@ -15,11 +16,7 @@ export function createDesktopQueue(executable: string, checkOwner: DesktopQueueA
     const close = () => rpc.close()
     bounded.addEventListener('abort', close, { once: true })
     try {
-      await rpc.request('initialize', {
-        clientInfo: { name: 'session_to_bot', title: 'Session to Bot', version: '0.1.0' },
-        capabilities: { experimentalApi: true },
-      })
-      rpc.notify('initialized')
+      await initializeCodex(rpc, true)
       return await run(rpc)
     } finally {
       bounded.removeEventListener('abort', close)

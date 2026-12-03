@@ -8,7 +8,7 @@ import type {
 import { errorResponse, type ControlHandler, type ControlRequest, type ControlResponse, type RobotInput } from './control-protocol.js'
 import type { CredentialStore } from './credentials.js'
 import { BindingConflictError, type BridgeStore, type Robot } from './store.js'
-import { createProvisioning, ReceiptStorageError, RegistrationConflict, type ProvisioningProvider, type RobotReceipt } from './provisioning.js'
+import { createProvisioning, ReceiptStorageError, RegistrationConflict, RegistrationSessionUnavailable, type ProvisioningProvider, type RobotReceipt } from './provisioning.js'
 
 type RuntimeOptions = {
   store: BridgeStore
@@ -68,6 +68,13 @@ export function createRuntime({ store, credentials, agent, desktopQueue, project
     }
     workspaceSnapshot = snapshot
     return snapshot.sessions
+  }
+
+  async function bindableSession(key: SessionKey): Promise<SessionRef | undefined> {
+    workspaceSnapshot = undefined
+    const item = (await readWorkspaceSessions())?.find(row => row.agent === key.agent && row.sessionId === key.sessionId)
+    if (!item || item.availability === 'busy' || item.availability === 'unavailable' || bridge.isBusy(key.sessionId)) return
+    return { agent: item.agent, sessionId: item.sessionId, cwd: item.cwd }
   }
 
   function workspaceBinding(binding: SessionBinding, robots: BridgeStatus['robots']): WorkspaceBinding {
@@ -181,10 +188,12 @@ export function createRuntime({ store, credentials, agent, desktopQueue, project
       }
       try {
         await credentials.set(id, receipt)
-        if (robot.id !== id) await credentials.set(robot.id, receipt)
       } catch {
         throw new ReceiptStorageError()
       }
+      const target = await bindableSession(session)
+      if (!target || target.cwd !== session.cwd) throw new RegistrationSessionUnavailable()
+      if (robot.id !== id) await credentials.set(robot.id, receipt)
       bound = store.provisionRobot(robot, account, session)
       if (robot.id !== id) {
         await credentials.delete(id).catch(() => { console.error('临时扫码凭据清理失败') })
@@ -260,18 +269,19 @@ export function createRuntime({ store, credentials, agent, desktopQueue, project
   function bind(input: BindInput) {
     return serialize(async () => {
       if (!store.robotAccount(input.robotId)) return errorResponse('not_found', '请先添加钉钉机器人')
-      const session = (await agent.listSessions({ includeActive: true }))
-        .find(row => row.sessionId === input.session.sessionId && row.agent === input.session.agent)
-      workspaceSnapshot = undefined
-      if (!session || session.availability === 'busy' || session.availability === 'unavailable') {
+      const session = await bindableSession(input.session)
+      if (!session) {
         return errorResponse('not_found', '会话当前无法续接，请刷新列表后选择空闲会话')
+      }
+      if (input.expectedCwd !== undefined && input.expectedCwd !== session.cwd) {
+        return errorResponse('session_changed', '项目目录已变更，请刷新会话后重新核对')
       }
       const reserved = store.pendingRegistrationId(session)
       if (provisioning?.hasWork(session) || (reserved && await credentials.get(reserved))) {
         return errorResponse('provisioning_pending', '该会话正在扫码接入，请先取消扫码或完成保存')
       }
       try {
-        return okay(store.bindSession(input.robotId, { agent: session.agent, sessionId: session.sessionId, cwd: session.cwd }))
+        return okay(store.bindSession(input.robotId, session))
       } catch (error) {
         if (error instanceof BindingConflictError) return errorResponse('binding_conflict', error.message)
         throw error
@@ -311,27 +321,23 @@ export function createRuntime({ store, credentials, agent, desktopQueue, project
       }
       case 'startProvisioning': {
         if (!provisioning) return errorResponse('unavailable', '钉钉扫码接入不可用')
-        if (store.getSessionBinding(request.key)) return errorResponse('binding_conflict', '该会话已有绑定')
-        const session = (await readWorkspaceSessions())?.find(item => item.agent === request.key.agent
-          && item.sessionId === request.key.sessionId)
-        if (!session) return errorResponse('not_found', '该会话当前不可用')
         return serialize(async () => {
           if (store.getSessionBinding(request.key)) return errorResponse('binding_conflict', '该会话已有绑定')
+          const session = await bindableSession(request.key)
+          if (!session) return errorResponse('not_found', '该会话当前不可用，请刷新列表后重试')
           try {
             const id = store.reserveRegistration(request.key)
             const retained = await credentials.get(id)
-            return okay(await provisioning.start(
-              { agent: session.agent, sessionId: session.sessionId, cwd: session.cwd }, id, retained ?? undefined,
-            ))
+            return okay(await provisioning.start(session, id, retained ?? undefined))
           } catch {
-            return errorResponse('provisioning_unavailable', '无法启动钉钉扫码，请检查网络与系统凭据库后重试')
+            return errorResponse('provisioning_unavailable', '无法启动钉钉扫码，请检查网络与本机数据目录后重试')
           }
         })
       }
       case 'provisioningStatus':
       case 'cancelProvisioning': {
         const attempt = request.command === 'provisioningStatus' ? provisioning?.status(request.id) : provisioning?.cancel(request.id)
-        return attempt ? okay(attempt) : errorResponse('not_found', '扫码任务已结束，请重新选择渠道')
+        return okay(attempt ?? { state: 'expired' })
       }
       case 'listRobotMessages': {
         const binding = store.getSessionBinding(request.key)

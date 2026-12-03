@@ -1,14 +1,16 @@
-import childProcess = require('node:child_process')
+import Module = require('node:module')
 import path = require('node:path')
 
-const { spawn } = childProcess
 const { dirname, join } = path
-
 const here = dirname(process.execPath)
 const application = process.platform === 'darwin' ? join(here, '..', 'Resources', 'app') : join(here, 'app')
-const node = join(application, 'runtime', process.platform === 'win32' ? 'node.exe' : 'node')
-const tray = spawn(node, [join(application, 'dist', 'tray', 'main.js')], {
-  windowsHide: true, stdio: 'ignore',
-})
-tray.once('error', () => { process.exitCode = 1 })
-tray.once('exit', code => { process.exitCode = code ?? 1 })
+
+// SEA inserts its executable at argv[1]. Restore Node's script argument layout
+// for the CLI and children launched via process.execPath, including Codex JS.
+process.argv.splice(1, 1)
+if (!process.argv[1] || process.argv[1].startsWith('-psn_')) {
+  process.argv[1] = join(application, 'dist', 'tray', 'main.js')
+} else {
+  process.argv[1] = path.resolve(process.argv[1])
+}
+Module.runMain(process.argv[1])

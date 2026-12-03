@@ -45,3 +45,24 @@ export function Search({ label, value, change }: { label: string; value: string;
       onChange={event => change(event.target.value)} />
   </label>
 }
+
+export function duplicates(values: string[]) {
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
+  for (const value of values) {
+    if (seen.has(value)) repeated.add(value)
+    seen.add(value)
+  }
+  return repeated
+}
+
+export function DirectoryRow({ name, id, duplicate, current, boundTo, select }: {
+  name: string; id: string; duplicate: boolean; current: boolean; boundTo?: string; select(id: string): void
+}) {
+  const label = name + (duplicate ? ' · ' + id : '') + (boundTo ? '，已绑定 ' + boundTo : '，未绑定')
+  return <button className="item" aria-current={current} aria-label={label} title={label} onClick={() => select(id)}>
+    <span className="truncate">{name}</span>
+    {duplicate && <small>{id.slice(-6)}</small>}
+    {boundTo && <Icon name="link-2" />}
+  </button>
+}

@@ -6,7 +6,6 @@ import { checkDesktopReadiness } from '../agents/codex/desktop-readiness.js'
 import { createDingTalkProvisioner } from '../channels/dingtalk/provisioning.js'
 import { codexExecutable } from '../agents/codex/executable.js'
 import { controlPaths, startControlServer } from './control.js'
-import { credentialStore } from './credentials.js'
 import { createRuntime } from './runtime.js'
 import { BindingConflictError, openStore } from './store.js'
 import { createAdminWeb } from './web-server.js'
@@ -65,7 +64,7 @@ export async function startDaemon(paths = controlPaths()) {
       }
     }, 60 * 60 * 1000).unref()
     runtime = createRuntime({
-      store, credentials: credentialStore(), agent: createCodexAgent(executable), projectAgent,
+      store, credentials: store.credentials, agent: createCodexAgent(executable), projectAgent,
       desktopQueue: createDesktopQueue(executable, (session, signal, turnId) => checkDesktopReadiness(session, signal, executable, turnId)),
       openWeb: web.open, provisioner: createDingTalkProvisioner(),
     })
