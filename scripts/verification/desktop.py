@@ -1,5 +1,6 @@
 """Run from the repository root after both builds. Requires Playwright for Python and Chromium."""
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -10,8 +11,9 @@ from playwright.sync_api import expect, sync_playwright
 
 def verify_prototype(browser):
     tab = browser.new_page()
-    tab.goto(Path("docs/design/workspace.html").resolve().as_uri())
+    tab.goto(Path("docs/design/workspace.html").resolve().as_uri() + "?demo")
     tab.get_by_role("button", name="添加钉钉机器人").click()
+    tab.get_by_text("手动填写 App Key", exact=True).click()
     tab.get_by_label("机器人名称").fill("发布助手")
     tab.get_by_role("button", name="测试连接").click()
     tab.get_by_role("button", name="保存机器人").click()
@@ -19,6 +21,13 @@ def verify_prototype(browser):
     expect(names).to_have_count(2)
     assert "demo-robot-1" in names.first.get_attribute("aria-label")
     assert "demo-robot-5" in names.last.get_attribute("aria-label")
+    expect(tab.locator(".joint")).to_have_text("未绑定")
+    tab.get_by_role("button", name="Codex", exact=True).click()
+    tab.get_by_role("button", name="机器人绑定交互，未绑定").click()
+    tab.get_by_role("button", name="创建机器人").click()
+    tab.get_by_role("button", name="模拟扫码确认").click()
+    expect(tab.locator(".context")).to_contain_text("已绑定 钉钉助手 6")
+    expect(tab.locator(".messages")).to_contain_text("暂无消息")
     tab.close()
 
 
@@ -67,7 +76,15 @@ def verify(browser, backend, env):
         if folder := os.environ.get("STB_SCREENSHOTS"):
             page.screenshot(path=str(Path(folder) / (name + ".png")))
 
+    def aligned():
+        assert page.locator(".group + .item").first.evaluate("""row => {
+            const group = row.previousElementSibling
+            return row.getBoundingClientRect().top - group.getBoundingClientRect().bottom === 8 &&
+                row.firstElementChild.getBoundingClientRect().left === group.firstElementChild.getBoundingClientRect().right + 10
+        }""")
+
     item("发布助手")
+    aligned()
     expect(work).to_contain_text("版本发布检查")
     images = page.locator(".agents img, .group img, .pair img")
     assert images.count() >= 4
@@ -80,28 +97,36 @@ def verify(browser, backend, env):
     assert "desktop-queue" in reply and "ready" in reply
     click("Codex")
     expect(work).to_contain_text("请从中栏选择会话")
-    expect(button("绑定已有机器人")).to_have_count(0)
+    expect(button("绑定机器人")).to_have_count(0)
     click("机器人")
     for width in (1565, 1440, 1024, 900):
         page.set_viewport_size({"width": width, "height": 900})
         assert page.locator(".entries section").evaluate_all("els => els.map(e => e.ariaLabel)") == ["钉钉", "飞书"]
         item("研发值班")
-        expect(work).to_contain_text("正在重连")
+        expect(work).to_contain_text("钉钉正在重连")
+        expect(page.locator(".joint small")).to_have_css("color", "rgb(22, 116, 85)")
         item("发布助手")
         fits()
+        expect(page.locator(".pair")).to_contain_text("AppID · r0")
+        expect(page.locator(".endpoint").last).to_have_css("text-align", "right")
+        assert button("编辑").bounding_box()["y"] == button("解除绑定").bounding_box()["y"]
         coords = positions()
         if width == 1024:
             screenshot("robots")
         click("查看会话")
+        aligned()
+        assert button("会话详情").bounding_box()["width"] == 44
+        assert button("会话详情").locator("svg").bounding_box()["width"] == 16
         expect(page.locator(".session-messages")).to_contain_text("系统提示")
         expect(page.locator(".outgoing strong").last).to_have_text("Codex")
-        assert coords == positions()
+        assert coords == positions(), (coords, positions())
         if width == 1024:
             screenshot("conversation")
         click("查看更早消息")
         expect(page.locator(".outgoing strong").first).to_have_text("机器人发出")
         expect(work).to_contain_text("旧版记录")
-        button("详情").hover()
+        expect(page.locator(".outgoing small").first).to_contain_text("经发布助手回复")
+        button("会话详情").hover()
         card.hover()
         expect(card).to_contain_text("桌面共享")
         expect(page.locator("dialog[open]")).to_have_count(0)
@@ -109,11 +134,11 @@ def verify(browser, backend, env):
             screenshot("hover")
         page.mouse.move(150, 140)
         expect(card).to_be_hidden()
-        button("详情").focus()
+        button("会话详情").focus()
         expect(card).to_contain_text("Desktop 当前权限")
         page.keyboard.press("Escape")
         expect(card).to_be_hidden()
-        expect(button("详情")).to_be_focused()
+        expect(button("会话详情")).to_be_focused()
         fits()
         click("Claude Code，尚未接入")
         expect(page.locator(".session-messages")).to_have_count(0)
@@ -124,14 +149,14 @@ def verify(browser, backend, env):
         expect(button("选择会话")).to_have_count(0)
         click("Codex")
         item("机器人绑定交互")
-        click("绑定已有机器人")
+        click("绑定机器人")
         expect(dialog.get_by_role("radio").first).to_be_disabled()
         dialog.get_by_text("测试机器人", exact=False).click()
         fits()
         if width == 1024:
             screenshot("assign")
         page.keyboard.press("Escape")
-        expect(button("绑定已有机器人")).to_be_focused()
+        expect(button("绑定机器人")).to_be_focused()
         click("机器人")
         item("发布助手")
         print(width, "layout, history, keyboard OK")
@@ -140,7 +165,7 @@ def verify(browser, backend, env):
     click("Codex")
     item("项目名称")
     assert page.locator(".group").last.bounding_box()["height"] == 44
-    button("详情").hover()
+    button("会话详情").hover()
     expect(card).to_contain_text("x" * 120)
     fits()
     page.keyboard.press("Escape")
@@ -151,10 +176,10 @@ def verify(browser, backend, env):
     page.set_viewport_size({"width": 1440, "height": 900})
     click("机器人")
     click("查看会话")
-    button("详情").hover()
+    button("会话详情").hover()
     expect(card).to_contain_text("就绪")
     expect(button("启用项目会话")).to_have_count(0)
-    expect(page.locator(".context")).to_contain_text("桌面共享")
+    expect(page.locator(".context")).not_to_contain_text("桌面共享")
     fits()
     page.keyboard.press("Escape")
     click("已绑定 发布助手")
@@ -165,6 +190,7 @@ def verify(browser, backend, env):
     button("查看会话", second).click()
     expect(second.locator(".session-messages")).to_contain_text("系统提示")
     page.get_by_label("搜索机器人").fill("发布")
+    aligned()
     click("Codex")
     click("机器人")
     expect(page.get_by_label("搜索机器人")).to_have_value("发布")
@@ -173,14 +199,15 @@ def verify(browser, backend, env):
     expect(button("取消")).to_be_focused()
     click("确认解绑")
     expect(page.locator(".pair")).to_contain_text("未绑定")
+    expect(page.locator(".joint small")).to_have_css("color", "rgb(164, 43, 41)")
     expect(second.locator(".session-messages")).to_have_count(0, timeout=8000)
     expect(second.locator(".work")).to_contain_text("请从中栏选中")
     second.locator(".item").filter(has_text="版本发布检查").click()
-    button("绑定已有机器人", second).click()
+    button("绑定机器人", second).click()
     second.locator(".option").filter(has_text="发布助手").click()
     click("Codex")
     item("机器人绑定交互")
-    click("绑定已有机器人")
+    click("绑定机器人")
     page.locator(".option").filter(has_text="发布助手").click()
     click("确认绑定")
     expect(work).to_contain_text("暂无机器人消息")
@@ -198,7 +225,7 @@ def verify(browser, backend, env):
         route.fulfill(response=response, json=data)
 
     item("消息回执整理")
-    click("绑定已有机器人")
+    click("绑定机器人")
     dialog.get_by_text("测试机器人", exact=False).click()
     page.route("**/api/control", remove_selected)
     expect(button("确认绑定")).to_be_disabled(timeout=11000)
@@ -207,7 +234,12 @@ def verify(browser, backend, env):
     click("取消")
 
     item("Windows")
-    click("钉钉扫码创建")
+    expect(work).to_contain_text("暂无消息")
+    click("会话详情")
+    expect(card).to_contain_text("未绑定")
+    page.keyboard.press("Escape")
+    expect(card).to_be_hidden()
+    screenshot("empty")
 
     def busy_detail(route):
         if route.request.post_data_json["command"] != "getSessionWorkspace":
@@ -218,43 +250,48 @@ def verify(browser, backend, env):
         route.fulfill(response=response, json=data)
 
     page.route("**/api/control", busy_detail)
-    expect(button("获取钉钉二维码")).to_be_disabled(timeout=6500)
+    expect(button("创建机器人")).to_be_disabled(timeout=6500)
     page.unroute("**/api/control", busy_detail)
-    expect(button("获取钉钉二维码")).to_be_enabled(timeout=6500)
-    click("获取钉钉二维码")
+    expect(button("创建机器人")).to_be_enabled(timeout=6500)
+    click("创建机器人")
     qr = page.get_by_alt_text("钉钉扫码创建机器人的二维码")
     expect(qr).to_be_visible()
+    expect(dialog.get_by_role("link")).to_have_attribute("href", re.compile(r"^https://example[.]org/[0-9]+$"))
+    expect(page.get_by_label("App Secret")).to_be_hidden()
+    screenshot("create")
     qr.evaluate("img => img.decode()")
     backend.stdin.write("open\n")
     backend.stdin.flush()
     second = login()
     button("Codex", second).click()
     second.locator(".item").filter(has_text="Windows").click()
-    button("返回绑定选项", second).click()
-    button("钉钉扫码创建", second).click()
-    button("获取钉钉二维码", second).click()
-    expect(work).to_contain_text("二维码已过期")
+    button("创建机器人", second).click()
+    expect(second.get_by_role("link")).to_be_visible()
+    second.keyboard.press("Escape")
+    expect(second.locator("dialog")).to_have_count(0)
+    expect(dialog).to_contain_text("扫码已取消")
     expect(qr).to_have_count(0)
     click("获取钉钉二维码")
     expect(qr).to_be_visible()
     second.close()
-    click("返回绑定选项")
-    click("绑定已有机器人")
-    click("添加钉钉机器人")
+    click("取消")
+    click("绑定机器人")
+    dialog.get_by_role("button", name="创建机器人").click()
+    expect(dialog).to_contain_text("Windows 安装包验收")
+    page.get_by_text("手动填写 App Key").click()
     for field, value in [("机器人名称", "示例"), ("App Key", "fixture"), ("App Secret", "example")]:
         page.get_by_label(field, exact=True).fill(value)
     click("测试连接")
-    expect(button("保存机器人")).to_be_enabled()
+    expect(button("保存并绑定")).to_be_enabled()
     page.get_by_label("机器人名称", exact=True).fill("新机器人")
-    expect(button("保存机器人")).to_be_disabled()
+    expect(button("保存并绑定")).to_be_disabled()
     click("测试连接")
-    click("保存机器人")
-    expect(dialog).to_contain_text("Windows 安装包验收")
-    expect(dialog.locator(".option").filter(has_text="新机器人").locator("input")).to_be_checked()
-    click("确认绑定")
+    click("保存并绑定")
+    expect(dialog).to_have_count(0)
     click("已绑定 新机器人")
     expect(page.locator(".pair")).to_contain_text("Windows")
-    click("编辑机器人")
+    expect(page.locator(".pair")).to_contain_text("AppID · fixture")
+    click("编辑")
     expect(page.get_by_label("App Secret")).to_have_value("")
     click("取消")
 
@@ -263,8 +300,158 @@ def verify(browser, backend, env):
     assert subprocess.run(command + ["demo-session-007"], env=env, capture_output=True).returncode != 0
     item("测试机器人")
     expect(page.locator(".pair")).to_contain_text("工作区权限检查", timeout=8000)
+    click("添加钉钉机器人")
+    expect(qr).to_be_visible()
+    expect(dialog).to_contain_text("仅保存机器人")
+    backend.stdin.write("confirm ding-list\n")
+    backend.stdin.flush()
+    expect(dialog).to_have_count(0)
+    expect(page.locator("main h1")).to_have_text("列表助手")
+    expect(page.locator(".item").filter(has_text="列表助手")).to_have_count(1)
+    expect(page.locator(".pair")).to_contain_text("列表助手")
+    expect(page.locator(".pair")).to_contain_text("AppID · ding-list")
+    expect(page.locator(".joint")).to_have_text("未绑定")
+    click("编辑")
+    page.get_by_label("机器人名称").fill("新机器人")
+    page.get_by_label("App Key").fill("ding-list")
+    page.get_by_label("App Secret").fill("example")
+    click("测试连接")
+    click("保存机器人")
+    expect(page.locator(".item").filter(has_text="新机器人")).to_have_count(2)
+    expect(page.locator(".pair")).to_contain_text("AppID · ding-list")
+    click("Codex")
+    item("消息回执整理")
+    click("创建机器人")
+    expect(qr).to_be_visible()
+    backend.stdin.write("confirm ding-session\n")
+    backend.stdin.flush()
+    expect(dialog).to_have_count(0)
+    expect(page.locator(".context")).to_contain_text("已绑定 会话助手")
+    expect(button("创建机器人")).to_have_count(0)
+    item("项目名称")
+    click("创建机器人")
+    expect(qr).to_be_visible()
+    backend.stdin.write("confirm ding-unknown\n")
+    backend.stdin.flush()
+    expect(dialog).to_have_count(0)
+    click("已绑定 钉钉机器人（名称待确认）")
+    expect(page.locator(".pair")).to_contain_text("名称待确认")
+    expect(page.locator(".pair")).to_contain_text("AppID · ding-unknown")
+    verify_registrations(page, backend, login)
     assert not errors, errors
     print("Modes, concurrent windows, QR, credentials and CLI OK")
+
+
+def verify_registrations(page, backend, login):
+    def send(line):
+        backend.stdin.write(line + "\n")
+        backend.stdin.flush()
+
+    def click(tab, label):
+        tab.get_by_role("button", name=label, exact=True).click()
+
+    def ticket(tab):
+        link = tab.get_by_role("link", name="打开钉钉授权页")
+        expect(link).to_be_visible()
+        return link.get_attribute("href").rsplit("/", 1)[1]
+
+    def start(tab):
+        click(tab, "添加钉钉机器人")
+        return ticket(tab)
+
+    def saved(tab, key):
+        expect(tab.locator("dialog")).to_have_count(0)
+        expect(tab.locator(".pair")).to_contain_text("AppID · " + key)
+
+    def draft(tab, name):
+        tab.get_by_text("手动填写 App Key", exact=True).click()
+        for field, value in [("机器人名称", name), ("App Key", name), ("App Secret", "example")]:
+            tab.get_by_label(field, exact=True).fill(value)
+        click(tab, "测试连接")
+        expect(tab.get_by_role("button", name="保存机器人")).to_be_enabled()
+
+    def window_id(tab):
+        cdp = tab.context.new_cdp_session(tab)
+        try:
+            return cdp.send("Browser.getWindowForTarget")["windowId"]
+        finally:
+            cdp.detach()
+
+    send("open")
+    other = login()
+    windows = [window_id(page), window_id(other)]
+    assert len(set(windows)) == 2, windows
+    a, b = start(page), start(other)
+    assert a != b
+    assert page.locator("dialog img").get_attribute("src") != other.locator("dialog img").get_attribute("src")
+    click(page, "取消")
+    expect(page.locator("dialog")).to_have_count(0)
+    assert ticket(other) == b
+    a = start(page)
+    draft(page, "manual-A")
+    click(page, "保存机器人")
+    saved(page, "manual-A")
+    assert ticket(other) == b
+    send(f"confirm scan-B {b}")
+    saved(other, "scan-B")
+
+    a, b = start(page), start(other)
+    draft(other, "draft-B")
+    send(f"confirm scan-A {a}")
+    saved(page, "scan-A")
+    assert ticket(other) == b
+    expect(other.get_by_label("机器人名称", exact=True)).to_have_value("draft-B")
+    expect(other.get_by_label("App Key", exact=True)).to_have_value("draft-B")
+    expect(other.get_by_label("App Secret", exact=True)).to_have_value("example")
+    expect(other.get_by_role("button", name="保存机器人")).to_be_enabled()
+    if folder := os.environ.get("STB_SCREENSHOTS"):
+        for tab, name in [(page, "window-A-saved"), (other, "window-B-draft")]:
+            tab.screenshot(path=str(Path(folder) / (name + ".png")))
+    send(f"confirm scan-B2 {b}")
+    saved(other, "scan-B2")
+    saved(page, "scan-A")
+
+    a, b = start(page), start(other)
+    assert a != b
+    send(f"confirm simultaneous-B {b}\nconfirm simultaneous-A {a}")
+    saved(page, "simultaneous-A")
+    saved(other, "simultaneous-B")
+    other.close()
+    print("Chromium windows", windows, "distinct tickets, cancellation, manual save, draft and simultaneous QR completion OK")
+
+    a = start(page)
+    send(f"confirm manual-A {a} updated-example")
+    dialog = page.locator("dialog")
+    expect(dialog).to_contain_text("manual-A")
+    expect(dialog).to_contain_text("会话绑定保持不变")
+    expect(dialog).not_to_contain_text("updated-example")
+    if folder := os.environ.get("STB_SCREENSHOTS"):
+        dialog.screenshot(path=str(Path(folder) / "confirm-secret.png"))
+    click(page, "确认更新密钥")
+    saved(page, "manual-A")
+
+    send("new-target")
+    click(page, "Codex")
+    click(page, "刷新会话")
+    page.locator(".entries .item").filter(has_text="目录变更验证").click()
+    click(page, "创建机器人")
+    a = ticket(page)
+    send("move-target")
+    send(f"confirm moved-app {a}")
+    expect(dialog).to_contain_text("moved-app")
+    click(page, "取消")
+    click(page, "刷新会话")
+    expect(page.locator(".entries")).to_contain_text("after")
+    click(page, "创建机器人")
+    for text in ("确认钉钉授权", "目录已变更", "moved-app", "/before", "/after"):
+        expect(dialog).to_contain_text(text)
+    expect(page.locator(".context")).to_contain_text("未绑定机器人")
+    if folder := os.environ.get("STB_SCREENSHOTS"):
+        dialog.screenshot(path=str(Path(folder) / "confirm-directory.png"))
+    click(page, "确认绑定到此目录")
+    expect(dialog).to_have_count(0)
+    expect(page.locator(".context")).to_contain_text("已绑定")
+    print("Credential update and moved directory require explicit confirmation OK")
 
 
 if __name__ == "__main__":

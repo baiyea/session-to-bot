@@ -248,7 +248,7 @@ it.each([false, true])(
         { id: 'existing-scan-robot', name: 'Existing robot' },
         createHash('sha256').update('new-app').digest('hex'),
       );
-      entries.set('existing-scan-robot', { appKey: 'new-app', appSecret: 'old-secret' });
+      entries.set('existing-scan-robot', { appKey: 'new-app', appSecret: 'new-secret' });
     }
     const begin = vi.fn(async () => ({
       verificationUrl: 'https://open-dev.dingtalk.com/openapp/registration/openClaw',
@@ -269,6 +269,7 @@ it.each([false, true])(
       },
       agent: { listSessions: async () => [workspaceSession] },
       openWeb: async () => new URL('http://127.0.0.1'),
+      robotName: async () => '平台名称',
       provisioner: { begin, waitForRobot: () => waitForRobot },
     };
     let runtime = createRuntime(options);
@@ -292,11 +293,29 @@ it.each([false, true])(
         });
       });
       await runtime.stop();
+      options.agent.listSessions = async () => [{ ...workspaceSession, cwd: '/moved' }];
       runtime = createRuntime(options);
       const resumed = await runtime.handle(start);
       if (!resumed.ok) throw new Error(resumed.message);
+      const retryId = (resumed.data as ProvisioningInvitation).id;
+      const retryStatus = () => runtime.handle({ command: 'provisioningStatus', id: retryId });
+      expect(await retryStatus()).toMatchObject({
+        data: { state: 'failed', appKey: 'new-app', originalCwd: '/work' },
+      });
+      expect(store.getSessionBinding(key)).toBeUndefined();
+      await runtime.handle({ command: 'retryProvisioning', id: retryId, expectedCwd: '/stale' });
+      await vi.waitFor(async () =>
+        expect(await retryStatus()).toMatchObject({ data: { state: 'failed' } }),
+      );
+      expect(store.getSessionBinding(key)).toBeUndefined();
+      await runtime.handle({ command: 'retryProvisioning', id: retryId, expectedCwd: '/moved' });
       await vi.waitFor(() => expect(store.getSessionBinding(key)).toBeDefined());
       const bound = store.getSessionBinding(key)!;
+      await vi.waitFor(() =>
+        expect(store.listRobots().find(item => item.id === bound.robotId)?.name).toBe(
+          alreadyConfigured ? 'Existing robot' : '平台名称',
+        ),
+      );
       if (alreadyConfigured) expect(bound.robotId).toBe('existing-scan-robot');
       expect(store.pendingRegistrationId(key)).toBeUndefined();
       expect(entries.get(bound.robotId)).toEqual({ appKey: 'new-app', appSecret: 'new-secret' });
@@ -482,6 +501,12 @@ it.each(['busy', 'unavailable', 'missing', 'confirmed', 'repeat', 'cancelled'] a
         expect(save).toHaveBeenCalledWith(store.pendingRegistrationId(workspaceSession), receipt);
         listed = [workspaceSession];
         expect(await runtime.handle(start)).toMatchObject({ ok: true, data: { id } });
+        expect(await status()).toMatchObject({ data: { state: 'failed' } });
+        await runtime.handle({
+          command: 'retryProvisioning',
+          id,
+          expectedCwd: workspaceSession.cwd,
+        });
       }
       await vi.waitFor(async () =>
         expect(await status()).toMatchObject({ data: { state: 'bound' } }),
@@ -517,3 +542,225 @@ it('rejects a changed project directory at binding time', async () => {
     store.close();
   }
 });
+
+it('creates and binds atomically, exposes only the application identifier and rejects stale targets', async () => {
+  const store = openStore(':memory:');
+  const robot = { name: '助手', appKey: 'ding-client', appSecret: 'hidden' };
+  const runtime = createRuntime({
+    store,
+    agent: { listSessions: async () => [workspaceSession] },
+    credentials: { get: async () => robot, set: async () => {}, delete: async () => {} },
+    openWeb: async () => new URL('http://localhost'),
+  });
+  const save = { command: 'saveRobot', robot, session: workspaceSession } as const;
+  try {
+    expect(
+      await runtime.handle({ ...save, session: { ...workspaceSession, cwd: '/old' } }),
+    ).toMatchObject({ ok: false });
+    expect(store.listRobots()).toHaveLength(0);
+    expect(await runtime.handle(save)).toMatchObject({ ok: true });
+    const robotId = store.getSessionBinding(workspaceSession)!.robotId;
+    expect(
+      await runtime.handle({ ...save, robot: { ...robot, appKey: 'different' } }),
+    ).toMatchObject({ ok: false });
+    expect(store.listRobots()).toHaveLength(1);
+    expect(await runtime.handle({ command: 'getRobotAppId', robotId })).toEqual({
+      ok: true,
+      data: 'ding-client',
+    });
+  } finally {
+    store.close();
+  }
+});
+
+it('saves repeated list registrations once without binding a session', async () => {
+  const store = openStore(':memory:');
+  const runtime = createRuntime({
+    store,
+    agent: { listSessions: async () => [] },
+    credentials: store.credentials,
+    robotName: async () => '列表名称',
+    openWeb: async () => new URL('http://localhost'),
+    provisioner: {
+      begin: async () => ({
+        verificationUrl: 'https://example.com',
+        deviceCode: 'code',
+        intervalMs: 1,
+        expiresAt: Date.now() + 60000,
+      }),
+      waitForRobot: async () => ({ appKey: 'ding-list', appSecret: 'secret' }),
+    },
+  });
+  try {
+    for (let i = 0; i < 2; i++) {
+      const result = await runtime.handle({
+        command: 'startProvisioning',
+        channel: 'dingtalk',
+        key: null,
+      });
+      if (!result.ok) throw new Error(result.message);
+      const { id } = result.data as ProvisioningInvitation;
+      await vi.waitFor(async () =>
+        expect(await runtime.handle({ command: 'provisioningStatus', id })).toMatchObject({
+          data: { state: 'saved', robotId: store.listRobots()[0]?.id },
+        }),
+      );
+    }
+    expect(store.listRobots()).toMatchObject([{ name: '列表名称' }]);
+    expect(store.listSessionBindings('codex')).toEqual([]);
+  } finally {
+    store.close();
+  }
+});
+
+it('backfills by app identity, preserving the binding and concurrent edits', async () => {
+  const store = openStore(':memory:');
+  const account = (key: string) => createHash('sha256').update(key).digest('hex');
+  for (const id of ['a', 'b', 'c', 'd']) {
+    store.addRobot({ id, name: '钉钉扫码机器人 · 12345678' }, account(id));
+    await store.credentials.set(id, { appKey: id === 'd' ? 'a' : id, appSecret: 'secret' });
+  }
+  store.bindSession('a', workspaceSession);
+  const binding = store.getRobotBinding('a');
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const robotName = vi.fn(async (key: string) => {
+    await wait;
+    if (key === 'c') throw new Error('offline');
+    return key + '助手';
+  });
+  const runtime = createRuntime({
+    store,
+    credentials: store.credentials,
+    robotName,
+    agent: { listSessions: async () => [workspaceSession] },
+    openWeb: async () => new URL('http://localhost'),
+  });
+  try {
+    await vi.waitFor(() => expect(robotName).toHaveBeenCalledTimes(3));
+    store.updateRobot({ id: 'b', name: '手动修改' }, account('b'));
+    release();
+    await vi.waitFor(() => expect(store.robotByAccount(account('a'))?.name).toBe('a助手'));
+    expect(store.robotByAccount(account('b'))?.name).toBe('手动修改');
+    expect(store.getRobotBinding('a')).toEqual(binding);
+    expect(await runtime.handle({ command: 'listRobots' })).toMatchObject({
+      data: expect.arrayContaining([
+        expect.objectContaining({ id: 'c', name: '钉钉机器人（名称待确认）' }),
+        expect.objectContaining({ id: 'd', name: '钉钉机器人（名称待确认）' }),
+      ]),
+    });
+  } finally {
+    release();
+    await runtime.stop();
+    store.close();
+  }
+});
+
+it.each(['missing', 'same', 'changed', 'session', 'discard'] as const)(
+  'reconciles existing QR credentials (%s)',
+  async scenario => {
+    const store = openStore(':memory:');
+    const bot = { id: 'bot', name: '自定义名' };
+    const receipt = { appKey: 'ding', appSecret: 'next-private' };
+    store.addRobot(bot, createHash('sha256').update('ding').digest('hex'));
+    const target = scenario === 'session' || scenario === 'discard' ? workspaceSession : null;
+    if (!target) store.bindSession(bot.id, workspaceSession);
+    const binding = store.getRobotBinding(bot.id);
+    if (scenario !== 'missing')
+      await store.credentials.set(bot.id, {
+        ...receipt,
+        appSecret: scenario === 'same' ? receipt.appSecret : 'old-private',
+      });
+    const connect = vi.fn(async () => {});
+    const disconnect = vi.fn(async () => {});
+    const runtime = createRuntime({
+      store,
+      credentials: store.credentials,
+      agent: { listSessions: async () => [workspaceSession] },
+      channel: () => ({ connect, disconnect, connected: true, sendText: vi.fn() }),
+      openWeb: async () => new URL('http://localhost'),
+      provisioner: {
+        begin: async () => ({
+          verificationUrl: 'https://example.org',
+          deviceCode: 'x',
+          expiresAt: Date.now() + 60000,
+          intervalMs: 1,
+        }),
+        waitForRobot: async () => receipt,
+      },
+    });
+    try {
+      await runtime.handle({ command: 'start' });
+      connect.mockClear();
+      const r = await runtime.handle({
+        command: 'startProvisioning',
+        channel: 'dingtalk',
+        key: target,
+      });
+      if (!r.ok) throw new Error(r.message);
+      const { id } = r.data as ProvisioningInvitation;
+      const status = async () => {
+        const s = await runtime.handle({ command: 'provisioningStatus', id });
+        if (!s.ok) throw new Error(s.message);
+        expect(JSON.stringify(s)).not.toContain('private');
+        return s.data as { state: string; update?: { confirmation: string } };
+      };
+      if (scenario === 'changed' || target) {
+        const ask = async () => {
+          const s = await status();
+          expect(s).toMatchObject({
+            state: 'failed',
+            update: { name: bot.name, confirmation: expect.any(String) },
+          });
+          return s.update!.confirmation;
+        };
+        const first = await vi.waitFor(ask);
+        expect((await store.credentials.get(bot.id))?.appSecret).toBe('old-private');
+        if (scenario === 'discard') {
+          const staged = store.pendingRegistrationId(workspaceSession)!;
+          expect(await store.credentials.get(staged)).toEqual(receipt);
+          await runtime.handle({ command: 'discardProvisioning', id });
+          expect(await store.credentials.get(staged)).toBeNull();
+          expect(store.pendingRegistrationId(workspaceSession)).toBeUndefined();
+          expect(store.registrationCwd(staged)).toBeUndefined();
+          expect((await store.credentials.get(bot.id))?.appSecret).toBe('old-private');
+          expect(store.getRobotBinding(bot.id)).toBeUndefined();
+          expect(connect).not.toHaveBeenCalled();
+          return;
+        }
+        const retry = (confirmation?: string) =>
+          runtime.handle({
+            command: 'retryProvisioning',
+            id,
+            confirmation,
+            expectedCwd: scenario === 'session' ? workspaceSession.cwd : undefined,
+          });
+        await retry();
+        expect(await ask()).toBe(first);
+        await store.credentials.set(bot.id, { ...receipt, appSecret: 'concurrent-private' });
+        await retry(first);
+        const second = await vi.waitFor(ask);
+        expect(second).not.toBe(first);
+        await retry(first);
+        expect((await store.credentials.get(bot.id))?.appSecret).toBe('concurrent-private');
+        expect(store.getRobotBinding(bot.id)).toEqual(binding);
+        await retry(second);
+      }
+      await vi.waitFor(async () =>
+        expect((await status()).state).toBe(scenario === 'session' ? 'bound' : 'saved'),
+      );
+      expect(await store.credentials.get(bot.id)).toEqual(receipt);
+      expect(store.listRobots()).toEqual([bot]);
+      if (binding) expect(store.getRobotBinding(bot.id)).toEqual(binding);
+      expect(connect).toHaveBeenCalledTimes(scenario === 'same' ? 0 : 1);
+      expect(disconnect).toHaveBeenCalledTimes(
+        scenario === 'changed' || scenario === 'session' ? 1 : 0,
+      );
+    } finally {
+      await runtime.stop();
+      store.close();
+    }
+  },
+);

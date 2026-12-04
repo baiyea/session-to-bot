@@ -47,7 +47,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 svg { width: 19px; height: 19px; flex: none; vertical-align: middle; }
 .icon { padding: 0; }
 .truncate { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.spread, .actions, .context, .registration-actions, .session-channels {
+.spread, .actions, .context, .session-channels {
   display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
 }
 .spread { justify-content: space-between; }
@@ -82,12 +82,12 @@ svg { width: 19px; height: 19px; flex: none; vertical-align: middle; }
 .filter:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
 .entries { overflow: auto; position: relative; padding: 4px 4px 22px; margin: 0 -4px; }
 .entries .empty { margin-inline: 12px; }
-.group { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 8px 0 0 13px; }
+.group { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 8px 0 8px 13px; }
 .group :is(svg,img), .item svg { flex: none; width: 16px; height: 16px; }
 .group button, .group small { margin-left: auto; }
 .group small { margin-right: 13px; }
 .group img.feishu { width: 20px; height: 20px; margin-inline: -2px; }
-.item { width: 100%; justify-content: space-between; text-align: left; border-radius: 14px; padding: 10px 12px; }
+.item { width: 100%; justify-content: space-between; text-align: left; border-radius: 14px; padding: 10px 12px 10px 38px; }
 .item .truncate { flex: 1; }
 .item small { flex: none; }
 .item[aria-current=true] { background: var(--selected); font-weight: 600; }
@@ -107,11 +107,15 @@ dialog dl { row-gap: 12px; }
 .context { margin-top: 10px; gap: 16px; font-size: 14px; }
 .session-setup { margin-top: 24px; }
 .session-setup > button { margin: 10px 6px 0 0; }
-.session-channels, .session-setup p, .registration-actions { margin-top: 14px; }
-.session-channels img { width: 22px; }
-.registration-qr { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.session-channels, .session-setup p { margin-top: 14px; }
+.registration-qr { display: grid; justify-items: center; text-align: center; gap: 10px; }
+dialog details { margin-top: 16px; border-top: 1px solid var(--border); }
+dialog summary { cursor: pointer; padding: 12px 0; }
+.detail-hover button.icon { color: var(--muted); }
+.detail-hover button.icon svg { width: 16px; height: 16px; }
+.session-channels { justify-content: center; }
 .registration-qr img { max-width: 100%; height: auto; }
-.detail-heading { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: 10px; }
+.detail-heading { min-height: 44px; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: 10px; }
 .detail-heading h1 { padding-block: 4px; }
 .context { min-height: 44px; }
 .detail-hover { position: relative; }

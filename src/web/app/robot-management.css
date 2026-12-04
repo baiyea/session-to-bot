@@ -5,7 +5,11 @@
 .endpoint img { width: 42px; flex: none; }
 .endpoint strong { display: block; font-size: 18px; }
 .joint { display: grid; justify-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
-.context .warn { margin-left: auto; }
+.joint[data-bound=true] { color: var(--success); }
+.joint[data-bound=false] { color: var(--danger); }
+.joint small { color: inherit; }
+.endpoint:last-child { flex-direction: row-reverse; text-align: right; }
+.robot-actions { display: flex; margin-left: auto; }
 .options { overflow: auto; overscroll-behavior: contain; max-height: clamp(124px, 29dvh, 280px); margin-top: 12px; }
 .option { display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 8px 12px; border-radius: 12px; cursor: pointer; }
 .option input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
@@ -17,7 +21,7 @@
   .pair { padding: 20px 12px; gap: 10px; grid-template-columns: minmax(0,1fr) 50px minmax(0,1fr); }
 }
 @media (max-width: 900px) {
-  .endpoint { flex-direction: column; text-align: center; gap: 8px; }
+  .endpoint { gap: 8px; }
   .endpoint img { width: 36px; }
   .endpoint strong { font-size: 16px; }
 }

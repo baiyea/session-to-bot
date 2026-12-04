@@ -17,15 +17,20 @@ export class RegistrationExpired extends Error {}
 export class RegistrationConflict extends Error {}
 export class RegistrationSessionUnavailable extends Error {}
 export class ReceiptStorageError extends Error {}
+export class CredentialChange extends Error {
+  constructor(readonly robotName: string, readonly previous: string) { super() }
+}
 
 type Attempt = {
-  session: SessionRef
+  session: SessionRef | null
   robotId: string
   controller: AbortController
   start: Promise<ProvisioningInvitation>
   invitation?: ProvisioningInvitation
   status: ProvisioningStatus
   diagnostic?: ProvisioningPollDiagnostic
+  originalCwd?: string
+  previous?: string
   receipt?: RobotReceipt
   expiration?: NodeJS.Timeout
   work?: Promise<void>
@@ -37,7 +42,7 @@ function sessionKey(session: SessionKey) {
 
 export function createProvisioning(
   provider: ProvisioningProvider,
-  persist: (id: string, session: SessionRef, receipt: RobotReceipt) => Promise<SessionBinding>,
+  persist: (id: string, session: SessionRef | null, receipt: RobotReceipt, previous?: string) => Promise<SessionBinding | string>,
 ) {
   const attempts = new Map<string, Attempt>()
   let closed = false
@@ -47,14 +52,18 @@ export function createProvisioning(
     clearTimeout(attempt.expiration)
     attempt.status = { state }
     attempt.controller.abort()
+    if (!attempt.session) attempts.delete(attempt.robotId)
   }
 
   async function save(attempt: Attempt) {
+    clearTimeout(attempt.expiration)
     const receipt = attempt.receipt!
+    const previous = attempt.previous
+    attempt.previous = undefined
     attempt.status = { state: 'pending', saving: true }
     try {
-      const binding = await persist(attempt.robotId, attempt.session, receipt)
-      attempt.status = { state: 'bound', binding }
+      const binding = await persist(attempt.robotId, attempt.session, receipt, previous)
+      attempt.status = typeof binding === 'string' ? { state: 'saved', robotId: binding } : { state: 'bound', binding }
       attempt.receipt = undefined
     } catch (error) {
       if (error instanceof RegistrationConflict) {
@@ -62,15 +71,28 @@ export function createProvisioning(
         attempt.status = { state: 'failed', retryable: false, message: '机器人或会话已绑定，请重新扫码选择其他机器人。' }
         return
       }
+      const change = error instanceof CredentialChange ? error : undefined
+      attempt.previous = change?.previous
       attempt.status = {
-        state: 'failed', retryable: true,
-        message: error instanceof RegistrationSessionUnavailable
-          ? '机器人已创建，原会话当前不可用。请检查项目目录，待原会话恢复后重试保存。'
+        state: 'failed', retryable: true, appKey: receipt.appKey, originalCwd: attempt.originalCwd,
+        update: change && { name: change.robotName, confirmation: randomUUID() },
+        message: change
+          ? '扫码返回的密钥与本机不同。确认后将更新本机凭据，桥接运行时会重新连接该机器人。'
+          : error instanceof RegistrationSessionUnavailable
+          ? '上次保存时会话不可用或目录已变更。请核对目标目录，再确认绑定。'
           : error instanceof ReceiptStorageError
             ? '无法保存机器人凭据。请保持后台运行，检查本机数据目录和加密密钥后重试。'
-            : '机器人已确认创建，保存绑定失败。可重试保存。',
+            : '机器人已确认创建，保存失败。可重试保存。',
       }
+    } finally {
+      if (!attempt.session) expireListResult(attempt)
     }
+  }
+
+  // Independent list operations have no session key to replace an abandoned result.
+  function expireListResult(attempt: Attempt) {
+    clearTimeout(attempt.expiration)
+    attempt.expiration = setTimeout(() => attempts.delete(attempt.robotId), 30 * 60_000).unref()
   }
 
   async function wait(attempt: Attempt, ticket: DeviceTicket) {
@@ -86,6 +108,7 @@ export function createProvisioning(
     } catch (error) {
       if (attempt.controller.signal.aborted) return
       clearTimeout(attempt.expiration)
+      if (!attempt.session) expireListResult(attempt)
       attempt.status = error instanceof RegistrationExpired ? { state: 'expired' }
         : { state: 'failed', retryable: false, message: '钉钉扫码创建未完成，请重新发起扫码。' }
     }
@@ -100,25 +123,27 @@ export function createProvisioning(
   }
 
   return {
-    start(session: SessionRef, reservedId?: string, retained?: RobotReceipt): Promise<ProvisioningInvitation> {
+    start(session: SessionRef | null, reservedId?: string, retained?: RobotReceipt, originalCwd?: string): Promise<ProvisioningInvitation> {
       if (closed) return Promise.reject(new Error('管理后台正在退出'))
-      const key = sessionKey(session)
-      const current = attempts.get(key)
-      if (current?.status.state === 'pending') return current.start
-      if (current?.receipt) {
-        current.work = save(current)
-        return current.start
-      }
       const id = randomUUID()
+      const key = session ? sessionKey(session) : id
+      const current = attempts.get(key)
+      if (current?.receipt) return Promise.resolve({ id: current.invitation!.id })
+      if (current?.status.state === 'pending') {
+        if (current.session?.cwd === session?.cwd) return current.start
+        stopPending(current, 'cancelled')
+      }
       const controller = new AbortController()
       if (retained) {
         const invitation = { id }
         const attempt: Attempt = {
           session, robotId: reservedId ?? id, controller, start: Promise.resolve(invitation),
-          invitation, receipt: retained, status: { state: 'pending', saving: true },
+          invitation, receipt: retained, originalCwd, status: {
+            state: 'failed', retryable: true, appKey: retained.appKey, originalCwd,
+            message: '已有待保存的钉钉授权，请核对机器人和目录后确认。',
+          },
         }
         attempts.set(key, attempt)
-        attempt.work = save(attempt)
         return attempt.start
       }
       const start = Promise.resolve().then(async () => {
@@ -136,9 +161,29 @@ export function createProvisioning(
         if (attempts.get(key) === attempt) attempts.delete(key)
         throw new Error('无法取得钉钉二维码，请检查网络后重试。')
       })
-      const attempt: Attempt = { session, robotId: reservedId ?? id, controller, start, status: { state: 'pending' } }
+      const attempt: Attempt = { session, originalCwd: session?.cwd, robotId: reservedId ?? id, controller, start, status: { state: 'pending' } }
       attempts.set(key, attempt)
       return start
+    },
+    retry(id: string, expectedCwd?: string, confirmation?: string) {
+      const attempt = find(id)
+      if (!closed && attempt?.receipt && attempt.status.state === 'failed' &&
+          attempt.status.update?.confirmation === confirmation &&
+          (attempt.session ? !!expectedCwd : expectedCwd === undefined)) {
+        if (attempt.session) attempt.session = { ...attempt.session, cwd: expectedCwd! }
+        attempt.work = save(attempt)
+      }
+      return statusOf(attempt)
+    },
+    async discard(id: string, remove: (robotId: string) => Promise<void>) {
+      const attempt = find(id)
+      if (attempt?.receipt && attempt.status.state === 'failed') {
+        if (attempt.session) await remove(attempt.robotId)
+        clearTimeout(attempt.expiration)
+        attempts.delete(attempt.session ? sessionKey(attempt.session) : id)
+        return { state: 'cancelled' } as const
+      }
+      return statusOf(attempt)
     },
     invitation(session: SessionKey) {
       const attempt = attempts.get(sessionKey(session))
@@ -160,6 +205,7 @@ export function createProvisioning(
       await Promise.allSettled([...attempts.values()].map(async attempt => {
         await attempt.start
         await attempt.work
+        clearTimeout(attempt.expiration)
       }))
       attempts.clear()
     },

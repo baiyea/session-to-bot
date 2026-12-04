@@ -2,6 +2,7 @@ import { joinNative } from '../lib/path.js';
 import { createCodexAgent } from '../agents/codex/agent.js';
 import { createDesktopQueue } from '../agents/codex/desktop-queue.js';
 import { desktopExecutable } from '../agents/codex/desktop-readiness.js';
+import { readRobotName } from '../channels/dingtalk/name.js';
 import { createDingTalkProvisioner } from '../channels/dingtalk/provisioning.js';
 import { controlPaths, startControlServer } from './control.js';
 import { createRuntime } from './runtime.js';
@@ -73,6 +74,7 @@ export async function startDaemon(paths = controlPaths()) {
       desktopQueue: createDesktopQueue(),
       openWeb: web.open,
       provisioner: createDingTalkProvisioner(),
+      robotName: readRobotName,
     });
   } catch (error) {
     if (error instanceof BindingConflictError) {

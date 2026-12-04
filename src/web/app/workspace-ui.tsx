@@ -12,14 +12,14 @@ export const modeLabels = { 'desktop-queue': '桌面共享' };
 const connectionLabels = {
   connected: '已连接',
   disconnected: '正在重连',
-  stopped: '已停止',
+  stopped: '连接已停止',
   error: '连接失败',
 };
 
 export function RobotConnection({ status }: { status: BridgeStatus['robots'][number]['status'] }) {
   return (
     <span className="status" data-state={status}>
-      {connectionLabels[status]}
+      钉钉{connectionLabels[status]}
     </span>
   );
 }

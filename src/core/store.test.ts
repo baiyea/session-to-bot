@@ -295,3 +295,28 @@ it('requires explicit unbinding and isolates history when binding again', () => 
     store.close();
   }
 });
+
+it('retains the original QR directory across a restart without breaking older registration writers', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'stb-qr-'));
+  directories.push(dir);
+  const path = nativePath(join(dir, 'bridge.sqlite'));
+  const legacy = new DatabaseSync(path);
+  legacy.exec(`CREATE TABLE pending_registrations (
+    id TEXT PRIMARY KEY, agent TEXT NOT NULL, session_id TEXT NOT NULL, UNIQUE(agent, session_id)
+  ); INSERT INTO pending_registrations VALUES ('old', 'codex', 'old-session')`);
+  let store = openStore(path);
+  try {
+    expect(store.registrationCwd('old') ?? null).toBeNull();
+    legacy.exec("INSERT INTO pending_registrations VALUES ('next', 'codex', 'another-session')");
+    const id = store.reserveRegistration(session);
+    store.setRegistrationCwd(id, session.cwd);
+    store.close();
+    store = openStore(path);
+    expect(store.registrationCwd(id)).toBe(session.cwd);
+    store.provisionRobot({ id, name: '助手' }, 'app', session);
+    expect(store.registrationCwd(id)).toBeUndefined();
+  } finally {
+    store.close();
+    legacy.close();
+  }
+});

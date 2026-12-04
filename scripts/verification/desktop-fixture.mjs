@@ -58,6 +58,7 @@ function exchange(n, origin, question, reply) {
 exchange(0, undefined, '以前的消息', '旧版记录')
 store.close()
 const legacy = new DatabaseSync(dbFile)
+legacy.exec("UPDATE robot_messages SET speaker='钉钉扫码机器人 · 12345678' WHERE direction='out'")
 legacy.exec('ALTER TABLE robot_messages DROP COLUMN origin')
 legacy.close()
 store = openStore(dbFile)
@@ -75,6 +76,8 @@ exchange(
   'macOS 上怎么验证消息回传？',
   '从菜单栏打开管理后台，确认「发布助手」绑定到「版本发布检查」。在钉钉研发群发送测试消息后，核对这里的回复与群里收到的内容。',
 )
+let ticketId = 0
+const confirmations = new Map()
 const runtime = createRuntime({
   store,
   credentials: store.credentials,
@@ -82,17 +85,22 @@ const runtime = createRuntime({
   openWeb: web.open,
   desktopQueue: { check: async () => 'ready' },
   channel: ({ robotId }) => ({ connected: robotId !== 'r1', async connect() {}, async disconnect() {} }),
+  robotName: async key => ({ 'ding-session': '会话助手', 'ding-list': '列表助手' })[key],
   provisioner: {
     async begin() {
+      const deviceCode = String(++ticketId)
       return {
-        verificationUrl: 'https://example.org',
-        deviceCode: 'example',
+        verificationUrl: 'https://example.org/' + deviceCode,
+        deviceCode,
         expiresAt: Date.now() + 120000,
         intervalMs: 1000,
       }
     },
-    waitForRobot(_, signal) {
-      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('cancel'))))
+    waitForRobot({ deviceCode }, signal) {
+      return new Promise((resolve, reject) => {
+        confirmations.set(deviceCode, (appKey, appSecret = 'example') => resolve({ appKey, appSecret }))
+        signal.addEventListener('abort', () => reject(new Error('cancel')))
+      }).finally(() => confirmations.delete(deviceCode))
     },
   },
 })
@@ -101,6 +109,12 @@ try {
   await runtime.handle({ command: 'start' })
   console.log(String(await web.open()))
   for await (const line of createInterface({ input: process.stdin })) {
+    if (line.startsWith('confirm ')) {
+      const [, key, ticket = String(ticketId), secret] = line.split(' ')
+      confirmations.get(ticket)(key, secret)
+    }
+    if (line === 'new-target') sessions.push({ ...sessions[0], title: '目录变更验证', sessionId: 'qr-move', cwd: '/before' })
+    if (line === 'move-target') sessions.find(s => s.sessionId === 'qr-move').cwd = '/after'
     if (line === 'open') console.log(String(await web.open()))
   }
 } finally {

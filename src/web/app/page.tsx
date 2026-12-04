@@ -4,6 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { FormEvent } from 'react';
 import type {
   BridgeStatus,
+  ProvisioningInvitation,
+  ProvisioningStatus,
   SessionBinding,
   SessionSummary,
   WorkspaceSessions,
@@ -72,6 +74,20 @@ const headings = { robots: '机器人列表', codex: 'Codex 会话', claude: 'Cl
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : '本机管理操作失败';
 
+function poll(update: () => Promise<void>, interval: number) {
+  let active = true;
+  let timer: ReturnType<typeof setTimeout>;
+  async function tick() {
+    await update();
+    if (active) timer = setTimeout(tick, interval);
+  }
+  void tick();
+  return () => {
+    active = false;
+    clearTimeout(timer);
+  };
+}
+
 export default function Page() {
   const [csrf, setCsrf] = useState<string | null>(null);
   const [status, setStatus] = useState<BridgeStatus>();
@@ -86,6 +102,9 @@ export default function Page() {
   const [panel, setPanel] = useState<Panel>();
   const [robot, setRobot] = useState<RobotInput>(emptyRobot);
   const [testedRobot, setTestedRobot] = useState<RobotInput>();
+  const [identity, setIdentity] = useState<{ robotId: string; appId: string | null }>();
+  const [invitation, setInvitation] = useState<ProvisioningInvitation>();
+  const [registration, setRegistration] = useState<ProvisioningStatus>();
   const [target, setTarget] = useState('');
   const [fromList, setFromList] = useState(false);
   const [busy, setBusy] = useState('');
@@ -133,6 +152,19 @@ export default function Page() {
     [csrf],
   );
 
+  useEffect(() => {
+    if (!robotId || tab !== 'robots') return;
+    let active = true;
+    void call<string | null>({ command: 'getRobotAppId', robotId })
+      .catch(() => null)
+      .then(appId => {
+        if (active) setIdentity({ robotId, appId });
+      });
+    return () => {
+      active = false;
+    };
+  }, [call, robotId, tab]);
+
   const refresh = useCallback(async () => {
     const version = ++statusVersion.current;
     try {
@@ -173,19 +205,6 @@ export default function Page() {
 
   useEffect(() => {
     if (!csrf) return;
-    function poll(update: () => Promise<void>, interval: number) {
-      let active = true;
-      let timer: ReturnType<typeof setTimeout>;
-      async function tick() {
-        await update();
-        if (active) timer = setTimeout(tick, interval);
-      }
-      void tick();
-      return () => {
-        active = false;
-        clearTimeout(timer);
-      };
-    }
     const stopStatus = poll(refresh, 3000);
     const stopSessions = poll(refreshSessions, 8000);
     return () => {
@@ -214,6 +233,8 @@ export default function Page() {
   function show(next?: Panel) {
     setNotice(undefined);
     if (panel?.type === 'form') {
+      setInvitation(undefined);
+      setRegistration(undefined);
       setRobot(emptyRobot);
       setTestedRobot(undefined);
     }
@@ -251,9 +272,100 @@ export default function Page() {
     }
   }
 
-  function edit(item?: Robot) {
-    show({ type: 'form', preferred: panel?.type === 'assign' ? panel.session : undefined });
+  const preferred = panel?.type === 'form' ? panel.preferred : undefined;
+  const savingReceipt = registration?.state === 'pending' && registration.saving;
+  const retryReceipt = registration?.state === 'failed' && registration.retryable;
+
+  function startRegistration(target?: SessionSummary) {
+    void run('qr', async () => {
+      const next = await call<ProvisioningInvitation>({
+        command: 'startProvisioning',
+        channel: 'dingtalk',
+        key: target ? { agent: target.agent, sessionId: target.sessionId } : null,
+        expectedCwd: target?.cwd,
+      });
+      setInvitation(next);
+      setRegistration({ state: 'pending' });
+    });
+  }
+
+  function edit(item?: Robot, target = panel?.type === 'assign' ? panel.session : undefined) {
+    show({ type: 'form', preferred: target });
     setRobot(item ? { ...emptyRobot, id: item.id, name: item.name } : emptyRobot);
+    if (!item) startRegistration(target);
+  }
+
+  useEffect(() => {
+    if (!invitation || registration?.state !== 'pending' || busy) return;
+    let active = true;
+    const stop = poll(async () => {
+      try {
+        const next = await call<ProvisioningStatus>({
+          command: 'provisioningStatus',
+          id: invitation.id,
+        });
+        if (active) setRegistration(next);
+      } catch (error) {
+        if (active) setNotice({ kind: 'error', text: errorMessage(error) });
+      }
+    }, 1500);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [call, invitation, registration?.state, busy]);
+
+  function savedRobot(id: string) {
+    if (preferred) show();
+    else {
+      navigate('robots', id);
+      setQueries(previous => ({ ...previous, robots: '' }));
+    }
+    setNotice({ kind: 'success', text: preferred ? '机器人已绑定' : '机器人已保存' });
+    void refresh();
+    void refreshSessions();
+  }
+
+  useEffect(() => {
+    if (busy) return;
+    if (registration?.state === 'saved') savedRobot(registration.robotId);
+    if (registration?.state === 'bound') savedRobot(registration.binding.robotId);
+  }, [registration, busy]);
+
+  function retryRegistration() {
+    if (!invitation || !retryReceipt || targetBlocked) return;
+    void run('retry', async () => {
+      setRegistration(
+        await call<ProvisioningStatus>({
+          command: 'retryProvisioning',
+          id: invitation.id,
+          expectedCwd: preferred?.cwd,
+          confirmation: registration.update?.confirmation,
+        }),
+      );
+    });
+  }
+
+  async function cancelRegistration(discard = false) {
+    if (!invitation) return true;
+    const result = await call<ProvisioningStatus>({
+      command: discard ? 'discardProvisioning' : 'cancelProvisioning',
+      id: invitation.id,
+    });
+    setRegistration(result);
+    return (
+      result.state === 'cancelled' ||
+      result.state === 'expired' ||
+      (result.state === 'failed' && !result.retryable)
+    );
+  }
+
+  function closePanel() {
+    if (!invitation || (retryReceipt && preferred)) show();
+    else
+      void run('cancel', async () => {
+        if (await cancelRegistration(retryReceipt)) show();
+      });
   }
 
   function updateRobot(field: keyof RobotInput, value: string) {
@@ -265,21 +377,24 @@ export default function Page() {
   function submitRobot(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (testedRobot !== robot) return;
-    void run(
-      'save',
-      async () => {
-        const saved = await call<Pick<Robot, 'id' | 'name'>>({ command: 'saveRobot', robot });
-        await refresh();
-        if (panel?.type === 'form' && panel.preferred) assign(panel.preferred, saved.id);
-        else navigate('robots', saved.id);
-        setQueries(previous => ({ ...previous, robots: '' }));
-      },
-      '机器人已保存',
-    );
+    void run('save', async () => {
+      if (!(await cancelRegistration())) return;
+      const saved = await call<{ id: string }>({
+        command: 'saveRobot',
+        robot,
+        session: preferred && {
+          agent: preferred.agent,
+          sessionId: preferred.sessionId,
+          cwd: preferred.cwd,
+        },
+      });
+      setIdentity({ robotId: saved.id, appId: robot.appKey.trim() });
+      savedRobot(saved.id);
+    });
   }
 
-  function assign(session: SessionSummary, selectedRobot = '') {
-    setTarget(selectedRobot);
+  function assign(session: SessionSummary) {
+    setTarget('');
     show({ type: 'assign', session });
   }
 
@@ -394,14 +509,85 @@ export default function Page() {
       type="button"
       disabled={!!busy}
       data-initial-focus={panel?.type === 'unbind' || panel?.type === 'bridge' ? '' : undefined}
-      onClick={() => show()}
+      onClick={closePanel}
     >
       取消
     </button>
   );
+  const targetBlocked =
+    !!preferred && (blocked || session?.cwd !== preferred.cwd || preferred.sessionId !== sessionId);
+  const manualForm = panel?.type === 'form' && (
+    <form onSubmit={submitRobot}>
+      <p className="muted">
+        {robot.id
+          ? '请重新填写应用凭据，并测试连接。'
+          : '请先在钉钉开放平台启用机器人与 Stream 模式。'}
+      </p>
+      <label>
+        机器人名称
+        <input
+          data-initial-focus={robot.id ? '' : undefined}
+          value={robot.name}
+          maxLength={80}
+          required
+          disabled={!!busy}
+          onChange={event => updateRobot('name', event.target.value)}
+        />
+      </label>
+      <label>
+        App Key
+        <input
+          autoComplete="off"
+          required
+          disabled={!!busy}
+          value={robot.appKey}
+          onChange={event => updateRobot('appKey', event.target.value)}
+        />
+      </label>
+      <label>
+        App Secret
+        <input
+          type="password"
+          autoComplete="new-password"
+          required
+          disabled={!!busy}
+          value={robot.appSecret}
+          onChange={event => updateRobot('appSecret', event.target.value)}
+        />
+      </label>
+      <div className="actions">
+        {robot.id && cancel}
+        <button
+          type="button"
+          className="secondary"
+          disabled={!!busy || !robot.name.trim() || !robot.appKey.trim() || !robot.appSecret.trim()}
+          onClick={() =>
+            void run(
+              'test',
+              async () => {
+                setTestedRobot(undefined);
+                await call({ command: 'testRobot', robot });
+                setTestedRobot(robot);
+              },
+              '钉钉连接测试通过',
+            )
+          }
+        >
+          {busy === 'test' ? '正在连接…' : '测试连接'}
+        </button>
+        <button
+          disabled={
+            !!busy || testedRobot !== robot || targetBlocked || savingReceipt || retryReceipt
+          }
+        >
+          {busy === 'save' ? '正在保存…' : preferred ? '保存并绑定' : '保存机器人'}
+        </button>
+      </div>
+    </form>
+  );
   const modalTitles = {
     bridge: '桥接服务',
-    form: robot.id ? '编辑机器人' : '添加钉钉机器人',
+    form: robot.id ? '编辑机器人' : retryReceipt ? '确认钉钉授权' : '创建钉钉机器人',
     assign: '绑定钉钉机器人',
     unbind: '解除绑定？',
   };
@@ -464,6 +650,7 @@ export default function Page() {
               <>
                 <RobotDetail
                   selected={selected}
+                  appId={identity?.robotId === selected.id ? identity.appId : undefined}
                   binding={binding}
                   session={boundId ? byId.get(boundId) : undefined}
                   edit={edit}
@@ -487,10 +674,11 @@ export default function Page() {
           {tab === 'codex' &&
             (session ? (
               <SessionDetail
-                key={bindings.find(link => link.session.sessionId === sessionId)?.id ?? ''}
+                key={bindings.find(link => link.session.sessionId === sessionId)?.id ?? sessionId}
                 session={session}
                 call={call}
                 onManualSetup={() => assign(session)}
+                onCreate={() => edit(undefined, session)}
                 fromList={fromList}
                 blocked={blocked}
                 onRobot={id => navigate('robots', id)}
@@ -520,7 +708,12 @@ export default function Page() {
         </div>
       </article>
       {panel && (
-        <Modal key={panel.type} title={modalTitles[panel.type]} close={() => show()} busy={!!busy}>
+        <Modal
+          key={panel.type}
+          title={modalTitles[panel.type]}
+          close={closePanel}
+          busy={!!busy || savingReceipt}
+        >
           {panel.type === 'bridge' && (
             <>
               <p>启动或停止桥接会影响全部机器人。绑定关系会保留。</p>
@@ -558,73 +751,126 @@ export default function Page() {
               </div>
             </>
           )}
-          {panel.type === 'form' && (
-            <form onSubmit={submitRobot}>
-              <p className="muted">
-                {robot.id
-                  ? '请重新填写应用凭据，并测试连接。'
-                  : '请先在钉钉开放平台启用机器人与 Stream 模式。'}
-              </p>
-              <label>
-                机器人名称
-                <input
-                  data-initial-focus
-                  value={robot.name}
-                  maxLength={80}
-                  required
-                  disabled={!!busy}
-                  onChange={event => updateRobot('name', event.target.value)}
-                />
-              </label>
-              <label>
-                App Key
-                <input
-                  autoComplete="off"
-                  required
-                  disabled={!!busy}
-                  value={robot.appKey}
-                  onChange={event => updateRobot('appKey', event.target.value)}
-                />
-              </label>
-              <label>
-                App Secret
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  disabled={!!busy}
-                  value={robot.appSecret}
-                  onChange={event => updateRobot('appSecret', event.target.value)}
-                />
-              </label>
-              <div className="actions">
-                {cancel}
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={
-                    !!busy || !robot.name.trim() || !robot.appKey.trim() || !robot.appSecret.trim()
-                  }
-                  onClick={() =>
-                    void run(
-                      'test',
-                      async () => {
-                        setTestedRobot(undefined);
-                        await call({ command: 'testRobot', robot });
-                        setTestedRobot(robot);
-                      },
-                      '钉钉连接测试通过',
-                    )
-                  }
+          {panel.type === 'form' &&
+            (robot.id ? (
+              manualForm
+            ) : (
+              <>
+                {preferred ? (
+                  <>
+                    <p>
+                      {retryReceipt ? '待确认绑定到' : '创建后自动绑定到'}「
+                      {sessionTitle(preferred)}」
+                    </p>
+                    <small>
+                      {preferred.cwd} · {preferred.sessionId}
+                    </small>
+                    <p className="muted">
+                      钉钉可用范围内的成员将共享原会话，任务按 Desktop 当前权限执行，包括完全访问。
+                    </p>
+                  </>
+                ) : retryReceipt && registration.update ? (
+                  <p>更新密钥后，机器人名称和会话绑定保持不变。</p>
+                ) : (
+                  <p>创建后仅保存机器人，可稍后绑定会话。</p>
+                )}
+                {targetBlocked && !savingReceipt && (
+                  <p role="alert" className="inline-error">
+                    会话已绑定、目录已变更或当前不可用，请重新核对。
+                  </p>
+                )}
+                <section className="registration-qr" aria-label="钉钉授权">
+                  {busy === 'qr' ? (
+                    <p role="status">正在获取钉钉授权…</p>
+                  ) : savingReceipt ? (
+                    <p role="status">创建已确认，正在保存…</p>
+                  ) : registration?.state === 'pending' && !invitation?.qrCode ? (
+                    <p role="status">正在读取已有授权…</p>
+                  ) : registration?.state === 'pending' && invitation?.qrCode ? (
+                    <>
+                      <img
+                        src={invitation.qrCode}
+                        alt="钉钉扫码创建机器人的二维码"
+                        width={220}
+                        height={220}
+                      />
+                      <p role="status">
+                        等待手机钉钉 APP 扫码，在钉钉中确认创建后，这里会自动更新。
+                      </p>
+                      <a
+                        href={invitation.verificationUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        打开钉钉授权页
+                      </a>
+                    </>
+                  ) : (
+                    <>
+                      {registration?.state === 'expired' && <p>二维码已过期，请重新获取。</p>}
+                      {registration?.state === 'cancelled' && <p>扫码已取消。</p>}
+                      {registration?.state === 'failed' && (
+                        <p className="inline-error" role="alert">
+                          {registration.message}
+                        </p>
+                      )}
+                      {retryReceipt && (
+                        <>
+                          {registration.update && <strong>{registration.update.name}</strong>}
+                          <small>AppID · {registration.appKey}</small>
+                          {preferred && (
+                            <>
+                              <small>原目录 · {registration.originalCwd ?? '未记录'}</small>
+                              <strong>目标目录 · {preferred.cwd}</strong>
+                            </>
+                          )}
+                        </>
+                      )}
+                      <button
+                        disabled={!!busy || targetBlocked}
+                        onClick={
+                          retryReceipt ? retryRegistration : () => startRegistration(preferred)
+                        }
+                      >
+                        {!retryReceipt
+                          ? '获取钉钉二维码'
+                          : registration.update
+                            ? preferred
+                              ? '确认更新密钥并绑定'
+                              : '确认更新密钥'
+                            : preferred
+                              ? '确认绑定到此目录'
+                              : '重试保存'}
+                      </button>
+                      {retryReceipt && preferred && (
+                        <button
+                          className="text-button"
+                          disabled={!!busy}
+                          onClick={() =>
+                            void run('discard', async () => {
+                              if (await cancelRegistration(true)) show();
+                            })
+                          }
+                        >
+                          放弃本次授权
+                        </button>
+                      )}
+                    </>
+                  )}
+                </section>
+                <details
+                  hidden={retryReceipt}
+                  onToggle={event => {
+                    if (event.currentTarget.open)
+                      event.currentTarget.scrollIntoView({ block: 'nearest' });
+                  }}
                 >
-                  {busy === 'test' ? '正在连接…' : '测试连接'}
-                </button>
-                <button disabled={!!busy || testedRobot !== robot}>
-                  {busy === 'save' ? '正在保存…' : '保存机器人'}
-                </button>
-              </div>
-            </form>
-          )}
+                  <summary>手动填写 App Key</summary>
+                  {manualForm}
+                </details>
+                {!savingReceipt && <div className="actions">{cancel}</div>}
+              </>
+            ))}
           {panel.type === 'assign' && (
             <>
               <strong>{sessionTitle(panel.session)}</strong>
@@ -660,7 +906,7 @@ export default function Page() {
               )}
               <button className="text-button" disabled={!!busy || blocked} onClick={() => edit()}>
                 <Icon name="plus" />
-                添加钉钉机器人
+                创建机器人
               </button>
               {!busy && blocked && (
                 <p role="alert" className="inline-error">

@@ -15,7 +15,8 @@ function fixture(expiresIn = 30_000) {
     })),
     waitForRobot: vi.fn(() => confirmed),
   }
-  const persist = vi.fn(async (id: string, session: SessionRef, _receipt: RobotReceipt) => ({ id, robotId: id, session }))
+  const persist = vi.fn(async (id: string, session: SessionRef | null, _receipt: RobotReceipt) =>
+    session ? { id, robotId: id, session, executionMode: 'desktop-queue' as const, executionRevision: 0 } : id)
   return { provisioning: createProvisioning(provider, persist), provider, persist, confirm }
 }
 
@@ -40,7 +41,7 @@ it('binds the initiating session even when a different session starts onboarding
   await provisioning.start(key)
   confirm(receipt)
   await vi.waitFor(() => expect(provisioning.status(a.id)).toMatchObject({ state: 'bound', binding: { session } }))
-  expect(persist).toHaveBeenCalledWith(a.id, session, receipt)
+  expect(persist).toHaveBeenCalledWith(a.id, session, receipt, undefined)
 })
 
 it('retries local persistence with the original receipt', async () => {
@@ -50,9 +51,11 @@ it('retries local persistence with the original receipt', async () => {
   confirm(receipt)
   await vi.waitFor(() => expect(provisioning.status(a.id)).toMatchObject({ state: 'failed', retryable: true }))
   expect(JSON.stringify(provisioning.status(a.id))).not.toContain('private')
-  expect(await provisioning.start(session)).toEqual(a)
+  expect((await provisioning.start(session)).id).toEqual(a.id)
+  expect(provisioning.status(a.id)?.state).toBe('failed')
+  provisioning.retry(a.id, session.cwd)
   await vi.waitFor(() => expect(provisioning.status(a.id)).toMatchObject({ state: 'bound' }))
-  expect(persist.mock.calls).toEqual([[a.id, session, receipt], [a.id, session, receipt]])
+  expect(persist.mock.calls).toEqual([[a.id, session, receipt, undefined], [a.id, session, receipt, undefined]])
   expect(provider.begin).toHaveBeenCalledTimes(1)
 })
 
@@ -92,4 +95,37 @@ it('keeps the last poll diagnostic available after a failed attempt', async () =
     state: 'failed', diagnostic: { state: 'platform_error', code: 123 },
   }))
   expect(JSON.stringify(provisioning.status(id))).not.toContain('private receipt')
+})
+
+it('replaces a stale ticket and retries a retained receipt against the rechecked directory', async () => {
+  const { provisioning, confirm, persist, provider } = fixture()
+  persist.mockRejectedValueOnce(new Error('directory changed'))
+  const old = await provisioning.start(session)
+  const next = await provisioning.start({ ...session, cwd: '/second' })
+  expect(next.id).not.toBe(old.id)
+  confirm(receipt)
+  await vi.waitFor(() => expect(provisioning.status(next.id)?.state).toBe('failed'))
+  const target = { ...session, cwd: '/third' }
+  const retry = await provisioning.start(target)
+  expect(provisioning.status(retry.id)).toMatchObject({
+    state: 'failed', originalCwd: '/second', appKey: receipt.appKey,
+  })
+  expect(persist).toHaveBeenCalledTimes(1)
+  provisioning.retry(retry.id, target.cwd)
+  await vi.waitFor(() => expect(provisioning.status(retry.id)).toMatchObject({
+    state: 'bound', binding: { session: target },
+  }))
+  expect(provider.begin).toHaveBeenCalledTimes(2)
+  expect(persist).toHaveBeenCalledTimes(2)
+})
+
+it('keeps independent list invitations active when another is cancelled', async () => {
+  const { provisioning, persist, confirm } = fixture()
+  const [a, b] = await Promise.all([provisioning.start(null), provisioning.start(null)])
+  expect(a.id).not.toBe(b.id)
+  provisioning.cancel(a.id)
+  confirm(receipt)
+  await vi.waitFor(() => expect(provisioning.status(b.id)?.state).toBe('saved'))
+  expect(persist).toHaveBeenCalledTimes(1)
+  await provisioning.close()
 })

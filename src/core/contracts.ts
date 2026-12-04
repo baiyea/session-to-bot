@@ -30,9 +30,17 @@ export type ProvisioningPollDiagnostic =
   | { state: 'platform_error' | 'http_error'; code: number };
 export type ProvisioningStatus = { diagnostic?: ProvisioningPollDiagnostic } & (
   | { state: 'pending'; saving?: boolean }
+  | { state: 'saved'; robotId: string }
   | { state: 'bound'; binding: SessionBinding }
   | { state: 'expired' | 'cancelled' }
-  | { state: 'failed'; retryable: boolean; message: string }
+  | {
+      state: 'failed';
+      retryable: boolean;
+      message: string;
+      appKey?: string;
+      originalCwd?: string;
+      update?: { name: string; confirmation: string };
+    }
 );
 export type RobotMessage = {
   id: number;

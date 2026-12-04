@@ -9,6 +9,7 @@ const webCommands = new Set<ControlRequest['command']>([
   'listBindings',
   'testRobot',
   'saveRobot',
+  'getRobotAppId',
   'bind',
   'unbind',
   'listWorkspaceSessions',
@@ -17,6 +18,8 @@ const webCommands = new Set<ControlRequest['command']>([
   'startProvisioning',
   'provisioningStatus',
   'cancelProvisioning',
+  'retryProvisioning',
+  'discardProvisioning',
 ]);
 
 export async function POST(request: Request) {

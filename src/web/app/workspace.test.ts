@@ -79,10 +79,22 @@ it('uses the same row for robots, distinguishes duplicate names and orders the p
 it('shows connection independently and only offers binding removal on robot detail', () => {
   const props = { selected: robot, edit: noop, open: noop, unbind: noop };
   const linked = renderToStaticMarkup(createElement(RobotDetail, { ...props, binding }));
-  expect(linked).toContain('正在重连');
+  for (const [status, label] of [
+    ['connected', '钉钉已连接'],
+    ['disconnected', '钉钉正在重连'],
+    ['stopped', '钉钉连接已停止'],
+    ['error', '钉钉连接失败'],
+  ] as const) {
+    const html = renderToStaticMarkup(
+      createElement(RobotDetail, { ...props, selected: { ...robot, status }, binding }),
+    );
+    expect(html).toContain(label);
+    expect(html).toContain('data-bound="true"');
+  }
   expect(linked).toContain('查看会话');
   expect(linked).toContain('解除绑定');
-  expect(linked).toContain('桌面共享');
+  expect(linked).not.toContain('桌面共享');
+  expect(linked).toContain('Codex 会话状态');
   expect(linked).not.toContain('更换会话');
   const free = renderToStaticMarkup(createElement(RobotDetail, props));
   expect(free).toContain('从中栏选中会话');

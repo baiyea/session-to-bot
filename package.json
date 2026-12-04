@@ -6,6 +6,12 @@
   "engines": {
     "node": ">=24.15 <25"
   },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "onFail": "error"
+    }
+  },
   "bin": {
     "session-to-bot": "./dist/cli/main.js"
   },

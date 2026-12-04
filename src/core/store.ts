@@ -158,6 +158,10 @@ export function openStore(path: NativePath | ':memory:') {
     CREATE TABLE IF NOT EXISTS pending_registrations (
       id TEXT PRIMARY KEY, agent TEXT NOT NULL, session_id TEXT NOT NULL, UNIQUE (agent, session_id)
     );
+    -- Older installations insert three positional values into pending_registrations.
+    CREATE TABLE IF NOT EXISTS registration_directories (
+      id TEXT PRIMARY KEY REFERENCES pending_registrations(id) ON DELETE CASCADE, cwd TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS robot_messages (
       id INTEGER PRIMARY KEY AUTOINCREMENT, binding_id TEXT NOT NULL, delivery_id INTEGER NOT NULL,
       direction TEXT NOT NULL, part INTEGER NOT NULL, text TEXT NOT NULL,
@@ -321,12 +325,22 @@ export function openStore(path: NativePath | ':memory:') {
       return transaction(() => saveSessionBinding(robotId, session));
     },
     pendingRegistrationId,
+    releaseRegistration(id: string) {
+      db.prepare('DELETE FROM pending_registrations WHERE id = ?').run(id);
+    },
+    registrationCwd(id: string) {
+      return db.prepare('SELECT cwd FROM registration_directories WHERE id = ?').get(id)?.cwd as
+        string | undefined;
+    },
+    setRegistrationCwd(id: string, cwd: string) {
+      db.prepare('INSERT OR REPLACE INTO registration_directories (id, cwd) VALUES (?, ?)').run(id, cwd);
+    },
     reserveRegistration(key: SessionKey) {
       return transaction(() => {
         const existing = pendingRegistrationId(key);
         if (existing) return existing;
         const id = randomUUID();
-        db.prepare('INSERT INTO pending_registrations VALUES (?, ?, ?)').run(
+        db.prepare('INSERT INTO pending_registrations (id, agent, session_id) VALUES (?, ?, ?)').run(
           id,
           key.agent,
           key.sessionId,

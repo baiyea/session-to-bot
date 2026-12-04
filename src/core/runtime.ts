@@ -26,6 +26,7 @@ import type { CredentialStore } from './credentials.js';
 import { BindingConflictError, type BridgeStore, type Robot } from './store.js';
 import {
   createProvisioning,
+  CredentialChange,
   ReceiptStorageError,
   RegistrationConflict,
   RegistrationSessionUnavailable,
@@ -41,6 +42,7 @@ type RuntimeOptions = {
   openWeb(): Promise<URL>;
   channel?: typeof createDingTalkChannel;
   provisioner?: ProvisioningProvider;
+  robotName?: (appKey: string, signal: AbortSignal) => Promise<string | undefined>;
 };
 
 const okay = (data?: unknown): ControlResponse => ({ ok: true, data });
@@ -53,6 +55,7 @@ export function createRuntime({
   openWeb,
   channel = createDingTalkChannel,
   provisioner,
+  robotName,
 }: RuntimeOptions) {
   const channels = new Map<string, ReturnType<typeof createDingTalkChannel>>();
   const failures = new Set<string>();
@@ -72,7 +75,7 @@ export function createRuntime({
     },
   });
 
-  function serialize(action: () => Promise<ControlResponse>) {
+  function serialize<T>(action: () => Promise<T>) {
     const result = changing.then(action);
     changing = result.then(
       () => {},
@@ -81,9 +84,38 @@ export function createRuntime({
     return result;
   }
 
+  const pendingName = '钉钉机器人（名称待确认）';
+  const needsName = (name: string) =>
+    name === pendingName || /^钉钉扫码机器人 · [0-9a-f]{8}$/.test(name);
+  const names = new AbortController();
+  const lookingUp = new Set<string>();
+
+  async function fillName(robot: Robot) {
+    if (!robotName || !needsName(robot.name) || lookingUp.has(robot.id)) return;
+    lookingUp.add(robot.id);
+    try {
+      const key = (await credentials.get(robot.id))?.appKey;
+      if (!key || names.signal.aborted) return;
+      const account = createHash('sha256').update(key).digest('hex');
+      if (store.robotByAccount(account)?.id !== robot.id) return;
+      const name = await robotName(key, names.signal);
+      if (!name || names.signal.aborted) return;
+      const current = store.robotByAccount(account);
+      if (current?.id === robot.id && current.name === robot.name)
+        store.updateRobot({ id: robot.id, name }, account);
+    } catch {
+      // Optional DWS lookup must not block registration or delivery. Retry on bridge start.
+    } finally {
+      lookingUp.delete(robot.id);
+    }
+  }
+
+  for (const robot of store.listRobots()) void fillName(robot);
+
   function status(): BridgeStatus {
     const robots = store.listRobots().map(robot => ({
       ...robot,
+      name: needsName(robot.name) ? pendingName : robot.name,
       status: (failures.has(robot.id)
         ? 'error'
         : channels.get(robot.id)?.connected
@@ -213,51 +245,71 @@ export function createRuntime({
     );
   }
 
-  async function persistProvisionedRobot(id: string, session: SessionRef, receipt: RobotReceipt) {
+  async function persistProvisionedRobot(
+    id: string,
+    session: SessionRef | null,
+    receipt: RobotReceipt,
+    confirmedPrevious?: string,
+  ) {
     const account = createHash('sha256').update(receipt.appKey).digest('hex');
-    let bound: SessionBinding | undefined;
-    await serialize(async () => {
+    const result = await serialize(async () => {
       const existing = store.robotByAccount(account);
-      const robot = existing ?? { id, name: '钉钉扫码机器人 · ' + session.sessionId.slice(-8) };
-      const current =
-        (existing && store.getRobotBinding(existing.id)) ?? store.getSessionBinding(session);
-      if (current) {
-        if (
-          current.robotId !== robot.id ||
-          current.session.agent !== session.agent ||
-          current.session.sessionId !== session.sessionId
-        ) {
-          try {
-            if (await credentials.get(id)) await credentials.delete(id);
-          } catch {
-            throw new ReceiptStorageError();
-          }
+      const robot = existing ?? { id, name: pendingName };
+      if (session) {
+        if (store.getSessionBinding(session) || (existing && store.getRobotBinding(existing.id))) {
+          if (store.pendingRegistrationId(session) === id) await credentials.delete(id);
           throw new RegistrationConflict();
         }
-        bound = current;
-        return okay();
+        // Stage only under the reserved ID, never over an existing robot's working secret.
+        if (store.pendingRegistrationId(session) !== id) throw new RegistrationConflict();
+        await credentials.set(id, receipt).catch(() => {
+          throw new ReceiptStorageError();
+        });
+        const target = await bindableSession(session);
+        if (!target || target.cwd !== session.cwd) throw new RegistrationSessionUnavailable();
       }
+
+      const previous = existing ? await credentials.get(robot.id) : null;
+      const changed =
+        previous?.appKey !== receipt.appKey || previous.appSecret !== receipt.appSecret;
+      if (previous && changed) {
+        const fingerprint = createHash('sha256')
+          .update(JSON.stringify([robot.id, previous.appKey, previous.appSecret]))
+          .digest('hex');
+        if (fingerprint !== confirmedPrevious) throw new CredentialChange(robot.name, fingerprint);
+      }
+      if (!session) {
+        if (!changed) return robot.id;
+        const saved = await saveRobot({ ...receipt, id: existing?.id, name: robot.name });
+        if (!saved.ok) throw new ReceiptStorageError();
+        return (saved.data as Robot).id;
+      }
+
+      if (existing && changed) await credentials.set(robot.id, receipt);
+      let bound: SessionBinding;
       try {
-        await credentials.set(id, receipt);
-      } catch {
-        throw new ReceiptStorageError();
+        bound = store.provisionRobot(robot, account, session);
+      } catch (error) {
+        if (existing && changed) {
+          if (previous) await credentials.set(robot.id, previous);
+          else await credentials.delete(robot.id);
+        }
+        throw error;
       }
-      const target = await bindableSession(session);
-      if (!target || target.cwd !== session.cwd) throw new RegistrationSessionUnavailable();
-      if (robot.id !== id) await credentials.set(robot.id, receipt);
-      bound = store.provisionRobot(robot, account, session);
       if (robot.id !== id) {
         await credentials.delete(id).catch(() => {
           console.error('临时扫码凭据清理失败');
         });
       }
-      if (state === 'running') {
+      if (state === 'running' && (changed || !channels.has(robot.id))) {
         await channels.get(robot.id)?.disconnect();
         await connectRobot(robot);
       }
-      return okay();
+      return bound;
     });
-    return bound!;
+    const saved = store.robotByAccount(account);
+    if (saved) void fillName(saved);
+    return result;
   }
 
   async function connectRobot(robot: Robot) {
@@ -297,7 +349,16 @@ export function createRuntime({
     }
   }
 
-  async function saveRobot(input: RobotInput) {
+  async function saveRobot(input: RobotInput, session?: SessionRef) {
+    if (session) {
+      if (input.id || store.getSessionBinding(session))
+        return errorResponse('binding_conflict', '该会话已有绑定或机器人已存在');
+      const target = await bindableSession(session);
+      if (!target || target.cwd !== session.cwd)
+        return errorResponse('session_changed', '会话不可用或项目目录已变更，请重新核对');
+      if (await registrationPending(session))
+        return errorResponse('provisioning_pending', '该会话正在扫码接入，请先取消扫码或完成保存');
+    }
     const current = input.id && store.listRobots().find(robot => robot.id === input.id);
     if (input.id && !current) return errorResponse('not_found', '机器人已不存在');
     const id = current ? current.id : randomUUID();
@@ -313,6 +374,7 @@ export function createRuntime({
     const robot = { id, name: input.name };
     try {
       if (current) store.updateRobot(robot, account);
+      else if (session) store.provisionRobot(robot, account, session);
       else store.addRobot(robot, account);
     } catch (error) {
       if (previous) await credentials.set(id, previous);
@@ -329,6 +391,11 @@ export function createRuntime({
     return okay(robot);
   }
 
+  async function registrationPending(session: SessionKey) {
+    const reserved = store.pendingRegistrationId(session);
+    return provisioning?.hasWork(session) || !!(reserved && (await credentials.get(reserved)));
+  }
+
   function bind(input: BindInput) {
     return serialize(async () => {
       if (!store.robotAccount(input.robotId))
@@ -340,8 +407,7 @@ export function createRuntime({
       if (input.expectedCwd !== undefined && input.expectedCwd !== session.cwd) {
         return errorResponse('session_changed', '项目目录已变更，请刷新会话后重新核对');
       }
-      const reserved = store.pendingRegistrationId(session);
-      if (provisioning?.hasWork(session) || (reserved && (await credentials.get(reserved)))) {
+      if (await registrationPending(session)) {
         return errorResponse('provisioning_pending', '该会话正在扫码接入，请先取消扫码或完成保存');
       }
       try {
@@ -389,19 +455,40 @@ export function createRuntime({
             ? await listWorkspaceSessions(request.refresh)
             : { unavailable: true, items: [] },
         );
+      case 'getRobotAppId':
+        if (!store.robotAccount(request.robotId))
+          return errorResponse('not_found', '机器人已不存在');
+        return okay((await credentials.get(request.robotId))?.appKey ?? null);
       case 'getSessionWorkspace':
         return okay(await getSessionWorkspace(request.key));
       case 'startProvisioning': {
         if (!provisioning) return errorResponse('unavailable', '钉钉扫码接入不可用');
         return serialize(async () => {
+          if (request.key === null) {
+            return provisioning
+              .start(null)
+              .then(okay, () =>
+                errorResponse('provisioning_unavailable', '无法获取钉钉二维码，请重试'),
+              );
+          }
           if (store.getSessionBinding(request.key))
             return errorResponse('binding_conflict', '该会话已有绑定');
           const session = await bindableSession(request.key);
           if (!session) return errorResponse('not_found', '该会话当前不可用，请刷新列表后重试');
+          if (request.expectedCwd !== undefined && request.expectedCwd !== session.cwd)
+            return errorResponse('session_changed', '项目目录已变更，请重新核对');
           try {
             const id = store.reserveRegistration(request.key);
             const retained = await credentials.get(id);
-            return okay(await provisioning.start(session, id, retained ?? undefined));
+            if (!retained) store.setRegistrationCwd(id, session.cwd);
+            return okay(
+              await provisioning.start(
+                session,
+                id,
+                retained ?? undefined,
+                store.registrationCwd(id),
+              ),
+            );
           } catch {
             return errorResponse(
               'provisioning_unavailable',
@@ -410,6 +497,23 @@ export function createRuntime({
           }
         });
       }
+      case 'retryProvisioning':
+        return serialize(async () =>
+          okay(
+            provisioning?.retry(request.id, request.expectedCwd, request.confirmation) ?? {
+              state: 'expired',
+            },
+          ),
+        );
+      case 'discardProvisioning':
+        return serialize(async () =>
+          okay(
+            (await provisioning?.discard(request.id, async id => {
+              if (!store.robotAccount(id)) await credentials.delete(id);
+              store.releaseRegistration(id);
+            })) ?? { state: 'expired' },
+          ),
+        );
       case 'provisioningStatus':
       case 'cancelProvisioning': {
         const attempt =
@@ -440,13 +544,14 @@ export function createRuntime({
       case 'testRobot':
         return serialize(() => testRobot(request.robot));
       case 'saveRobot':
-        return serialize(() => saveRobot(request.robot));
+        return serialize(() => saveRobot(request.robot, request.session));
       case 'start':
         return serialize(async () => {
           const robots = store.listRobots();
           if (!robots.length)
             return errorResponse('not_configured', '请先在管理后台添加钉钉机器人');
           state = 'starting';
+          for (const robot of robots) void fillName(robot);
           for (const robot of robots) if (!channels.has(robot.id)) await connectRobot(robot);
           state = 'running';
           bridge.start();
@@ -467,6 +572,7 @@ export function createRuntime({
   return {
     handle,
     async stop() {
+      names.abort();
       await provisioning?.close();
       return serialize(stop);
     },

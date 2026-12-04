@@ -4,7 +4,13 @@ import { dirname, join, resolve } from 'node:path';
 import { joinNative, nativePath } from '../lib/path.ts';
 import { createInterface } from 'node:readline';
 import type { Socket } from 'node:net';
-import type { BindInput, RobotMessageCursor, SessionKey, WorkspacePlatform } from './contracts.js';
+import type {
+  BindInput,
+  RobotMessageCursor,
+  SessionKey,
+  SessionRef,
+  WorkspacePlatform,
+} from './contracts.js';
 
 export type RobotInput = { id?: string; name: string; appKey: string; appSecret: string };
 export type ControlRequest =
@@ -20,14 +26,21 @@ export type ControlRequest =
         | 'listSessions'
         | 'listBindings';
     }
-  | { command: 'testRobot' | 'saveRobot'; robot: RobotInput }
+  | { command: 'testRobot' | 'saveRobot'; robot: RobotInput; session?: SessionRef }
+  | { command: 'getRobotAppId'; robotId: string }
   | { command: 'bind'; binding: BindInput }
   | { command: 'unbind'; robotId: string; bindingId?: string }
   | { command: 'listWorkspaceSessions'; agent: WorkspacePlatform; refresh?: boolean }
   | { command: 'getSessionWorkspace'; key: SessionKey }
   | { command: 'listRobotMessages'; key: SessionKey; before?: RobotMessageCursor }
-  | { command: 'startProvisioning'; channel: 'dingtalk'; key: SessionKey }
-  | { command: 'provisioningStatus' | 'cancelProvisioning'; id: string };
+  | {
+      command: 'startProvisioning';
+      channel: 'dingtalk';
+      key: SessionKey | null;
+      expectedCwd?: string;
+    }
+  | { command: 'retryProvisioning'; id: string; expectedCwd?: string; confirmation?: string }
+  | { command: 'provisioningStatus' | 'cancelProvisioning' | 'discardProvisioning'; id: string };
 
 export type ControlResponse =
   { ok: true; data?: unknown } | { ok: false; code: string; message: string };
@@ -149,10 +162,19 @@ export function parseControlRequest(payload: unknown): ControlRequest | undefine
   }
   if (command === 'startProvisioning' && body.channel === 'dingtalk') {
     const key = sessionKey(body.key);
-    if (key) return { command, key, channel: body.channel };
+    if (body.expectedCwd !== undefined && (!key || typeof body.expectedCwd !== 'string')) return;
+    if (key || body.key === null)
+      return { command, key: key ?? null, channel: body.channel, expectedCwd: body.expectedCwd };
+  }
+  if (command === 'retryProvisioning' && nonempty(body.id, 64)) {
+    if (body.expectedCwd !== undefined && !nonempty(body.expectedCwd, 32768)) return;
+    if (body.confirmation !== undefined && !nonempty(body.confirmation, 64)) return;
+    return { command, id: body.id, expectedCwd: body.expectedCwd, confirmation: body.confirmation };
   }
   if (
-    (command === 'provisioningStatus' || command === 'cancelProvisioning') &&
+    (command === 'provisioningStatus' ||
+      command === 'cancelProvisioning' ||
+      command === 'discardProvisioning') &&
     nonempty(body.id, 64)
   ) {
     return { command, id: body.id };
@@ -165,6 +187,8 @@ export function parseControlRequest(payload: unknown): ControlRequest | undefine
     if (before) return { command, key, before };
     return;
   }
+  if (command === 'getRobotAppId' && nonempty(body.robotId))
+    return { command, robotId: body.robotId };
   if (command === 'unbind' && nonempty(body.robotId)) {
     if (body.bindingId === undefined) return { command, robotId: body.robotId };
     if (nonempty(body.bindingId))
@@ -180,8 +204,17 @@ export function parseControlRequest(payload: unknown): ControlRequest | undefine
       (robot.id !== undefined && !nonempty(robot.id))
     )
       return;
+    let session: SessionRef | undefined;
+    if (body.session !== undefined) {
+      const key = sessionKey(body.session);
+      const cwd = record(body.session)?.cwd;
+      if (command !== 'saveRobot' || robot.id !== undefined || !key || typeof cwd !== 'string')
+        return;
+      session = { ...key, cwd };
+    }
     return {
       command,
+      ...(session && { session }),
       robot: {
         id: robot.id as string | undefined,
         name: robot.name.trim(),

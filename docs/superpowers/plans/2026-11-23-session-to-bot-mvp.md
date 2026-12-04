@@ -6,7 +6,7 @@
 
 **Architecture:** Node.js 后台负责连接、路由与持久化。托盘、CLI 和 Next.js 管理后台通过同一套本机控制接口访问后台。Next.js 按需启动，由默认浏览器打开。
 
-**Tech Stack:** TypeScript、Node.js 24 LTS（最低 24.15）、npm、Vitest、SQLite（`node:sqlite`）、DingTalk Stream、Codex App Server、`@trayjs/trayjs`、Commander、Next.js App Router。
+**Tech Stack:** TypeScript、Node.js 24 LTS（最低 24.15）、pnpm 10.31.0、Vitest、SQLite（`node:sqlite`）、DingTalk Stream、Codex App Server、`@trayjs/trayjs`、Commander、Next.js App Router。
 
 **Spec:** [首版设计](../specs/2026-11-23-session-to-bot-design.md)
 
@@ -58,9 +58,9 @@
 
 ## Task 1 · 验证双平台托盘与安装入口
 
-**文件** `package.json`、`package-lock.json`、`tsconfig.json`、`.gitignore`、`src/tray/launch.ts`、`src/tray/main.ts`、`scripts/package.ts`。
+**文件** `package.json`、`pnpm-lock.yaml`、`tsconfig.json`、`.gitignore`、`src/tray/launch.ts`、`src/tray/main.ts`、`scripts/package.ts`。
 
-- [ ] 定义 `npm test` 为 `vitest run`，`npm run typecheck` 检查 Node 源码，`npm run build:node` 编译到 `dist`。为目标平台固定 Node.js 24 LTS 的同一可用补丁版本和 `@trayjs/trayjs` 的已验证版本。
+- [ ] 定义 `pnpm test` 为 `vitest run`，`pnpm run typecheck` 检查 Node 源码，`pnpm run build:node` 编译到 `dist`。为目标平台固定 Node.js 24 LTS 的同一可用补丁版本和 `@trayjs/trayjs` 的已验证版本。
 - [ ] 写桌面验收用例 `launch_installed_tray`。双击已安装入口，预期只出现原生托盘。菜单能打开默认浏览器中的本机测试页，退出后托盘和本应用测试服务消失。Windows 从资源管理器启动，全程没有控制台或闪窗。记录首次跑用例的缺项。
 - [ ] 做最小可安装样例。用 `trayjs` 建立菜单，通过系统默认浏览器命令打开本机服务 URL。Windows 子进程以隐藏窗口启动。发布入口单独打包，优先验证 Node SEA 启动器加随包 Node.js。Windows 验证 GUI subsystem 入口，派生进程使用 `windowsHide: true`。这一步选择安装入口，Next.js 留到任务 6。
 - [ ] 在 macOS 与 Windows 用安装产物复跑用例。记录系统版本、CPU 架构、安装体积、冷启动与控制台表现。两端入口通过后提交，任一端失败时记录具体阻塞，同时继续独立的 Codex 接入验证。 [Node SEA](https://nodejs.org/api/single-executable-applications.html)、[Windows 子系统](https://learn.microsoft.com/en-us/cpp/build/reference/subsystem-specify-subsystem)
@@ -70,7 +70,7 @@
 **文件** `src/core/contracts.ts`、`src/agents/codex/app-server.ts`、`src/agents/codex/agent.ts`、`src/agents/codex/agent.test.ts`。
 
 - [ ] 写失败用例 `continues_requested_session`、`reports_missing_session`、`declines_local_approval`。断言 `expect(resume.threadId).toBe('existing-session')`、`expect(rpcMethods).not.toContain('thread/start')`、`expect(result.kind).toBe('approval_required')`。用 stdio 协议替身验证审批被拒绝且进程可继续接收后续请求。
-- [ ] 运行 `npm test -- src/agents/codex/agent.test.ts`，确认首次因适配器未实现而失败。
+- [ ] 运行 `pnpm test src/agents/codex/agent.test.ts`，确认首次因适配器未实现而失败。
 - [ ] 实现 `AppServerClient` 和 `createCodexAgent(executable: string): AgentAdapter`。通过 `spawn` 运行本机 Codex，以 stdio JSON Lines 握手和通信。用 `thread/list` 分页找会话，`thread/resume` 后按固定 ID `turn/start`，按 turn ID 收集最终文本。遇审批按协议回复拒绝并结束本轮，失效时返回 `session_unavailable`。
 - [x] 复跑测试。在桌面端创建的测试会话预存合成验收词。释放写锁后，分别从真实钉钉单聊与群聊续接原 ID 并核对回包。Codex 版本、写锁复现条件及结果见验收记录。 [Codex App Server](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md)
 
@@ -79,16 +79,16 @@
 **文件** `src/core/store.ts`、`src/core/bridge.ts`、`src/core/bridge.test.ts`。
 
 - [ ] 用临时 SQLite 和渠道、Agent 替身写覆盖 `ignores_duplicate_events`、`serializes_same_session`、`rejects_unbound_or_unapproved_sender`、`drops_reply_after_rebind`、`recovers_pending_without_replaying_in_flight` 的失败用例。断言 `expect(agentCalls).toHaveLength(1)`、`expect(maxConcurrentForSession).toBe(1)`、`expect(replyCalls).toEqual([])`。重启时断言待执行消息被继续处理、执行中消息标为不确定。
-- [ ] 运行 `npm test -- src/core/bridge.test.ts`，确认首次因存储或路由未实现而失败。
+- [ ] 运行 `pnpm test src/core/bridge.test.ts`，确认首次因存储或路由未实现而失败。
 - [ ] 实现 `openStore(path: string): BridgeStore`、`createBridge(options: BridgeOptions): Bridge`。`Bridge.accept(message: InboundMessage): Promise<void>` 同事务更新聊天发现和投递记录，唯一键为 `(robotId, messageId)`，绑定唯一键为 `(robotId, chatId)`。提交后唤醒该会话队列。领取消息时保存处理状态和绑定版本，执行前、回复前核对仍是原绑定。临时权限失败可通过管理状态查看，未知结果保留错误状态供人工处理。
-- [ ] 复跑同一测试并跑 `npm run typecheck`。确认并发、重启与换绑测试通过后提交。
+- [ ] 复跑同一测试并跑 `pnpm run typecheck`。确认并发、重启与换绑测试通过后提交。
 
 ## Task 4 · 接通钉钉单聊与群聊
 
 **文件** `src/channels/dingtalk/event.ts`、`src/channels/dingtalk/channel.ts`、`src/channels/dingtalk/channel.test.ts`、`src/core/credentials.ts`。
 
 - [ ] 写失败用例 `acknowledges_after_durable_accept`、`sends_to_original_direct_or_group_target`、`stops_when_disconnected`、`redacts_secrets_on_connection_error`。断言 `expect(calls).toEqual(['accept', 'ack'])`。发送测试分别断言单聊用户 ID、群聊 `openConversationId`，并用已过期的会话回复地址验证仍能按原聊天路由。
-- [ ] 运行 `npm test -- src/channels/dingtalk/channel.test.ts`，确认适配器尚未实现。
+- [ ] 运行 `pnpm test src/channels/dingtalk/channel.test.ts`，确认适配器尚未实现。
 - [ ] 实现 `createDingTalkChannel(config: DingTalkConfig): ChannelAdapter`，按钉钉 Stream 协议通过 Node.js WebSocket 接入机器人回调，并使用钉钉机器人发送 API。按事件生成原会话回复地址，单聊用允许的用户 ID，群聊用群会话 ID。连接失败返回可读结果。用 `CredentialStore.get/set/delete(robotId)` 封装 macOS Keychain 和 Windows Credential Manager，优先验证 `@napi-rs/keyring` 的预编译包。配置库只存凭据引用。
 - [ ] 复跑测试和类型检查。用真实钉钉机器人测试单聊、群聊、断线恢复和凭据存取。借用 `open-im` 源码时记录来源提交并保留许可。提交通过的任务。 [钉钉 Stream](https://opensource.dingtalk.com/developerpedia/docs/learn/stream/overview/)、[机器人发送接口参考](https://github.com/DingTalk-Real-AI/dingtalk-channel-sdk-python/blob/main/SPEC.zh-CN.md)、[凭据库](https://www.npmjs.com/package/@napi-rs/keyring)
 
@@ -97,7 +97,7 @@
 **文件** `src/core/control.ts`、`src/core/control-client.ts`、`src/core/main.ts`、`src/core/control.test.ts`、`src/tray/menu.ts`、`src/tray/main.ts`、`src/cli/main.ts`、`src/cli/main.test.ts`。
 
 - [ ] 写失败用例 `concurrent_launch_uses_one_service`、`rejects_unauthenticated_ipc`、`stop_keeps_management_alive`、`shutdown_releases_owned_processes`。断言并发启动返回同一 PID，缺失鉴权请求收到 `unauthorized`，停止桥接后 `status` 仍返回 `stopped`。添加 CLI 用例验证 `status --json` 的 stdout 只有一条合法 JSON。
-- [ ] 运行 `npm test -- src/core/control.test.ts src/cli/main.test.ts`，确认控制协议和 CLI 尚未实现。
+- [ ] 运行 `pnpm test src/core/control.test.ts src/cli/main.test.ts`，确认控制协议和 CLI 尚未实现。
 - [ ] 实现 `startControlServer(handler: ControlHandler)`、`requestControl` 和后台服务入口。采用 Unix socket / Windows named pipe，验证当前用户隔离和受当前用户保护的鉴权令牌。CLI `start` 可启动单实例后台，`stop` 停止渠道、取消本应用运行中的回合，`shutdown` 关闭本应用拥有的进程。暂停期间保留尚待执行的消息，重启后按当前绑定决定是否继续。未启动时 `stop` 幂等成功，`status --json` 输出 `stopped`。绑定与解绑复用同一命令。连接状态由托盘读取，菜单显示真实状态。
 - [ ] 复跑测试与类型检查。分别在 macOS、Windows 验证真实的 IPC 启停、失效地址恢复以及双启动。提交通过的任务。
 
@@ -106,9 +106,9 @@
 **文件** `src/web/next.config.ts`、`src/web/tsconfig.json`、`src/web/admin-session.ts`、`src/web/admin-session.test.ts`、`src/web/app/layout.tsx`、`src/web/app/page.tsx`、`src/web/app/api/bootstrap/route.ts`、`src/web/app/api/control/route.ts`、`src/core/web-server.ts`、`src/core/web-server.test.ts`。
 
 - [ ] 写失败用例 `bootstrap_is_single_use`、`rejects_foreign_origin_or_host`、`rejects_unauthenticated_action`、`opens_only_verified_server_when_port_is_taken`。断言 `expect(secondRedemption.status).toBe(401)`、`expect(foreignPost.status).toBe(403)`。端口冲突时托盘 URL 必须属于通过本应用就绪校验的实例。
-- [ ] 运行 `npm test -- src/web/admin-session.test.ts src/core/web-server.test.ts`，确认首次因管理会话或 Web 启动器未实现而失败。
+- [ ] 运行 `pnpm test src/web/admin-session.test.ts src/core/web-server.test.ts`，确认首次因管理会话或 Web 启动器未实现而失败。
 - [ ] 实现 `ensureAdminWeb(): Promise<URL>`，让后台按需启动 Next.js standalone，严格绑定 `127.0.0.1`。用短期一次性口令建立 HttpOnly、SameSite 管理会话。管理 Route Handler 校验 Host、Origin 和会话后再调用 `requestControl`，只暴露页面用的命令。按设计实现机器人配置与测试、已发现聊天和授权成员、会话选择、绑解绑及处理状态。
-- [ ] 复跑测试和类型检查，运行 `npm run build:web`，该命令执行 `next build src/web`。启动独立产物并通过默认浏览器走完配置、绑定、打开第二次及停止桥接后继续管理。提交通过的任务。
+- [ ] 复跑测试和类型检查，运行 `pnpm run build:web`，该命令执行 `next build src/web`。启动独立产物并通过默认浏览器走完配置、绑定、打开第二次及停止桥接后继续管理。提交通过的任务。
 
 ## Task 7 · 打包及端到端验收
 

@@ -19,20 +19,28 @@ export async function macWriter(
     const row = await command('/bin/ps', ['-ww', '-p', pid, '-o', 'uid=,ppid=,lstart=,comm=']);
     const match = /^(\d+)\s+(\d+)\s+(.+?\d{4})\s+(\/.+)$/.exec(row.trim());
     if (!match || Number(match[1]) !== uid) throw new Error('Unknown process');
-    return { parent: match[2], started: Date.parse(match[3]), path: posixPath(match[4]) };
+    return { pid, parent: match[2], started: Date.parse(match[3]), path: posixPath(match[4]) };
   }
   async function inspect(pid: string) {
     const child = await processInfo(pid);
     const parent = await processInfo(child.parent);
-    const root = /^(.+\.app\/Contents)\/MacOS\/(?:ChatGPT|Codex)$/.exec(parent.path)?.[1];
+    const helperRoot =
+      /^(.+\.app\/Contents)\/Frameworks\/Codex Framework\.framework\/Versions\/\d+(?:\.\d+)*\/Helpers\/Codex \(Aperitif\)\.app\/Contents\/MacOS\/Codex \(Aperitif\)$/.exec(parent.path)?.[1];
+    const main = helperRoot ? await processInfo(parent.parent) : parent;
+    const root = /^(.+\.app\/Contents)\/MacOS\/(?:ChatGPT|Codex)$/.exec(main.path)?.[1];
     if (
       !root ||
+      (helperRoot &&
+        (helperRoot !== root ||
+          child.path !== root + '/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex' ||
+          !(main.started <= parent.started))) ||
       !(parent.started <= child.started) ||
       !child.path.endsWith('/codex') ||
       !isPosixSubPath(posixPath(root), child.path)
     )
       throw new Error('Unknown Desktop child');
-    for (const file of [parent.path, child.path]) {
+    const chain = helperRoot ? [child, parent, main] : [child, parent];
+    for (const { path: file } of chain) {
       await command('/usr/bin/codesign', [
         '--verify',
         '--strict',
@@ -42,7 +50,7 @@ export async function macWriter(
     }
     return {
       executable: String(child.path),
-      identity: [pid, child.started, child.parent, parent.started].join('/'),
+      identity: chain.flatMap(proc => [proc.pid, proc.started]).join('/'),
     };
   }
   try {

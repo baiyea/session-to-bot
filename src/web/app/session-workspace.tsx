@@ -3,10 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { applyLatest, applyOlder, type DetailView } from './session-history';
 import type {
-  ProvisioningInvitation,
-  ProvisioningStatus,
   RobotMessage,
-  SessionKey,
   SessionWorkspace as WorkspaceDetail,
   WorkspaceHistory,
   WorkspaceSession,
@@ -27,6 +24,7 @@ type Props = {
   session: WorkspaceSession;
   onRobot(id: string): void;
   onManualSetup(): void;
+  onCreate(): void;
 };
 
 const sourceLabels = { desktop: '桌面端', cli: 'Codex CLI', unknown: '来源未确认' } as const;
@@ -47,179 +45,19 @@ const date = new Intl.DateTimeFormat('zh-CN', {
 });
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : '读取会话失败');
 
-function DingTalkRegistration({
-  blocked,
-  invitation,
-  session,
-  call,
-  onInvitation,
-  onBack,
-}: {
-  blocked: boolean;
-  invitation?: ProvisioningInvitation;
-  session: SessionKey;
-  call: Call;
-  onInvitation(invitation: ProvisioningInvitation): void;
-  onBack(id?: string): void;
-}) {
-  const [status, setStatus] = useState<ProvisioningStatus>();
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const id = invitation?.id;
-
-  async function start() {
-    setBusy(true);
-    setError('');
-    try {
-      onInvitation(
-        await call<ProvisioningInvitation>({
-          command: 'startProvisioning',
-          channel: 'dingtalk',
-          key: session,
-        }),
-      );
-      setStatus({ state: 'pending' });
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  useEffect(() => {
-    if (!id) return;
-    let active = true;
-    let pending = false;
-    async function check() {
-      if (!id || pending) return;
-      pending = true;
-      try {
-        const next = await call<ProvisioningStatus>({ command: 'provisioningStatus', id });
-        if (active) {
-          setStatus(next);
-          setError('');
-        }
-      } catch (cause) {
-        if (active) setError(errorMessage(cause));
-      } finally {
-        pending = false;
-      }
-    }
-    void check();
-    const timer = setInterval(() => {
-      void check();
-    }, 1_500);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [call, id]);
-
-  async function back() {
-    if (!id || status?.state === 'expired' || status?.state === 'failed') return onBack(id);
-    setBusy(true);
-    try {
-      const result = await call<ProvisioningStatus>({ command: 'cancelProvisioning', id });
-      if (result.state === 'cancelled' || result.state === 'expired') onBack(id);
-      else setStatus(result);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const confirmPending =
-    (status?.state === 'pending' && status.saving) || (invitation && !invitation.qrCode && !status);
-  const canScan =
-    invitation?.qrCode && (status === undefined || status.state === 'pending') && !confirmPending;
-  return (
-    <section className="session-setup" aria-labelledby="registration-title">
-      <h3 id="registration-title">扫码创建钉钉机器人</h3>
-      {!invitation && <p className="empty">用钉钉扫码并确认创建，机器人将自动绑定到当前会话。</p>}
-      {canScan && (
-        <div className="registration-qr">
-          {/* The daemon renders a local PNG for the provider’s one-time verification URL. */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={invitation.qrCode} alt="钉钉扫码创建机器人的二维码" width={220} height={220} />
-          <div>
-            <p role="status">等待扫码</p>
-            <p className="muted">在钉钉中确认创建后，这里会自动更新。</p>
-            <a href={invitation.verificationUrl} target="_blank" rel="noopener noreferrer">
-              打开钉钉授权页
-            </a>
-          </div>
-        </div>
-      )}
-      {confirmPending && (
-        <p className="empty" role="status">
-          创建已确认，正在保存绑定…
-        </p>
-      )}
-      {status?.state === 'bound' && (
-        <p className="empty" role="status">
-          机器人已绑定，正在加载详情…
-        </p>
-      )}
-      {status?.state === 'expired' && (
-        <p className="empty" role="status">
-          二维码已过期，请重新获取。
-        </p>
-      )}
-      {status?.state === 'cancelled' && (
-        <p className="empty" role="status">
-          扫码已取消。
-        </p>
-      )}
-      {status?.state === 'failed' && (
-        <p className="inline-error" role="alert">
-          {status.message}
-        </p>
-      )}
-      {error && (
-        <p className="inline-error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="registration-actions">
-        {!confirmPending &&
-          status?.state !== 'bound' &&
-          !(status?.state === 'failed' && status.retryable) && (
-            <button type="button" className="secondary" disabled={busy} onClick={() => void back()}>
-              返回绑定选项
-            </button>
-          )}
-        {(!invitation ||
-          status?.state === 'expired' ||
-          status?.state === 'failed' ||
-          status?.state === 'cancelled') && (
-          <button type="button" disabled={busy || blocked} onClick={() => void start()}>
-            {busy
-              ? '正在处理…'
-              : status?.state === 'failed' && status.retryable
-                ? '重试保存'
-                : '获取钉钉二维码'}
-          </button>
-        )}
-      </div>
-    </section>
-  );
-}
-
 export default function SessionDetail({
   fromList,
   blocked,
   session,
   call,
   onManualSetup,
+  onCreate,
   onRobot,
 }: Props) {
   const [view, setView] = useState<DetailView>();
   const [error, setError] = useState('');
   const [paging, setPaging] = useState(false);
   const [historyError, setHistoryError] = useState('');
-  const [registration, setRegistration] = useState<ProvisioningInvitation | true>();
-  const [dismissed, setDismissed] = useState<string>();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const detailsButton = useRef<HTMLButtonElement>(null);
   function closeDetails() {
@@ -317,8 +155,6 @@ export default function SessionDetail({
   const binding = detail?.binding;
   const cannotBind = blocked || !!error || detail?.agentStatus !== 'available';
   const history = view?.history;
-  const restored = detail?.provisioning?.id !== dismissed ? detail?.provisioning : undefined;
-  const invitation = typeof registration === 'object' ? registration : restored;
   const latestId = history?.items[0]?.id;
   useLayoutEffect(() => {
     nearLatest.current = true;
@@ -358,14 +194,14 @@ export default function SessionDetail({
         >
           <button
             ref={detailsButton}
-            className="text-button"
+            className="icon text-button"
+            aria-label="会话详情"
             aria-expanded={detailsOpen}
             aria-controls="session-info"
             onFocus={() => setDetailsOpen(true)}
             onClick={() => setDetailsOpen(true)}
           >
-            <Icon name="panel-right" />
-            详情
+            <Icon name="info" />
           </button>
           <section
             id="session-info"
@@ -438,56 +274,20 @@ export default function SessionDetail({
         <p role="status">会话暂时无法绑定，请刷新后重试。</p>
       )}
       {detail && !binding && !fromList && <p className="empty">请从中栏选中会话后绑定机器人。</p>}
-      {detail && !binding && fromList && (registration || restored) && (
-        <DingTalkRegistration
-          key={invitation?.id}
-          blocked={cannotBind}
-          invitation={invitation}
-          session={{ agent, sessionId }}
-          call={call}
-          onInvitation={setRegistration}
-          onBack={id => {
-            setDismissed(id);
-            setRegistration(undefined);
-          }}
-        />
-      )}
-      {detail && !binding && fromList && !registration && !restored && (
-        <section className="session-setup" aria-labelledby="session-setup-title">
-          <h3 id="session-setup-title">未绑定机器人</h3>
-          <p>绑定后，钉钉可用范围内的成员共享此会话，任务按 Desktop 当前权限执行。</p>
-          <p className="muted">
-            {session.cwd} · {sessionId}
-          </p>
-          <div className="session-channels">
-            <button type="button" disabled={cannotBind} onClick={onManualSetup}>
-              绑定已有机器人
-            </button>
-            {detail.channels.some(
-              channel => channel.id === 'dingtalk' && channel.setup === 'qr',
-            ) && (
-              <button
-                type="button"
-                className="secondary"
-                disabled={cannotBind}
-                onClick={() => setRegistration(true)}
-              >
-                <img src={dingTalkIcon.src} alt="" />
-                钉钉扫码创建
-              </button>
-            )}
-          </div>
-        </section>
-      )}
-      {detail && binding && (
+      {detail && (
         <>
           <div className="context">
-            <button className="secondary" onClick={() => onRobot(binding.robotId)}>
-              <Icon name="link-2" />
-              已绑定 {binding.robotName}
-            </button>
-            <RobotConnection status={binding.status} />
-            <span className="muted">{modeLabels[binding.executionMode]}</span>
+            {!binding ? (
+              <span className="muted">未绑定机器人</span>
+            ) : (
+              <>
+                <button className="secondary" onClick={() => onRobot(binding.robotId)}>
+                  <Icon name="link-2" />
+                  已绑定 {binding.robotName}
+                </button>
+                <RobotConnection status={binding.status} />
+              </>
+            )}
             {detail.agentStatus !== 'available' && <span>{agentLabels[detail.agentStatus]}</span>}
           </div>
           <section className="detail-body" aria-labelledby="session-messages-title">
@@ -498,7 +298,25 @@ export default function SessionDetail({
                 只读
               </span>
             </header>
-            {historyError && (
+            {!binding && (
+              <div className="empty-view">
+                <p className="muted">暂无消息</p>
+                <div className="session-channels">
+                  <button disabled={!fromList || cannotBind} onClick={onManualSetup}>
+                    绑定机器人
+                  </button>
+                  <button
+                    disabled={!fromList || cannotBind}
+                    className="secondary"
+                    onClick={onCreate}
+                  >
+                    创建机器人
+                  </button>
+                </div>
+                {detail.provisioning && <small>已有授权申请，点击「创建机器人」继续查看。</small>}
+              </div>
+            )}
+            {binding && historyError && (
               <p className="inline-error" role="alert">
                 {historyError}
                 <button className="text-button" onClick={() => setRetry(value => value + 1)}>
@@ -506,7 +324,7 @@ export default function SessionDetail({
                 </button>
               </p>
             )}
-            {!history && !historyError && (
+            {binding && !history && !historyError && (
               <p className="muted" role="status">
                 正在读取消息…
               </p>
@@ -524,7 +342,7 @@ export default function SessionDetail({
             {history?.items.length === 0 && (
               <p className="empty">暂无机器人消息。消息经机器人收发后会显示在这里。</p>
             )}
-            {history && history.items.length > 0 && (
+            {binding && history && history.items.length > 0 && (
               <div
                 className="session-message-scroll"
                 ref={scrollArea}
@@ -580,7 +398,7 @@ function Message({ message, robotName }: { message: RobotMessage; robotName: str
             {agent ? 'Codex' : message.origin === 'system' ? '系统提示' : '机器人发出'}
           </strong>
           <small>
-            经{message.speaker}回复{message.chatName}
+            经{robotName}回复{message.chatName}
           </small>
           {time}
         </div>

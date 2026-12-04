@@ -6,7 +6,7 @@
 
 **Architecture:** 复用本机 IPC、Next.js 管理鉴权、SQLite 和系统凭据库。一个机器人与一个 Agent 会话的绑定是路由主记录，单聊和群聊准入沿用聊天授权，历史正文保存在独立表。先在 Codex 与已配置的钉钉机器人上交付本机功能，再实测扫码和新增适配器。
 
-**Tech Stack:** TypeScript、Node.js 24.22.3、npm 11.21.3、React、Next.js App Router、`node:sqlite`、Vitest。
+**Tech Stack:** TypeScript、Node.js 24.22.3、pnpm 10.31.0、React、Next.js App Router、`node:sqlite`、Vitest。
 
 **Spec:** [三栏会话管理设计](../specs/2026-11-24-session-workspace-design.md)
 
@@ -86,19 +86,19 @@
 - [x] 运行 `npm test -- src/core/provisioning.test.ts src/core/runtime.test.ts src/core/bridge.test.ts`，确认新增用例失败。
 - [x] 在后台按会话键管理进行中的扫码任务。验证渠道返回的授权地址和二维码结果，归档到发起任务；把平台凭据写入系统凭据库，再按 Task 1 的唯一约束保存绑定。写入失败时保留可安全重试的任务对象与已创建机器人引用。
 - [x] 将右栏接入扫码状态和二维码。显示创建成功、等待连接或待授权等状态。已确认的创建结果直接转到原会话详情。「更换渠道」先取消当前待确认任务，随后显示可选渠道。
-- [ ] 复跑本任务测试和 `npm run typecheck`。真实扫码在隔离配置完成一次创建、连接、原 ID 续接和只读历史验证。记录失效二维码与无企业权限的实际表现。
+- [ ] 复跑本任务测试和 `pnpm run typecheck`。真实扫码在隔离配置完成一次创建、连接、原 ID 续接和只读历史验证。记录失效二维码与无企业权限的实际表现。
 
 DevOps 关联已有机器人后，自动绑定原 Codex 会话、DWS 单聊收发和只读历史接口均已实测通过。真实新建后的自动绑定、失效二维码和无企业权限仍待现场复验。见 [验证记录](../../verification/session-workspace.md)。
 
 ### Task 5 · 飞书渠道
 
-**文件** `src/channels/feishu/provisioning.ts`、`src/channels/feishu/channel.ts`、`src/channels/feishu/channel.test.ts`、`src/core/credentials.ts`、`src/core/runtime.ts`、`src/core/main.ts`、`package.json`、`package-lock.json`。
+**文件** `src/channels/feishu/provisioning.ts`、`src/channels/feishu/channel.ts`、`src/channels/feishu/channel.test.ts`、`src/core/credentials.ts`、`src/core/runtime.ts`、`src/core/main.ts`、`package.json`、`pnpm-lock.yaml`。
 
 **接口** 复用 Task 4 的扫码契约和 `ChannelAdapter`。在现有入站结构中保留飞书消息 ID、机器人 ID、发送者标识及原聊天回复目标。凭据库在老数据兼容读取钉钉 App Key，新条目按渠道区分。
 
 - [ ] 核实飞书官方扫码流程用于本项目时的授权结果、机器人事件权限、入站身份和发布条件。用官方 Node SDK 验证长连接、断线重连和发送回执，记录能否按本项目要求在落库后确认事件。 [飞书官方扫码说明](https://www.feishu.cn/content/article/7613711414611463386) · [飞书 Node.js 长连接](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/server-side-sdk/nodejs-sdk/handling-events)
 - [ ] 写 `dispatches_only_authorized_text_to_its_bound_session`、`replies_to_the_original_feishu_chat`、`reconnects_without_duplicate_history`。断言归一 ID、原聊天目标和平台重投去重。
-- [ ] 运行 `npm test -- src/channels/feishu/channel.test.ts src/core/provisioning.test.ts`，确认新增用例失败。
+- [ ] 运行 `pnpm test src/channels/feishu/channel.test.ts src/core/provisioning.test.ts`，确认新增用例失败。
 - [ ] 接入所验证的飞书官方 SDK 和扫码入口，沿用钉钉已验收的持久化和授权约束。将飞书渠道能力连到右栏，令牌和正文分别走凭据库和本机存储。
 - [ ] 复跑测试和两项构建，用测试租户验证扫码、续接、原聊天回包、消息留存和重连。授权依赖尚未满足时记录具体阶段和条件。
 
@@ -110,15 +110,15 @@ DevOps 关联已有机器人后，自动绑定原 Codex 会话、DWS 单聊收�
 
 - [ ] 验证从官方 SDK 取得本机已有会话 ID 与 cwd，并用允许的鉴权方式续接。记录 SDK 的权限回调、允许的品牌名称及所需 API Key，真实调用使用获授权的测试账户。在实测前保持右栏可明确显示平台尚未可用。 [TypeScript SDK](https://code.claude.com/docs/en/agent-sdk/typescript) · [SDK 鉴权及产品命名](https://code.claude.com/docs/en/agent-sdk/overview)
 - [ ] 写 `resumes_exact_claude_session`、`reports_permission_request_without_auto_approval`、`does_not_start_new_session_when_resume_fails` 和 `routes_equal_session_ids_to_different_agents`。断言 SDK 收到原会话 ID 与 cwd、审批保持拒绝或中止、同 ID 的跨平台消息进入各自适配器和绑定。
-- [ ] 运行 `npm test -- src/agents/claude/agent.test.ts src/core/bridge.test.ts src/core/runtime.test.ts`，确认新增用例失败。
+- [ ] 运行 `pnpm test src/agents/claude/agent.test.ts src/core/bridge.test.ts src/core/runtime.test.ts`，确认新增用例失败。
 - [ ] 用验证过的 SDK 接入会话列表和原 ID 续接。将现有 Codex 会话无损纳入复合队列键，并将选中会话的平台传给适配器选择、绑定和历史查询。
-- [ ] 复跑本任务测试和 `npm run typecheck`。用已存在的本机 Claude 会话验证端到端收发、权限和失败恢复，核对会话 ID 不变。
+- [ ] 复跑本任务测试和 `pnpm run typecheck`。用已存在的本机 Claude 会话验证端到端收发、权限和失败恢复，核对会话 ID 不变。
 
 ### Task 7 · 安装产物验收
 
 **文件** `README.md`、`docs/verification/session-workspace.md`。
 
-- [ ] 运行 `npm test`、`npm run typecheck`、`npm run build:node` 和 `npm run build:web`，确认命令全部退出 0。安装包使用现有 `npm run package`。
+- [ ] 运行 `pnpm test`、`pnpm run typecheck`、`pnpm run build:node` 和 `pnpm run build:web`，确认命令全部退出 0。安装包使用现有 `pnpm run package`。
 - [ ] 在各目标系统用安装版及隔离的 `SESSION_TO_BOT_HOME` 验证托盘、鉴权、停桥、重启和旧库迁移。
 - [ ] 按已开放的 Agent 与渠道组合验收真实扫码、原会话 ID、原聊天回包及机器人消息记录。用测试时钟复验 90 天边界。现场记录安装包版本、平台和结果，将实测、模拟以及待验范围写入验收文档。
 

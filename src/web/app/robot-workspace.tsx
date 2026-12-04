@@ -1,5 +1,5 @@
 import type { BridgeStatus, SessionBinding, WorkspaceSession } from '../../core/contracts.ts';
-import { agentLabels, DirectoryRow, modeLabels, RobotConnection } from './workspace-ui';
+import { agentLabels, DirectoryRow, RobotConnection } from './workspace-ui';
 import { sessionTitle } from './session-list';
 import { Icon } from './icons';
 import dingTalkIcon from './robot-dingtalk.png';
@@ -77,6 +77,7 @@ export function RobotList({
 
 export function RobotDetail({
   selected,
+  appId,
   binding,
   session,
   edit,
@@ -84,6 +85,7 @@ export function RobotDetail({
   unbind,
 }: {
   selected: Robot;
+  appId?: string | null;
   binding?: SessionBinding;
   session?: WorkspaceSession;
   edit(robot: Robot): void;
@@ -95,10 +97,6 @@ export function RobotDetail({
     <>
       <header className="detail-heading">
         <h1>{selected.name}</h1>
-        <button className="text-button" onClick={() => edit(selected)}>
-          <Icon name="pencil" />
-          编辑机器人
-        </button>
       </header>
       <div className="context">
         {boundId && (
@@ -108,12 +106,18 @@ export function RobotDetail({
           </button>
         )}
         <RobotConnection status={selected.status} />
-        {binding && <span className="muted">{modeLabels[binding.executionMode]}</span>}
-        {binding && (
-          <button className="text-button warn" onClick={() => unbind(binding)}>
-            解除绑定
+        <div className="robot-actions">
+          <button className="text-button" onClick={() => edit(selected)}>
+            <Icon name="pencil" />
+            编辑
           </button>
-        )}
+
+          {binding && (
+            <button className="text-button warn" onClick={() => unbind(binding)}>
+              解除绑定
+            </button>
+          )}
+        </div>
       </div>
       <section className="detail-body" aria-labelledby="binding-title">
         <h3 id="binding-title">绑定详情</h3>
@@ -121,25 +125,25 @@ export function RobotDetail({
           <div className="endpoint">
             <img src={dingTalkIcon.src} alt="" />
             <div>
-              <small>钉钉机器人</small>
               <strong>{selected.name}</strong>
+              <small>AppID · {appId === undefined ? '读取中…' : appId || '暂不可用'}</small>
             </div>
           </div>
-          <div className="joint">
+          <div className="joint" data-bound={!!binding}>
             <Icon name={binding ? 'link-2' : 'unlink'} />
             <small>{binding ? '已绑定' : '未绑定'}</small>
           </div>
           <div className="endpoint">
             <img src={codexIcon.src} alt="" />
             <div>
-              <small>Codex 会话</small>
               <strong>{session ? sessionTitle(session) : (boundId ?? '暂无会话')}</strong>
+              <small>Codex 会话</small>
             </div>
           </div>
         </div>
         {binding && boundId ? (
           <dl>
-            <dt>会话状态</dt>
+            <dt>Codex 会话状态</dt>
             <dd>{agentLabels[session?.availability ?? 'unknown']}</dd>
             <dt>项目目录</dt>
             <dd>

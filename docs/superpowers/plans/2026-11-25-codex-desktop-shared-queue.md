@@ -6,7 +6,7 @@
 
 **Architecture:** 把桌面共享做成现有一对一绑定的执行方式。桥接经本机 Codex 协议提交带稳定 ID 的队列项，由原桌面后台执行，并从原会话按 ID 查回最终答复。SQLite 保存关联和投递阶段，执行前验证权限和桌面状态，回复前再次确认绑定版本。
 
-**Tech Stack:** TypeScript、Node.js `>=24.15 <25`、npm `11.21.3`、`node:sqlite`、Codex App Server 本机 stdio JSON-RPC、Vitest、现有 Next.js 管理页和 Commander CLI。
+**Tech Stack:** TypeScript、Node.js `>=24.15 <25`、pnpm 10.31.0、`node:sqlite`、Codex App Server 本机 stdio JSON-RPC、Vitest、现有 Next.js 管理页和 Commander CLI。
 
 **Spec:** [共享 Codex Desktop 会话设计](../specs/2026-11-25-codex-desktop-shared-queue-design.md)
 
@@ -69,11 +69,11 @@
 **接口** `DesktopQueueReadiness = 'ready' | 'busy' | 'not_loaded' | 'unsupported' | 'policy_unverified'`。`QueueRef = { session: SessionRef; clientUserMessageId: string; queueItemId?: string }`。`DesktopQueueAdapter` 提供 `check(session: SessionRef, signal: AbortSignal): Promise<DesktopQueueReadiness>`、`submit(ref: QueueRef, text: string, maySubmit: () => boolean, signal: AbortSignal): Promise<QueueSubmission>`、`observe(ref: QueueRef, signal: AbortSignal): Promise<QueueObservation>`、`withdraw(ref: QueueRef, signal: AbortSignal): Promise<'withdrawn' | 'unconfirmed'>`。`QueueSubmission` 的 `kind` 为 `accepted`（带 `queueItemId`）、`rejected`、`uncertain` 或 `blocked`（带 `readiness`，包含 `revoked`）。`QueueObservation` 的 `kind` 为 `queued`（带 `queueItemId`）、`running`（带 `turnId`）、`completed`（带 `turnId` 和 `text`）、`failed`（带 `turnId`）或 `unresolved`。
 
 - [ ] 写 `denies_unverified_or_stale_owner`、`relates_only_one_user_item_to_a_reply`、`withdraws_only_the_exact_queued_message`、`classifies_lost_receipts_as_uncertain`。断言 `queueAddCalls === 0` 覆盖权限未知、后台更替和 `maySubmit() === false`，同文及多输入轮次不能错误返回 `completed`，`deleted: false` 返回 `unconfirmed`，发送后关闭连接返回 `uncertain`。
-- [ ] 运行 `npm test -- src/agents/codex/desktop-queue.test.ts src/agents/codex/desktop-readiness.test.ts`，确认新增测试因实现缺失失败。
+- [ ] 运行 `pnpm test src/agents/codex/desktop-queue.test.ts src/agents/codex/desktop-readiness.test.ts`，确认新增测试因实现缺失失败。
 - [ ] 实现 `checkDesktopReadiness(session: SessionRef, signal: AbortSignal): Promise<DesktopQueueReadiness>`，只启用任务 0 实证通过的构建与策略组合。策略证据一旦无法绑定当前进程、会话或策略世代，返回 `policy_unverified`。没有对应平台能力时返回 `unsupported`。
 - [ ] 让 `openAppServer` 用 `CodexRpcResponseError` 保留结构化 RPC 错误码，继续保留现有 `CodexActiveWriterError`。只有任务 0 证实未入队的明确拒绝才映射为 `rejected`，传输中断或其他不确定结果映射为 `uncertain`。
 - [ ] 实现 `createDesktopQueue(executable: string, check: DesktopQueueAdapter['check'], createRpc = openAppServer): DesktopQueueAdapter`。复用 `Rpc`，在该实例初始化时请求实验协议，提交前重新检查条件并在发送请求前同步调用 `maySubmit`。用 `thread/turns/list` 的完整项读取和不透明游标查找单用户输入轮次，从该已完成轮次中只取最终答复。用 `thread/queue/list` 找待执行项，`thread/queue/delete` 前核对消息 ID 与队列项 ID。超时和取消均关闭本次辅助连接。
-- [ ] 复跑本任务测试及 `npm test -- src/agents/codex/agent.test.ts`、`npm run typecheck`，通过后提交 `feat: add verified Codex Desktop queue adapter`。
+- [ ] 复跑本任务测试及 `pnpm test src/agents/codex/agent.test.ts`、`pnpm run typecheck`，通过后提交 `feat: add verified Codex Desktop queue adapter`。
 
 ### Task 2 · 保存执行版本和投递阶段
 
@@ -82,10 +82,10 @@
 **接口** `ExecutionMode = 'direct' | 'desktop-queue'`。`SessionBinding` 增加 `executionMode` 和 `executionRevision: number`。Store 增加 `setExecutionMode(robotId: string, bindingId: string, expectedRevision: number, mode: ExecutionMode): SessionBinding | undefined`。共享投递扩展 `pendingFor` 的记录，返回状态、`clientUserMessageId?`、`queueItemId?` 和 `observeUntil?`。Store 增加 `beginSharedSubmission(id: number, clientUserMessageId: string, observeUntil: number): boolean`、`recordQueueReceipt(id: number, queueItemId: string): void`、`beginSharedReply(id: number): boolean` 和 `requestQueueWithdrawal(id: number): void`。
 
 - [ ] 写 `migrates_legacy_bindings_without_changing_identity`、`advances_execution_revision_only_on_a_change`、`recovers_queue_receipts_without_replaying_sending`、`late_receipt_does_not_undo_withdrawal`。断言老数据读出 `direct` 和版本 `0`，同模式更新不增加版本，过期版本更新返回 `undefined`。无回执的 `shared_submitting`、已收件的 `shared_observing` 和待撤回的 `shared_withdrawing` 能重新查回，`shared_sending` 重启后为 `uncertain`，迟到的回执可补齐队列项 ID，但不能撤销停止回包的状态。
-- [ ] 运行 `npm test -- src/core/store.test.ts`，确认新增测试因字段和阶段缺失失败。
+- [ ] 运行 `pnpm test src/core/store.test.ts`，确认新增测试因字段和阶段缺失失败。
 - [ ] 在现有迁移事务里为 `session_bindings` 增加模式和版本列，为 `deliveries` 增加消息 ID、队列项 ID、观察截止时间。兼容老 JSON，已有会话绑定使用 `direct` / `0` 默认，老聊天投递也只能匹配该初始版本。继续按 `(robot_id, message_id)` 去重，以显式列写入兼容数据库升级。
 - [ ] 实现状态读写。外部提交前原子写入 `shared_submitting` 及消息 ID，在仍处于该阶段时回执推进到 `shared_observing`，第一段回包前标记 `shared_sending`。撤回意图写入 `shared_withdrawing`。扩展 `pendingSessions` 和 `pendingFor`，让恢复工作先处理同会话的在途共享记录，再处理新消息。保留 `recordSent` 按片段去重和过期正文清理，普通 `running` 在重启后仍变为 `uncertain`。
-- [ ] 复跑本任务测试和 `npm run typecheck`，通过后提交 `feat: persist desktop queue delivery state`。
+- [ ] 复跑本任务测试和 `pnpm run typecheck`，通过后提交 `feat: persist desktop queue delivery state`。
 
 ### Task 3 · 接入恢复、撤回及原路回复
 
@@ -94,10 +94,10 @@
 **接口** `createBridge({ ..., desktopQueue?: DesktopQueueAdapter })` 和 `createRuntime({ ..., desktopQueue?: DesktopQueueAdapter })` 复用任务 1 的执行状态与任务 2 的持久化接口。现有 `AgentAdapter.continueSession` 服务 `direct` 模式。
 
 - [ ] 写 `deduplicates_while_waiting_for_the_desktop`、`recovers_queue_submission_without_a_second_submit`、`expires_busy_without_enqueuing_later`、`stops_and_rebinds_without_a_late_group_reply`。断言重投与恢复后 `submit` 最多一次，假时钟推进 30 秒后不再提交，撤回未确认时终态为 `uncertain`，歧义结果不发送，原路由收到且仅收到匹配轮次结果。补 `crash_after_first_reply_chunk_keeps_the_confirmed_chunk`，断言恢复后的 `sendText` 未调用。
-- [ ] 运行 `npm test -- src/core/bridge.test.ts src/core/runtime.test.ts`，确认新增共享路径断言失败。
+- [ ] 运行 `pnpm test src/core/bridge.test.ts src/core/runtime.test.ts`，确认新增共享路径断言失败。
 - [ ] 在 `drain` 按绑定执行方式分发。共享路径使用已有会话 worker。共享提交前写关联 ID，`busy` 在本地有限等待，其他不可用状态结束本次投递。回执缺失和重启都只用观测查找同一 ID。无匹配或多轮符合时到期记 `uncertain`，切勿回到 `direct`。超时、停止、切换模式和解绑时先持久化撤回意图，再用独立的 5 秒撤回预算处理，撤回不等待渠道在线。相同会话的旧版本退出前，worker 不启动第二次共享提交。开始或完成的桌面轮次不发送中断命令。
 - [ ] 在发送第一段前调用 `beginSharedReply`。沿用渠道在线检查、绑定校验和原 `ReplyTarget`。回包失败或结果未知时保留已确认片段。状态消息区分「请在 Codex Desktop 打开该会话后重发」「会话仍忙，请稍后重发」「当前环境无法验证 Codex 权限」和「本次结果未知，请在桌面查看」。
-- [ ] 在 `startDaemon` 使用同一 Codex 可执行路径配好共享适配器，并传入 `createRuntime`。复跑 `npm test -- src/core/bridge.test.ts src/core/runtime.test.ts src/core/store.test.ts` 和 `npm run typecheck`，通过后提交 `feat: route shared bindings through the Desktop queue`。
+- [ ] 在 `startDaemon` 使用同一 Codex 可执行路径配好共享适配器，并传入 `createRuntime`。复跑 `pnpm test src/core/bridge.test.ts src/core/runtime.test.ts src/core/store.test.ts` 和 `pnpm run typecheck`，通过后提交 `feat: route shared bindings through the Desktop queue`。
 
 ### Task 4 · 提供本机启用入口和可读状态
 
@@ -106,16 +106,16 @@
 **接口** 新增经现有 IPC 鉴权的 `{ command: 'setExecutionMode'; robotId: string; bindingId: string; expectedRevision: number; mode: ExecutionMode; acceptSharedContext?: true }`。`WorkspaceBinding` 返回模式和版本，`SessionWorkspace` 增加 `desktopReadiness?: DesktopQueueReadiness`。CLI 新增 `execution-mode --robot <id> [--mode <direct|desktop-queue>] [--accept-shared-context]`。省略 `--mode` 时读取现状。
 
 - [ ] 写 `requires_explicit_shared_context_consent`、`rejects_stale_binding_and_preserves_robot_status`、`keeps_old_bind_cli_behavior`。断言缺少确认时不修改绑定，非整数或陈旧版本失败，权限不可验证不会切换模式，机器人保持 `connected` 但共享执行状态可为 `not_loaded`。CLI 开启前读取当前版本，普通 `bind` 不发送模式变更。
-- [ ] 运行 `npm test -- src/core/control.test.ts src/core/runtime.test.ts src/cli/main.test.ts`，确认新增命令因缺少实现失败。
+- [ ] 运行 `pnpm test src/core/control.test.ts src/core/runtime.test.ts src/cli/main.test.ts`，确认新增命令因缺少实现失败。
 - [ ] 在 `parseControlRequest` 验证模式和非负安全整数，启用共享要求 `acceptSharedContext: true`。在现有串行管理队列里核对绑定及版本，验证已载入桌面和权限后切换。关闭共享可在桌面离线时操作。切换后唤醒 worker 处理旧版本的撤回。保留扫码自动绑定到原会话的流程。
 - [ ] 在已绑定会话详情增加「桌面共享」设置。首次启用提示「Codex 可能在回复中引用这条桌面会话的历史，以及此前来自其他钉钉聊天的内容。请确认机器人可用范围内的成员可以共享这些上下文。」本机接受后才提交。继续分别显示渠道连接状态和桌面执行状态。用真实浏览器验收启用、拒绝和关闭，确认切换会话后迟到响应不会改写当前详情。CLI 通过同一命令和版本检查操作。
-- [ ] 更新 README 的启用条件和异常处理。复跑本任务测试及 `npm run typecheck`、`npm run build:web`，通过后提交 `feat: expose desktop queue mode in local controls`。
+- [ ] 更新 README 的启用条件和异常处理。复跑本任务测试及 `pnpm run typecheck`、`pnpm run build:web`，通过后提交 `feat: expose desktop queue mode in local controls`。
 
 ### Task 5 · 双平台安装与实机验收
 
 **文件** `docs/verification/codex-desktop-shared-queue.md`。复用 `scripts/package.ts` 生成安装包。
 
-- [ ] 按仓库 Node 版本运行 `npm ci`、`npm test`、`npm run typecheck`。在 macOS arm64 和 Windows x64 分别运行 `npm run package`，记录产物 SHA-256。交叉构建可作为构建证据，实际 Windows 验收使用本机 Windows 安装包。
+- [ ] 按仓库 Node 版本运行 `pnpm install --frozen-lockfile`、`pnpm test`、`pnpm run typecheck`。在 macOS arm64 和 Windows x64 分别运行 `pnpm run package`，记录产物 SHA-256。交叉构建可作为构建证据，实际 Windows 验收使用本机 Windows 安装包。
 - [ ] 用隔离的 `SESSION_TO_BOT_HOME` 和测试机器人安装复验。保持桌面载入合成验收会话，通过 DWS 分别发单聊、测试群 @。预存验收词只出现在目标会话。读回原聊天及桌面原会话 ID、turn ID、写入进程和投递状态，核对每个来源都正确。
 - [ ] 验收桌面同文并发、渠道重投、桥接重启、桌面重新载入、回执丢失、解绑、停止桥接、托盘退出及回包中断。核对已提交的旧消息只有在确认撤回后才显示撤回，迟到回复和本机独立轮次不会发往钉钉。用现有 `direct` 绑定走一次旧包升级对照。
 - [ ] 分平台记录源码测试、安装包、真实收发、权限负例、待验证项。两平台均通过才可标记完整交付。提交验收记录 `docs: record shared Desktop queue acceptance`。

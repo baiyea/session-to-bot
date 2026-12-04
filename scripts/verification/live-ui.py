@@ -15,7 +15,7 @@ def check(data):
         row = page.locator(".entries .item")
         expect(row).to_have_count(1, timeout=25000)
         row.click()
-        page.get_by_role("button", name="详情", exact=True).hover()
+        page.get_by_role("button", name="会话详情", exact=True).hover()
         expect(page.locator("#session-info")).to_contain_text(data["original"])
         expect(page.locator("#session-info")).to_contain_text("桌面共享")
         page.keyboard.press("Escape")

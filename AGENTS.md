@@ -102,6 +102,8 @@ flowchart TD
 
 ## 开发与验证
 
+修改管理页原型或实现正式管理页需求时，先阅读[原型与开发清单规则](docs/design/AGENTS.md)，按规则更新对应的[每日清单](docs/design/Plan/)。
+
 在仓库根目录运行以下命令。
 
 ```sh
