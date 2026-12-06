@@ -7,6 +7,19 @@ import { joinNative, nativePath } from '../../lib/path.js';
 const exec = promisify(execFile);
 export type DesktopWriter = { executable: string; identity: string } | 'not_loaded' | 'unsupported';
 
+// Listing needs one verified process per image. Never reuse this check for a lock holder.
+export const listImages = String.raw`
+$verified = @{}
+foreach ($candidate in (Get-Process -Name codex -ErrorAction SilentlyContinue)) {
+    try {
+        if ($verified.ContainsKey($candidate.MainModule.FileName)) { continue }
+        $image = Inspect $candidate
+        $verified[$image.executable] = $image
+    } catch { }
+}
+if ($verified.Count -ne 1) { 'null' } else { $verified.Values | ConvertTo-Json -Compress }
+`;
+
 // Restart Manager returns both PID and creation time. Never stop or restart registered processes.
 // Keep the probe inline so the Windows SEA needs no extra files or PowerShell 7 installation.
 const probe = String.raw`
@@ -65,12 +78,13 @@ $package = [Writer]::Package($writer)
 if ($writer.ProcessName -ne 'codex' -or $package -notmatch '^OpenAI\.Codex_[^_]+_[^_]+_[^_]*_2p2nqsd0c76g0$') { throw 'Unknown Desktop package' }
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $child = Get-CimInstance Win32_Process -Filter "ProcessId=$($writer.Id)"
+if ($child.CommandLine -notmatch '\sapp-server(\s|$)') { throw 'Not an app server' }
 $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($child.ParentProcessId)"
 foreach ($row in @($child, $parent)) {
     if ((Invoke-CimMethod -InputObject $row -MethodName GetOwnerSid).Sid -ne $user) { throw 'Different user' }
 }
 $desktop = [Diagnostics.Process]::GetProcessById($parent.ProcessId)
-if ($desktop.ProcessName -notin 'ChatGPT','Codex' -or $child.CommandLine -notmatch '\sapp-server(\s|$)' -or
+if ($desktop.ProcessName -notin 'ChatGPT','Codex' -or
     [Writer]::Package($desktop) -ne $package -or $desktop.StartTime -gt $writer.StartTime -or
     $writer.HasExited -or $desktop.HasExited) { throw 'Desktop process changed' }
 @{
@@ -83,12 +97,7 @@ if ($env:STB_WRITER_LOCK) {
     if (!$writer) { 'null'; exit }
     Inspect $writer | ConvertTo-Json -Compress
 } else {
-    # Listing has no target lock. Multiple windows are fine if their verified images agree.
-    $images = @(Get-Process -Name codex -ErrorAction SilentlyContinue | ForEach-Object {
-        try { Inspect $_ } catch { }
-    } | Sort-Object -Property { $_.executable } -Unique)
-    if ($images.Count -ne 1) { 'null'; exit }
-    $images[0] | ConvertTo-Json -Compress
+    ${listImages}
 }
 `;
 
