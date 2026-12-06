@@ -5,6 +5,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import signal
+import stat
 import struct
 import subprocess as sp
 import sys
@@ -24,6 +25,8 @@ def check_files(files, launcher):
 def windows(path):
     with ZipFile(path) as z:
         assert z.testzip() is None
+        links = [i.filename for i in z.infolist() if stat.S_ISLNK(i.external_attr >> 16)]
+        assert not links, f"Windows ZIP contains symlinks: {links}"
         files = {i.filename: i.file_size for i in z.infolist() if not i.is_dir()}
         base = "SessionToBot/"
         version = json.loads(z.read(base + "app/package.json"))["version"]

@@ -132,6 +132,9 @@ try {
   const args = ['install', '--prod', '--frozen-lockfile', '--ignore-scripts']
   if (/\.[cm]?js$/.test(pnpm)) run(process.execPath, [pnpm, ...args], app)
   else run(pnpm, args, app)
+  // pnpm's unused CLI shims are symlinks on macOS. ditto archives the link,
+  // while NSIS embeds its target. Keep the runtime modules in both formats.
+  if (win) rmSync(join(app, 'node_modules', '.bin'), { recursive: true, force: true })
   for (const name of ['pnpm-lock.yaml', 'pnpm-workspace.yaml', 'node_modules/.modules.yaml',
     'node_modules/.pnpm', 'node_modules/.pnpm-workspace-state-v1.json']) {
     rmSync(join(app, name), { recursive: true, force: true })
