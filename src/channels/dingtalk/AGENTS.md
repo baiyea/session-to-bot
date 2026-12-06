@@ -46,7 +46,7 @@ SessionToBot 使用企业应用机器人。Node.js 通过钉钉 Stream 接收文
 
 ## 消息收发
 
-可选微信通道接入后，钉钉继续使用原 Stream 确认和发送逻辑。钉钉不刷新微信回复窗口，不参与待补发。历史的 `delivery_state` 保持空值。运行 `pnpm exec vitest run src/application/windowed-replies.test.ts` 核对升级前后的绑定、凭据和消息记录。
+可选微信通道接入后，钉钉继续使用原 Stream 确认和发送逻辑。钉钉不刷新微信回复窗口，不参与待补发。历史的 `delivery_state` 保持空值。运行 `pnpm exec vitest run src/application/windowed-replies.test.ts` 核对升级前后的绑定、凭据和消息记录。该升级测试使用构造的 v1 数据库。真实旧库副本升级、收发及备份恢复见 [Issue #26](https://github.com/baiyea/session-to-bot/issues/26)。
 
 1. **建立连接。** 请求 `POST https://api.dingtalk.com/v1.0/gateway/connections/open`，订阅 `CALLBACK /v1.0/im/bot/messages/get`。只连接钉钉子域的 `wss:` 地址，响应系统 ping，按 disconnect 指令关闭。首次连接成功后每 5 秒检查断线，避免并发重连。断开时取消在途连接，忽略旧连接的回调。
 2. **解析与入库。** 只接收 `msgtype=text` 且正文非空的有效事件。保留 `conversationId`、`senderStaffId`、`msgId` 和可选的 `robotCode`。runtime 核对连接来源，dispatcher 将消息交给 SQLite，按 `(robot_id, message_id)` 去重。

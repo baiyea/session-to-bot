@@ -42,7 +42,7 @@
 
 ## 连接与收发
 
-飞书与微信共用 [fragments](../../lib/fragments.ts) 的 3000 字节分段规则。飞书仍只记录已确认提交的分段，不参与微信待补发。历史的 `delivery_state` 保持空值。运行 `pnpm exec vitest run src/application/windowed-replies.test.ts src/channels/feishu` 核对旧库升级和原路回复。
+飞书与微信共用 [fragments](../../lib/fragments.ts) 的 3000 字节分段规则。飞书仍只记录已确认提交的分段，不参与微信待补发。历史的 `delivery_state` 保持空值。运行 `pnpm exec vitest run src/application/windowed-replies.test.ts src/channels/feishu` 核对旧库升级和原路回复。该升级测试使用构造的 v1 数据库。真实旧库副本升级、收发及备份恢复见 [Issue #26](https://github.com/baiyea/session-to-bot/issues/26)。
 
 1. **连接和身份。** HTTP 请求固定发往 `https://open.feishu.cn`，拒绝重定向。通过 `/open-apis/auth/v3/tenant_access_token/internal` 获取令牌，缓存到到期前 60 秒。通过 `/open-apis/bot/v3/info` 读取名称和机器人 `open_id`。待确认名称可重试，自定义名称保留。缺少有效机器人 ID 时拒绝群消息。
 2. **连接状态。** 向 `/callback/ws/endpoint` 请求网关，只接受飞书子域的安全 WebSocket 地址。首次连接最长 20 秒，收到 `onReady` 才标为在线。重连成功后唤醒待办，永久失败时移除失效连接并标记错误。重试不打断已在线的机器人。关闭后拒绝旧连接的迟到事件。
