@@ -1,6 +1,6 @@
 import type { MenuItem } from '@trayjs/trayjs'
 
-import type { BridgeState } from '../core/contracts.js'
+import type { BridgeState } from '../core/models.js'
 
 export function trayMenu(state: BridgeState): MenuItem[] {
   const label = { stopped: '已停止', running: '运行中', starting: '正在启动', stopping: '正在停止', error: '异常' }[state]

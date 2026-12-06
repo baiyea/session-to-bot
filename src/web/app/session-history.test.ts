@@ -1,9 +1,10 @@
+import {ROBOT_MESSAGE_RETENTION_MS} from '../../lib/identity'
 import { expect, it } from 'vitest';
 import {
-  ROBOT_MESSAGE_RETENTION_MS,
+
   type RobotMessage,
   type SessionWorkspace,
-} from '../../core/contracts';
+} from '../../core/models';
 import { applyLatest, applyOlder, type DetailView } from './session-history';
 
 const now = Date.now();

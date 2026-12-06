@@ -85,8 +85,8 @@ async function main(args) {
   const send = args.length === 1 && args[0] === '--send'
   const verify = args.length === 2 && args[0] === '--verify' && /^[0-9a-f-]{36}$/.test(args[1])
   assert(send || verify || !args.length, 'Usage: live.mjs [--send | --verify RUN_ID]')
-  const { requestControl } = await import('../../dist/core/control-client.js')
-  const { controlPaths } = await import('../../dist/core/control-protocol.js')
+  const { requestControl } = await import('../../dist/infrastructure/ipc/control-client.js')
+  const { controlPaths } = await import('../../dist/infrastructure/ipc/control-protocol.js')
   async function control(command, params = {}) {
     const result = await requestControl({ command, ...params })
     if (!result.ok) throw Object.assign(Error(command + ': ' + result.code), { code: result.code })

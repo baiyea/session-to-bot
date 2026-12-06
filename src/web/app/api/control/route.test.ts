@@ -1,9 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { POST } from './route'
-import { requestControl } from '../../../../core/control-client'
+import { requestControl } from '../../../../infrastructure/ipc/control-client'
 
 vi.mock('../../../admin-session', () => ({ currentAdminAuth: () => ({ authorize: () => 200 }) }))
-vi.mock('../../../../core/control-client', () => ({ requestControl: vi.fn(async () => ({ ok: true })) }))
+vi.mock('../../../../infrastructure/ipc/control-client', () => ({ requestControl: vi.fn(async () => ({ ok: true })) }))
 
 const key = { agent: 'codex', sessionId: 'original' }
 const post = (command: unknown) => POST(new Request('http://127.0.0.1/api/control', {

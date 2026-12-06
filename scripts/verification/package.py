@@ -88,11 +88,11 @@ def mac(bundle):
         print("App and CLI version", version)
         # An empty profile can launch the daemon but cannot start a bridge.
         shutdown = tmp / "shutdown.mjs"
-        shutdown.write_text("import {requestControl} from './dist/core/control-client.js';"
+        shutdown.write_text("import {requestControl} from './dist/infrastructure/ipc/control-client.js';"
                             "if (!(await requestControl({command:'shutdown'})).ok) process.exitCode = 1")
         try:
             start = sp.run([cli, "start"], env=env, capture_output=True, text=True)
-            assert start.returncode == 1 and "添加钉钉机器人" in start.stderr
+            assert start.returncode == 1 and "添加机器人" in start.stderr
         finally:
             sp.run([tmp / "node", shutdown], env=env, check=True)
         (tmp / "docs").symlink_to(Path("docs").resolve())

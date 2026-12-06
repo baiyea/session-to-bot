@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { controlPaths } from '../dist/core/control-protocol.js'
-import { openStore } from '../dist/core/store.js'
+import { controlPaths } from '../dist/infrastructure/ipc/control-protocol.js'
+import { openStore } from '../dist/infrastructure/sqlite/store.js'
 
 const id = process.argv[2]
 const path = join(controlPaths().directory, 'bridge.sqlite')

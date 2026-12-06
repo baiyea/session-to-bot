@@ -40,3 +40,6 @@ export const writeFileSync: (
 export const linkSync: (source: NativePath, target: NativePath) => void = fs.linkSync;
 export const unlinkSync: (path: NativePath) => void = fs.unlinkSync;
 export const rmSync: (path: NativePath, options: fs.RmOptions) => void = fs.rmSync;
+
+export const readdir = (path: NativePath) => io.readdir(path, { withFileTypes: true });
+export const stat = (path: NativePath) => io.stat(path);

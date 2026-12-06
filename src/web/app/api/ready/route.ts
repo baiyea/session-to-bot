@@ -1,5 +1,5 @@
-import { sign } from '../../../../core/web-auth.ts'
-import { noncePattern } from '../../../../core/control-protocol.ts'
+import { sign } from '../../../../infrastructure/web/web-auth.ts'
+import { noncePattern } from '../../../../infrastructure/ipc/control-protocol.ts'
 
 export const dynamic = 'force-dynamic'
 

@@ -2,11 +2,11 @@ import parser from '@typescript-eslint/parser'
 
 const boundary = [
   'src/agents/codex/windows-desktop.ts',
-  'src/agents/codex/agent.ts', 'src/agents/codex/desktop-readiness.ts',
-  'src/core/control-protocol.ts', 'src/core/control.ts', 'src/core/web-server.ts', 'src/lib/fs.ts',
+  'src/agents/claude/agent.ts', 'src/agents/codex/agent.ts', 'src/agents/codex/desktop-readiness.ts',
+  'src/infrastructure/ipc/control-protocol.ts', 'src/infrastructure/ipc/control.ts', 'src/infrastructure/web/web-server.ts', 'src/lib/fs.ts',
 ]
 const pathAdapters = [
-  'src/lib/path.ts', 'src/lib/path-rules.ts', 'src/core/control-protocol.ts',
+  'src/lib/path.ts', 'src/lib/path-rules.ts', 'src/infrastructure/ipc/control-protocol.ts',
   'src/tray/browser.ts', 'src/tray/launch.cts',
 ]
 

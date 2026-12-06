@@ -1,0 +1,136 @@
+import type {
+  AgentAdapter,
+  SessionRef,
+  SessionKey,
+  SessionBinding,
+  ChannelAdapter,
+  InboundMessage,
+  ProvisioningPollDiagnostic,
+  RobotMessageCursor,
+  RobotMessagePage,
+  BridgeStatus,
+  RobotMessage,
+  LegacyChatBinding,
+} from './models.js';
+export type Payload = Record<string, unknown>;
+export type Outcome = {
+  status:
+    | 'completed'
+    | 'failed'
+    | 'busy'
+    | 'uncertain'
+    | 'approval_required'
+    | 'unsupported'
+    | 'not_loaded'
+    | 'withdrawn';
+  text: string;
+};
+export type Task = { attemptId: string; session: SessionRef; text: string; checkpoint: Payload };
+export type Context = {
+  signal: AbortSignal;
+  isCurrent(): boolean;
+  saveCheckpoint(value: Payload): void;
+};
+export interface AgentPort extends AgentAdapter {
+  id: string;
+  name: string;
+  mode: string;
+  inspect?(session: SessionRef, signal: AbortSignal): Promise<string>;
+  prepare(attemptId: string): Payload;
+  start(task: Task, context: Context): Promise<Outcome>;
+  recover?(task: Task, context: Context): Promise<Outcome>;
+  cancel?(task: Task): Promise<boolean>;
+}
+export type Robot = { id: string; name: string; channelId: string };
+export type RobotReceipt = Payload;
+export type DeviceTicket = {
+  verificationUrl: string;
+  expiresAt: number;
+  deviceCode: string;
+  intervalMs: number;
+};
+export type ReportProvisioningPoll = (diagnostic: ProvisioningPollDiagnostic) => void;
+export interface ProvisioningProvider {
+  begin(signal: AbortSignal): Promise<DeviceTicket>;
+  waitForRobot(
+    ticket: DeviceTicket,
+    signal: AbortSignal,
+    report?: ReportProvisioningPoll,
+  ): Promise<Payload>;
+}
+export interface ChannelPort {
+  id: string;
+  name: string;
+  pendingName: string;
+  needsName(name: string): boolean;
+  validate(fields: Payload): Payload;
+  account(secret: Payload): string;
+  publicId(secret: Payload): string;
+  lookup?(secret: Payload, signal: AbortSignal): Promise<string | undefined>;
+  provisioner?: ProvisioningProvider;
+  connection(
+    robotId: string,
+    secret: Payload,
+    onConnected?: () => void,
+  ): ChannelAdapter & { readonly connected: boolean };
+}
+export interface CredentialVault {
+  get(id: string): Promise<Payload | null>;
+  set(id: string, secret: Payload): Promise<void>;
+  delete(id: string): Promise<void>;
+}
+export type Delivery = {
+  id: number;
+  message: InboundMessage;
+  binding: SessionBinding;
+  status: string;
+  attemptId: string;
+  checkpoint: Payload;
+  result: Outcome;
+};
+export interface DeliveryRepository {
+  accept(message: InboundMessage): void;
+  pendingSessions(): string[];
+  pendingFor(key: string): Delivery | undefined;
+  beginExecution(id: number, attemptId: string, checkpoint: Payload): boolean;
+  checkpoint(id: number, attemptId: string, value: Payload): void;
+  saveResult(id: number, result: Outcome): boolean;
+  beginReply(id: number): boolean;
+  requestCancellations(robotId?: string): void;
+  finish(id: number, status: string): void;
+  recordSent(
+    id: number,
+    part: number,
+    text: string,
+    at: number,
+    origin?: RobotMessage['origin'],
+  ): void;
+  isCurrentBinding(binding: SessionBinding | LegacyChatBinding): boolean;
+}
+export interface Repository extends DeliveryRepository {
+  listRobots(): Robot[];
+  robotAccount(id: string): unknown;
+  robotByAccount(account: string, channelId: string): Robot | undefined;
+  addRobot(robot: Robot, account: string, secret?: Payload): void;
+  updateRobot(robot: Robot, account: string, secret?: Payload): void;
+  provisionRobot(
+    robot: Robot,
+    account: string,
+    session: SessionRef,
+    mode: string,
+    secret?: Payload,
+  ): SessionBinding;
+  listChats(): unknown;
+  listSessionBindings(agent?: string): SessionBinding[];
+  getSessionBinding(key: SessionKey): SessionBinding | undefined;
+  getRobotBinding(id: string): SessionBinding | undefined;
+  bindSession(id: string, session: SessionRef, mode: string): SessionBinding;
+  unbindSession(id: string, bindingId?: string): boolean;
+  listRobotMessages(id: string, before?: RobotMessageCursor): RobotMessagePage;
+  lastDelivery(): BridgeStatus['lastDelivery'];
+  pendingRegistrationId(key: SessionKey): string | undefined;
+  releaseRegistration(id: string): void;
+  registrationCwd(id: string): string | undefined;
+  setRegistrationCwd(id: string, cwd: string): void;
+  reserveRegistration(key: SessionKey, channelId: string, newOnly: boolean): string;
+}

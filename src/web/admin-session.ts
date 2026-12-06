@@ -1,7 +1,7 @@
-import { bootstrapLifetime, issueToken, sessionLifetime, sign, tokenExpires } from '../core/web-auth.ts'
-import { validProof } from '../core/control-protocol.ts'
+import { bootstrapLifetime, issueToken, sessionLifetime, sign, tokenExpires } from '../infrastructure/web/web-auth.ts'
+import { validProof } from '../infrastructure/ipc/control-protocol.ts'
 
-export { issueBootstrap } from '../core/web-auth.ts'
+export { issueBootstrap } from '../infrastructure/web/web-auth.ts'
 
 export function createAdminAuth(secret: string, origin: string) {
   const used = new Map<string, number>()

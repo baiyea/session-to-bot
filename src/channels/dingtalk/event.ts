@@ -1,4 +1,4 @@
-import type { InboundMessage } from '../../core/contracts.js'
+import type { InboundMessage } from '../../core/models.js'
 
 export function parseRobotText(robotId: string, payload: string): InboundMessage | undefined {
   let event: unknown

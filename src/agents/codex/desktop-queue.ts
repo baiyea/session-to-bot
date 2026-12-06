@@ -3,8 +3,8 @@ import type {
   QueueObservation,
   QueueRef,
   QueueSubmission,
-  SessionRef,
-} from '../../core/contracts.js';
+} from './contracts.js';
+import type {SessionRef} from '../../core/models.js';
 import { CodexRpcResponseError, openAppServer, type Rpc } from './app-server.js';
 import { desktopWriter } from './desktop-readiness.js';
 import { initializeCodex } from './agent.js';

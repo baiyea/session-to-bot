@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import type { BridgeStatus } from '../../core/contracts.ts';
+import type { BridgeStatus } from '../../core/models.ts';
 import { Icon } from './icons';
 
 export const agentLabels = {
@@ -8,7 +8,18 @@ export const agentLabels = {
   unavailable: '暂不可用',
   unknown: '状态未知',
 };
-export const modeLabels = { 'desktop-queue': '桌面共享' };
+export const modeLabels: Record<string, string> = {
+  'desktop-queue': '桌面共享',
+  'claude-resume': 'CLI 原会话续接',
+};
+export const agentName = (agent: string) =>
+  agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : agent;
+export const permissions = (agent: string) =>
+  agent === 'claude'
+    ? '钉钉可用范围内的成员将共享 Claude Code 原会话。仅按本机已授权规则执行，需要额外授权的操作须在本机处理。请先退出占用该会话的终端。'
+    : agent === 'codex'
+      ? '钉钉可用范围内的成员将共享原会话，任务按 Desktop 当前权限执行，包括完全访问。'
+      : '钉钉可用范围内的成员将共享原会话，请核对 Agent 权限。';
 const connectionLabels = {
   connected: '已连接',
   disconnected: '正在重连',

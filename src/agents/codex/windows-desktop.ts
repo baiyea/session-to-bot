@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { promisify } from 'node:util';
-import type { SessionRef } from '../../core/contracts.js';
+import type { SessionRef } from '../../core/models.js';
 import { joinNative, nativePath } from '../../lib/path.js';
 
 const exec = promisify(execFile);

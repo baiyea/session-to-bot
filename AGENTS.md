@@ -1,6 +1,6 @@
 # Session to Bot 开发者指南
 
-Session to Bot 在本机桥接钉钉与 Codex。机器人与已有的 Codex 会话一对一绑定。后台将任务提交到 Desktop 原会话队列，再把回复发回消息来源。安装和绑定步骤见 [README.md](README.md)。
+Session to Bot 在本机桥接钉钉与 Codex 或 Claude Code。机器人与已有会话一对一绑定。后台按绑定调用 Agent，再把回复发回消息来源。安装和绑定步骤见 [README.md](README.md)。
 
 ## 技术栈
 
@@ -17,12 +17,15 @@ Session to Bot 在本机桥接钉钉与 Codex。机器人与已有的 Codex 会�
 
 | 目录 | 职责及入口 |
 | --- | --- |
-| [src/core](src/core) | `main.ts` 装配后台，`runtime.ts` 处理管理命令和渠道生命周期，`bridge.ts` 调度消息，`store.ts` 管理 SQLite。共享契约在 `contracts.ts`，控制协议在 `control-protocol.ts`。 |
+| [src/core](src/core) | 只声明模型、接口和命令类型。 |
+| [src/application](src/application) | runtime 管理绑定和接入，dispatcher 按 Agent 和会话 ID 串行执行任务。 |
+| [src/bootstrap](src/bootstrap) | daemon 启动后台，registry 静态装配适配器。 |
+| [src/infrastructure](src/infrastructure) | SQLite 事务与迁移、凭据加密、本机 IPC、管理页进程。 |
 | [src/channels](src/channels) | `dingtalk/stream.ts` 建立 Stream 连接，`event.ts` 将钉钉事件转为通用消息，`channel.ts` 管理确认、重连和回复。渠道通过 `ChannelAdapter` 接入后台。 |
 | [src/agents](src/agents) | agent.ts 列出会话，desktop-readiness.ts 和 windows-desktop.ts 定位持锁进程，desktop-queue.ts 通过 app-server.ts 提交队列并查回同轮结果。 |
 | [src/tray](src/tray) | `launch.cts` 是打包入口，`main.ts` 处理托盘事件，`menu.ts` 生成状态菜单，`browser.ts` 调用系统默认浏览器。 |
 | [src/cli](src/cli) | `main.ts` 提供桥接控制、绑定管理、桌面共享状态查询。CLI、托盘与 Next.js 服务端共用 `requestControl`。 |
-| [src/web](src/web) | `app/page.tsx` 是管理界面，`app/api` 负责引导登录、就绪检查和转发管理命令，`admin-session.ts` 管理浏览器会话和 CSRF。后台的 `core/web-server.ts` 管理 Web 子进程。 |
+| [src/web](src/web) | `app/page.tsx` 是管理界面，`app/api` 负责引导登录、就绪检查和转发管理命令，`admin-session.ts` 管理浏览器会话和 CSRF。后台的 `infrastructure/web/web-server.ts` 管理 Web 子进程。 |
 | [scripts](scripts) 和 [docs](docs) | `scripts/package.ts` 组装 macOS DMG 和 Windows x64 ZIP。`docs` 保存设计、实施计划与实机验收记录。 |
 
 ## 架构图
@@ -33,7 +36,7 @@ flowchart TD
     CLI["session-to-bot CLI"]
     Browser["默认浏览器"]
     Web["Next.js 管理服务"]
-    Core["Node.js 后台 · runtime / bridge"]
+    Core["Node.js 后台 · application / dispatcher"]
     DB[("SQLite")]
     Channel["钉钉渠道适配器"]
     DingTalk["钉钉单聊 / 群聊"]
@@ -51,6 +54,7 @@ flowchart TD
     Core <--> DB
     Core <--> Channel
     Channel <-->|"Stream 入站 / HTTP 回包"| DingTalk
+    Core <--> Claude["Claude Code CLI · 原目录续接"]
     Core <--> Agent
     Agent <-->|"stdio JSON-RPC"| Codex
     Codex -->|"desktop-queue · 原会话队列"| Desktop
@@ -69,7 +73,7 @@ Next.js 提供浏览器访问的 HTTP 接口。`POST /api/control` 校验管理�
 | 机器人与桥接状态 | SQLite 的 `robots`、后台运行状态和钉钉 Stream 连接状态 |
 | 机器人消息 | 按当前绑定查询 SQLite 的 `robot_messages`，保留 90 天。仅展示桥接收到的输入和已提交给钉钉的回复分段，Desktop 手动聊天另存于 Codex。 |
 
-### 桌面共享
+### Codex 桌面共享
 
 两个平台都只使用原会话队列。会话必须由运行中的官方 Desktop 后台加载并持锁。Windows 按锁文件定位进程并核对包身份，macOS 核对进程路径与签名。入队前复核持锁者和绑定。后台不调用 thread/resume、turn/start 或 thread/fork。发送人范围由钉钉管理，任务继承 Desktop 当前权限。
 
@@ -87,7 +91,9 @@ flowchart TD
     Ready -->|"离线"| Wait["等待连接恢复"]
     Wait --> Queue
     Ready -->|"绑定已变更"| Superseded["记录绑定已变更"]
-    Ready -->|"是"| Check{"桌面共享就绪？"}
+    Ready -->|"Claude Code"| Resume["核对原目录、占用和返回 ID"]
+    Resume --> Current
+    Ready -->|"Codex"| Check{"桌面共享就绪？"}
     Check -->|"是"| Shared["提交原会话队列，按关联 ID 查回轮次并复核共享状态"]
     Check -->|"否"| Error["生成状态提示"]
     Shared --> Current{"回包前绑定仍有效？"}
@@ -98,7 +104,7 @@ flowchart TD
 
 单聊和群聊沿用机器人在钉钉侧的可用范围。SQLite 按机器人和钉钉消息 ID 去重，在 `deliveries` 中跟踪任务。Stream 确认表示事件已接收。回复按原消息的回包地址分段发送，每段经钉钉 API 确认提交后才记入消息历史。
 
-后台重启后可继续处理未过期的待执行任务。执行中的任务（`running`）和正在回包的共享任务（`shared_sending`）标为 `uncertain`。对于已提交、仍在等待结果的共享任务，后台按保存在 SQLite 中的 `clientUserMessageId` 查回对应轮次。 [桌面共享流程](docs/superpowers/specs/2026-11-25-codex-desktop-shared-queue-design.md)
+后台重启后可继续处理未过期的待办。执行前保存尝试 ID 和检查点。Codex 按原关联 ID 查回，Claude 中断后标记结果未知。已存结果只回包，发送中断不重发。升级先备份数据库和密钥，参阅[迁移计划](docs/superpowers/plans/2026-12-05-channel-agent-decoupling.md)。
 
 ## 开发与验证
 
@@ -108,6 +114,7 @@ flowchart TD
 
 ```sh
 pnpm install --frozen-lockfile
+pnpm run check:boundaries
 pnpm test
 pnpm run typecheck
 pnpm run build:node

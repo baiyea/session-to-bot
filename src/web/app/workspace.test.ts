@@ -2,7 +2,7 @@ import { RobotDetail, RobotList } from './robot-workspace';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import type { WorkspaceSession } from '../../core/contracts';
+import type { WorkspaceSession } from '../../core/models';
 import { SessionList } from './session-list';
 
 const noop = () => {};

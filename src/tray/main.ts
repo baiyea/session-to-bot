@@ -1,9 +1,9 @@
 import { fileURLToPath } from 'node:url'
 import { Tray } from '@trayjs/trayjs'
 import { openAdminBrowser } from './browser.js'
-import { requestControl } from '../core/control-client.js'
-import { ensureDaemon } from '../core/daemon-client.js'
-import type { BridgeStatus } from '../core/contracts.js'
+import { requestControl } from '../infrastructure/ipc/control-client.js'
+import { ensureDaemon } from '../infrastructure/ipc/daemon-client.js'
+import type { BridgeStatus } from '../core/models.js'
 import { trayMenu } from './menu.js'
 
 let quitting = false

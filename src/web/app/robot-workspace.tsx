@@ -1,5 +1,6 @@
-import type { BridgeStatus, SessionBinding, WorkspaceSession } from '../../core/contracts.ts';
-import { agentLabels, DirectoryRow, RobotConnection } from './workspace-ui';
+import claudeIcon from './claude.png';
+import type { BridgeStatus, SessionBinding, WorkspaceSession } from '../../core/models.ts';
+import { agentName, agentLabels, DirectoryRow, RobotConnection } from './workspace-ui';
 import { sessionTitle } from './session-list';
 import { Icon } from './icons';
 import dingTalkIcon from './robot-dingtalk.png';
@@ -25,7 +26,7 @@ export function RobotList({
   query: string;
   robotId: string;
   byRobot: Map<string, SessionBinding>;
-  title(id: string): string;
+  title(id: string, agent: string): string;
   edit(): void;
   select(id: string): void;
 }) {
@@ -54,7 +55,7 @@ export function RobotList({
               name={item.name}
               duplicate={repeatedNames.has(item.name)}
               current={item.id === robotId}
-              boundTo={link && title(link.session.sessionId)}
+              boundTo={link && title(link.session.sessionId, link.session.agent)}
               select={select}
             />
           );
@@ -134,16 +135,19 @@ export function RobotDetail({
             <small>{binding ? '已绑定' : '未绑定'}</small>
           </div>
           <div className="endpoint">
-            <img src={codexIcon.src} alt="" />
+            <img
+              src={binding?.session.agent === 'claude' ? claudeIcon.src : codexIcon.src}
+              alt=""
+            />
             <div>
               <strong>{session ? sessionTitle(session) : (boundId ?? '暂无会话')}</strong>
-              <small>Codex 会话</small>
+              <small>{agentName(binding?.session.agent ?? 'codex')} 会话</small>
             </div>
           </div>
         </div>
         {binding && boundId ? (
           <dl>
-            <dt>Codex 会话状态</dt>
+            <dt>{agentName(binding?.session.agent ?? 'codex')} 会话状态</dt>
             <dd>{agentLabels[session?.availability ?? 'unknown']}</dd>
             <dt>项目目录</dt>
             <dd>
@@ -155,7 +159,7 @@ export function RobotDetail({
             </dd>
           </dl>
         ) : (
-          <p className="empty">请在左栏打开 Codex，从中栏选中会话后绑定机器人。</p>
+          <p className="empty">请在左栏打开 Codex 或 Claude Code，从中栏选中会话后绑定机器人。</p>
         )}
       </section>
     </>

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { CommanderError, Command } from 'commander';
+import { CommanderError, Command, Option } from 'commander';
 import { version } from '../version.js';
-import { requestControl } from '../core/control-client.js';
-import { ensureDaemon } from '../core/daemon-client.js';
-import type { ControlRequest, ControlResponse } from '../core/control-protocol.js';
-import type { BridgeStatus, SessionBinding } from '../core/contracts.js';
+import { requestControl } from '../infrastructure/ipc/control-client.js';
+import { ensureDaemon } from '../infrastructure/ipc/daemon-client.js';
+import type { ControlRequest, ControlResponse } from '../infrastructure/ipc/control-protocol.js';
+import type { BridgeStatus, SessionBinding } from '../core/models.js';
 
 type CliOptions = {
   request?: (request: ControlRequest) => Promise<ControlResponse>;
@@ -18,7 +18,7 @@ export function createProgram({
   write = console.log,
 }: CliOptions = {}) {
   const program = new Command('session-to-bot');
-  program.description('本机钉钉与 Codex 会话桥接').version(version).exitOverride();
+  program.description('本机钉钉与 Codex / Claude Code 会话桥接').version(version).exitOverride();
 
   async function result(response: ControlResponse, json = false) {
     if (!response.ok) throw new Error(response.message);
@@ -64,16 +64,17 @@ export function createProgram({
     });
   program
     .command('bind')
-    .description('绑定机器人与 Codex 会话')
+    .description('绑定机器人与 Codex / Claude Code 会话')
     .requiredOption('--robot <id>')
     .requiredOption('--session <id>')
+    .addOption(new Option('--agent <name>').choices(['codex', 'claude']).default('codex'))
     .action(async options => {
       await result(
         await request({
           command: 'bind',
           binding: {
             robotId: options.robot,
-            session: { agent: 'codex', sessionId: options.session },
+            session: { agent: options.agent, sessionId: options.session },
           },
         }),
       );
@@ -87,7 +88,7 @@ export function createProgram({
     });
   program
     .command('execution-mode')
-    .description('查看桌面共享状态')
+    .description('查看会话执行状态')
     .requiredOption('--robot <id>')
     .action(async ({ robot }) => {
       const response = await request({ command: 'listBindings' });

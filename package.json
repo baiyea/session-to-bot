@@ -20,6 +20,7 @@
     "test": "vitest run",
     "test:e2e": "pnpm test && pnpm run typecheck && pnpm run build:node && pnpm run build:web && python3 scripts/verification/desktop.py",
     "test:e2e:live": "node scripts/verification/live.mjs",
+    "check:boundaries": "node scripts/verification/dependencies.mjs",
     "lint": "eslint --no-inline-config src",
     "format": "prettier --write",
     "format:check": "prettier --check",

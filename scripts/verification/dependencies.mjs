@@ -1,0 +1,70 @@
+import ts from 'typescript';
+import { readdirSync, readFileSync } from 'node:fs';
+import { posix as path } from 'node:path';
+const violations = [];
+for (const name of readdirSync('src', { recursive: true })) {
+  const file = name.replaceAll('\\', '/');
+  if (!file.endsWith('.ts') || file.endsWith('.test.ts')) continue;
+  const group = file.split('/')[0];
+  if (!['core', 'application', 'channels', 'agents', 'lib'].includes(group)) continue;
+  const tree = ts.createSourceFile(
+    file,
+    readFileSync('src/' + file, 'utf8'),
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  if (
+    group === 'core' &&
+    tree.statements.some(
+      n =>
+        !(
+          ts.isInterfaceDeclaration(n) ||
+          ts.isTypeAliasDeclaration(n) ||
+          (ts.isImportDeclaration(n) && n.importClause?.isTypeOnly) ||
+          (ts.isExportDeclaration(n) && n.isTypeOnly)
+        ),
+    )
+  )
+    violations.push(file + ' contains runtime statements');
+  function visit(n) {
+    let target = n.moduleSpecifier;
+    if (
+      ts.isCallExpression(n) &&
+      (n.expression.kind === ts.SyntaxKind.ImportKeyword || n.expression.getText() === 'require')
+    )
+      target = n.arguments[0];
+    if (ts.isImportTypeNode(n)) target = n.argument.literal;
+    if (target) {
+      const id = target.text ?? '?';
+      const resolved = path.join(path.dirname(file), id);
+      const permitted = id.startsWith('.')
+        ? resolved.startsWith('core/') ||
+          (group !== 'core' &&
+            (resolved === 'version.js' ||
+              resolved.startsWith('lib/') ||
+              resolved.startsWith(
+                file
+                  .split('/')
+                  .slice(0, ['agents', 'channels'].includes(group) ? 2 : 1)
+                  .join('/') + '/',
+              )))
+        : group !== 'core' &&
+          id !== '?' &&
+          (group !== 'application' ||
+            ['node:crypto', 'node:timers/promises', 'qrcode'].includes(id));
+      if (!permitted) violations.push(file + ' -> ' + id);
+    }
+    if (
+      ['application', 'core'].includes(group) &&
+      ts.isStringLiteralLike(n) &&
+      /codex|claude|dingtalk|desktop-queue|钉钉|feishu/i.test(n.text)
+    )
+      violations.push(file + ' platform literal');
+    ts.forEachChild(n, visit);
+  }
+  visit(tree);
+}
+if (violations.length) {
+  console.error([...new Set(violations)].join('\n'));
+  process.exitCode = 1;
+} else console.log('Dependency boundaries OK');

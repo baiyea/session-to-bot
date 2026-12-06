@@ -57,3 +57,6 @@ export function nativeChildParts(root: NativePath, path: NativePath) {
   if (!isNativeSubPath(root, path)) throw new TypeError('路径不在目录内');
   return native.relative(root, path).split(native.sep);
 }
+
+export const pathDelimiter = native.delimiter;
+export const isAbsoluteNative = (value: string) => qualified(native, value);

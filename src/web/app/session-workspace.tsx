@@ -1,4 +1,5 @@
 'use client';
+import claudeIcon from './claude.png';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { applyLatest, applyOlder, type DetailView } from './session-history';
@@ -7,11 +8,11 @@ import type {
   SessionWorkspace as WorkspaceDetail,
   WorkspaceHistory,
   WorkspaceSession,
-} from '../../core/contracts.ts';
-import type { ControlRequest } from '../../core/control-protocol.ts';
+} from '../../core/models.ts';
+import type { ControlRequest } from '../../infrastructure/ipc/control-protocol.ts';
 
 import { Icon } from './icons';
-import { RobotConnection, agentLabels, modeLabels } from './workspace-ui';
+import { permissions, agentName, RobotConnection, agentLabels, modeLabels } from './workspace-ui';
 import { sessionTitle } from './session-list';
 import codexIcon from './robot-codex.png';
 import dingTalkIcon from './robot-dingtalk.png';
@@ -29,7 +30,7 @@ type Props = {
 
 const sourceLabels = { desktop: '桌面端', cli: 'Codex CLI', unknown: '来源未确认' } as const;
 
-const desktopLabels = {
+const desktopLabels: Record<string, string> = {
   ready: '就绪',
   busy: '会话忙碌',
   not_loaded: '请在桌面打开会话',
@@ -211,7 +212,9 @@ export default function SessionDetail({
           >
             <dl>
               <dt>会话来源</dt>
-              <dd>{sourceLabels[session.source ?? 'unknown']}</dd>
+              <dd>
+                {agent === 'claude' ? 'Claude Code CLI' : sourceLabels[session.source ?? 'unknown']}
+              </dd>
               <dt>会话 ID</dt>
               <dd>
                 <code>{sessionId}</code>
@@ -243,15 +246,15 @@ export default function SessionDetail({
             </dl>
             {detail && binding && (
               <section className="session-setup" aria-labelledby="execution-mode-title">
-                <h3 id="execution-mode-title">桌面共享</h3>
+                <h3 id="execution-mode-title">
+                  {modeLabels[binding.executionMode] ?? binding.executionMode}
+                </h3>
                 <p className="muted" role="status">
-                  {detail.desktopReadiness
-                    ? desktopLabels[detail.desktopReadiness]
-                    : '正在检查桌面会话…'}
+                  {detail.readiness
+                    ? desktopLabels[detail.readiness]
+                    : agentLabels[detail.agentStatus]}
                 </p>
-                <p>
-                  钉钉可用范围内的成员共享原会话历史，任务按 Desktop 当前权限执行，包括完全访问。
-                </p>
+                <p>{permissions(agent)}</p>
               </section>
             )}
           </section>
@@ -356,7 +359,12 @@ export default function SessionDetail({
               >
                 <ol className="session-messages">
                   {[...history.items].reverse().map(message => (
-                    <Message key={message.id} message={message} robotName={binding.robotName} />
+                    <Message
+                      platform={agent}
+                      key={message.id}
+                      message={message}
+                      robotName={binding.robotName}
+                    />
                   ))}
                 </ol>
               </div>
@@ -368,7 +376,15 @@ export default function SessionDetail({
   );
 }
 
-function Message({ message, robotName }: { message: RobotMessage; robotName: string }) {
+function Message({
+  platform,
+  message,
+  robotName,
+}: {
+  platform: string;
+  message: RobotMessage;
+  robotName: string;
+}) {
   const time = (
     <time dateTime={new Date(message.occurredAt).toISOString()}>
       {date.format(message.occurredAt)}
@@ -391,11 +407,14 @@ function Message({ message, robotName }: { message: RobotMessage; robotName: str
   const agent = message.origin === 'agent';
   return (
     <li className="outgoing">
-      <img src={agent ? codexIcon.src : dingTalkIcon.src} alt="" />
+      <img
+        src={agent ? (platform === 'claude' ? claudeIcon.src : codexIcon.src) : dingTalkIcon.src}
+        alt=""
+      />
       <div>
         <div className="message-meta">
           <strong>
-            {agent ? 'Codex' : message.origin === 'system' ? '系统提示' : '机器人发出'}
+            {agent ? agentName(platform) : message.origin === 'system' ? '系统提示' : '机器人发出'}
           </strong>
           <small>
             经{robotName}回复{message.chatName}

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 import { isPosixSubPath, joinNative, nativePath, posixPath } from '../../lib/path.js';
-import type { SessionRef } from '../../core/contracts.js';
+import type { SessionRef } from '../../core/models.js';
 import { windowsDesktopWriter, type DesktopWriter } from './windows-desktop.js';
 
 const exec = promisify(execFile);

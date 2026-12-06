@@ -1,4 +1,5 @@
-import { ROBOT_MESSAGE_RETENTION_MS, type RobotMessage, type SessionWorkspace as WorkspaceDetail, type WorkspaceHistory } from '../../core/contracts.ts'
+import { ROBOT_MESSAGE_RETENTION_MS } from "../../lib/identity.ts"
+import { type RobotMessage, type SessionWorkspace as WorkspaceDetail, type WorkspaceHistory } from '../../core/models.ts'
 
 function mergeMessages(...pages: RobotMessage[][]) {
   const cutoff = Date.now() - ROBOT_MESSAGE_RETENTION_MS

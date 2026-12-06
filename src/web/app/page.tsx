@@ -9,13 +9,13 @@ import type {
   SessionBinding,
   SessionSummary,
   WorkspaceSessions,
-} from '../../core/contracts.ts';
-import type { ControlRequest, RobotInput } from '../../core/control-protocol.ts';
+} from '../../core/models.ts';
+import type { ControlRequest, RobotInput } from '../../infrastructure/ipc/control-protocol.ts';
 import codexIcon from './robot-codex.png';
 import { RobotDetail, RobotList } from './robot-workspace';
 import SessionDetail from './session-workspace';
 import { SessionList, sessionTitle } from './session-list';
-import { duplicates, Modal, Search } from './workspace-ui';
+import { permissions, duplicates, Modal, Search } from './workspace-ui';
 import { Icon } from './icons';
 import claudeIcon from './claude.png';
 import './robot-management.css';
@@ -62,7 +62,8 @@ function signIn() {
   })());
 }
 
-type Tab = 'robots' | 'codex' | 'claude';
+type Tab = string;
+type Capabilities = { agents: { id: string; name: string }[] };
 type Robot = BridgeStatus['robots'][number];
 type Panel =
   | { type: 'bridge' }
@@ -70,7 +71,11 @@ type Panel =
   | { type: 'assign'; session: SessionSummary }
   | { type: 'unbind'; robot: Robot; binding: SessionBinding };
 
-const headings = { robots: '机器人列表', codex: 'Codex 会话', claude: 'Claude Code 会话' };
+const headings: Record<string, string> = {
+  robots: '机器人列表',
+  codex: 'Codex 会话',
+  claude: 'Claude Code 会话',
+};
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : '本机管理操作失败';
 
@@ -92,11 +97,21 @@ export default function Page() {
   const [csrf, setCsrf] = useState<string | null>(null);
   const [status, setStatus] = useState<BridgeStatus>();
   const [bindings, setBindings] = useState<SessionBinding[]>([]);
-  const [workspace, setWorkspace] = useState<WorkspaceSessions>();
+  const [all, setAll] = useState<Record<string, WorkspaceSessions>>({});
+  const [caps, setCaps] = useState<Capabilities>({
+    agents: [
+      { id: 'codex', name: 'Codex' },
+      { id: 'claude', name: 'Claude Code' },
+    ],
+  });
   const [statusError, setStatusError] = useState('');
   const [sessionError, setSessionError] = useState('');
   const [tab, setTab] = useState<Tab>('robots');
-  const [queries, setQueries] = useState({ robots: '', codex: '', claude: '' });
+  const [queries, setQueries] = useState<Record<string, string>>({
+    robots: '',
+    codex: '',
+    claude: '',
+  });
   const [robotId, setRobotId] = useState('');
   const [sessionId, setSessionId] = useState('');
   const [panel, setPanel] = useState<Panel>();
@@ -111,26 +126,30 @@ export default function Page() {
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string }>();
   const statusVersion = useRef(0);
   const sessionVersion = useRef(0);
-  const positions = useRef({ robots: 0, codex: 0, claude: 0 });
+  const positions = useRef<Record<string, number>>({ robots: 0, codex: 0, claude: 0 });
   const locate = useRef(false);
   const directory = useRef<HTMLDivElement>(null);
   const robots = status?.robots ?? [];
   const byRobot = new Map(bindings.map(binding => [binding.robotId, binding]));
   const names = new Map(robots.map(item => [item.id, item.name]));
+  const platform = tab === 'robots' ? (byRobot.get(robotId)?.session.agent ?? 'codex') : tab;
+  const workspace = all[platform];
   const owners = new Map(
-    bindings.map(binding => [
-      binding.session.sessionId,
-      names.get(binding.robotId) ?? binding.robotId,
-    ]),
+    bindings
+      .filter(binding => binding.session.agent === platform)
+      .map(binding => [binding.session.sessionId, names.get(binding.robotId) ?? binding.robotId]),
   );
   const sessions = workspace?.items ?? [];
   const byId = new Map(sessions.map(item => [item.sessionId, item]));
-  const title = (id: string) => (byId.has(id) ? sessionTitle(byId.get(id)!) : id);
+  const title = (id: string, p = platform) => {
+    const item = all[p]?.items.find(x => x.sessionId === id);
+    return item ? sessionTitle(item) : id;
+  };
   const selected = robots.find(item => item.id === robotId);
   const binding = byRobot.get(robotId);
   const boundId = binding?.session.sessionId;
   const session = byId.get(sessionId);
-  const query = queries[tab].trim().toLowerCase();
+  const query = (queries[tab] ?? '').trim().toLowerCase();
   const repeatedNames = duplicates(robots.map(item => item.name));
 
   useEffect(() => {
@@ -182,33 +201,42 @@ export default function Page() {
     }
   }, [call]);
 
+  useEffect(() => {
+    if (csrf) void call<Capabilities>({ command: 'capabilities' }).then(setCaps, () => {});
+  }, [call, csrf]);
   const refreshSessions = useCallback(
     async (force = false) => {
       const version = ++sessionVersion.current;
       try {
         const next = await call<WorkspaceSessions>({
           command: 'listWorkspaceSessions',
-          agent: 'codex',
+          agent: platform,
           refresh: force,
         });
         if (version !== sessionVersion.current) return;
-        setWorkspace(next);
+        setAll(old => ({ ...old, [platform]: next }));
         setSessionError(
-          next.unavailable ? 'Codex 会话暂不可用，请启动 ChatGPT Desktop 并打开 Codex 会话。' : '',
+          next.unavailable
+            ? platform === 'claude'
+              ? 'Claude Code 会话暂不可用，请检查本机 CLI 和登录状态。'
+              : 'Codex 会话暂不可用，请启动 ChatGPT Desktop 并打开 Codex 会话。'
+            : '',
         );
       } catch (error) {
         if (version === sessionVersion.current) setSessionError(errorMessage(error));
       }
     },
-    [call],
+    [call, platform],
   );
 
   useEffect(() => {
     if (!csrf) return;
+    setSessionError('');
     const stopStatus = poll(refresh, 3000);
     const stopSessions = poll(refreshSessions, 8000);
     return () => {
       stopStatus();
+      ++sessionVersion.current;
       stopSessions();
     };
   }, [csrf, refresh, refreshSessions]);
@@ -244,16 +272,20 @@ export default function Page() {
   function navigate(next: Tab, id?: string) {
     if (id) {
       const name = next === 'robots' ? names.get(id) : title(id);
-      if (next !== tab && !name?.toLowerCase().includes(queries[next].trim().toLowerCase())) {
+      if (
+        next !== tab &&
+        !name?.toLowerCase().includes((queries[next] ?? '').trim().toLowerCase())
+      ) {
         setQueries(previous => ({ ...previous, [next]: '' }));
       }
       if (next === 'robots') setRobotId(id);
       else {
         setSessionId(id);
-        setFromList(tab === 'codex');
+        setFromList(tab !== 'robots');
       }
       locate.current = true;
     }
+    if (!id && next !== tab) setSessionId('');
     setTab(next);
     show();
   }
@@ -280,6 +312,7 @@ export default function Page() {
     void run('qr', async () => {
       const next = await call<ProvisioningInvitation>({
         command: 'startProvisioning',
+        newOnly: !!target,
         channel: 'dingtalk',
         key: target ? { agent: target.agent, sessionId: target.sessionId } : null,
         expectedCwd: target?.cwd,
@@ -443,13 +476,13 @@ export default function Page() {
   );
   const list = (
     <>
-      {tab !== 'claude' && (
+      {
         <Search
           label={tab === 'robots' ? '搜索机器人' : '搜索会话'}
-          value={queries[tab]}
+          value={queries[tab] ?? ''}
           change={value => setQueries(previous => ({ ...previous, [tab]: value }))}
         />
-      )}
+      }
       <div
         className="entries"
         key={tab}
@@ -472,7 +505,7 @@ export default function Page() {
             select={id => navigate('robots', id)}
           />
         )}
-        {tab === 'codex' && (
+        {tab !== 'robots' && (
           <>
             {readError}
             {workspace ? (
@@ -481,14 +514,13 @@ export default function Page() {
                 owners={owners}
                 selected={sessionId}
                 query={query}
-                select={id => navigate('codex', id)}
+                select={id => navigate(tab, id)}
               />
             ) : (
               !sessionError && <p className="empty">正在读取会话…</p>
             )}
           </>
         )}
-        {tab === 'claude' && <p className="empty">尚未接入</p>}
       </div>
     </>
   );
@@ -599,23 +631,24 @@ export default function Page() {
           <Icon name="bot" />
           机器人
         </button>
-        <button aria-current={tab === 'codex'} onClick={() => navigate('codex')}>
-          <img src={codexIcon.src} alt="" />
-          Codex
-        </button>
-        <button
-          aria-current={tab === 'claude'}
-          onClick={() => navigate('claude')}
-          aria-label="Claude Code，尚未接入"
-        >
-          <img src={claudeIcon.src} alt="" />
-          Claude
-        </button>
+        {caps.agents.map(p => (
+          <button
+            key={p.id}
+            aria-label={p.name}
+            aria-current={tab === p.id}
+            onClick={() => navigate(p.id)}
+          >
+            {['codex', 'claude'].includes(p.id) && (
+              <img src={p.id === 'claude' ? claudeIcon.src : codexIcon.src} alt="" />
+            )}
+            {p.id === 'claude' ? 'Claude' : p.name}
+          </button>
+        ))}
       </nav>
       <aside className="directory">
         <div className="spread">
-          <h2>{headings[tab]}</h2>
-          {tab === 'codex' && (
+          <h2>{headings[tab] ?? tab + ' 会话'}</h2>
+          {tab !== 'robots' && (
             <button
               className="text-button"
               aria-label="刷新会话"
@@ -654,7 +687,7 @@ export default function Page() {
                   binding={binding}
                   session={boundId ? byId.get(boundId) : undefined}
                   edit={edit}
-                  open={id => navigate('codex', id)}
+                  open={id => navigate(platform, id)}
                   unbind={link => show({ type: 'unbind', robot: selected, binding: link })}
                 />
                 {readError}
@@ -671,10 +704,14 @@ export default function Page() {
                 {status && !robots.length && <button onClick={() => edit()}>添加钉钉机器人</button>}
               </div>
             ))}
-          {tab === 'codex' &&
+          {tab !== 'robots' &&
             (session ? (
               <SessionDetail
-                key={bindings.find(link => link.session.sessionId === sessionId)?.id ?? sessionId}
+                key={
+                  bindings.find(
+                    link => link.session.agent === platform && link.session.sessionId === sessionId,
+                  )?.id ?? sessionId
+                }
                 session={session}
                 call={call}
                 onManualSetup={() => assign(session)}
@@ -695,15 +732,6 @@ export default function Page() {
                         : '暂无可选会话。')}
               </div>
             ))}
-          {tab === 'claude' && (
-            <div className="empty-view">
-              <img src={claudeIcon.src} alt="" />
-              <h1>Claude Code 尚未接入</h1>
-              <button className="secondary" onClick={() => navigate('codex')}>
-                返回 Codex
-              </button>
-            </div>
-          )}
           {!panel && feedback}
         </div>
       </article>
@@ -765,9 +793,7 @@ export default function Page() {
                     <small>
                       {preferred.cwd} · {preferred.sessionId}
                     </small>
-                    <p className="muted">
-                      钉钉可用范围内的成员将共享原会话，任务按 Desktop 当前权限执行，包括完全访问。
-                    </p>
+                    <p className="muted">{permissions(preferred.agent)}</p>
                   </>
                 ) : retryReceipt && registration.update ? (
                   <p>更新密钥后，机器人名称和会话绑定保持不变。</p>
@@ -874,7 +900,7 @@ export default function Page() {
           {panel.type === 'assign' && (
             <>
               <strong>{sessionTitle(panel.session)}</strong>
-              <p>钉钉可用范围内的成员将共享原会话，任务按 Desktop 当前权限执行，包括完全访问。</p>
+              <p>{permissions(panel.session.agent)}</p>
               <p className="muted">
                 {panel.session.cwd} · {panel.session.sessionId}
               </p>
@@ -894,7 +920,9 @@ export default function Page() {
                         {item.name}
                         {repeatedNames.has(item.name) && <small>{item.id}</small>}
                         <small>
-                          {link ? '已绑定 / ' + title(link.session.sessionId) : '未绑定'}
+                          {link
+                            ? '已绑定 / ' + title(link.session.sessionId, link.session.agent)
+                            : '未绑定'}
                         </small>
                       </span>
                     </label>
@@ -941,7 +969,8 @@ export default function Page() {
           {panel.type === 'unbind' && (
             <>
               <p>
-                <strong>{panel.robot.name}</strong> / {title(panel.binding.session.sessionId)}
+                <strong>{panel.robot.name}</strong> /{' '}
+                {title(panel.binding.session.sessionId, panel.binding.session.agent)}
               </p>
               <small>{panel.binding.session.sessionId}</small>
               <p>解绑后，该机器人的消息将停止转入此会话。</p>

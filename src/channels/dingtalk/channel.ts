@@ -1,4 +1,4 @@
-import type { ChannelAdapter, InboundMessage, ReplyTarget } from '../../core/contracts.js'
+import type { ChannelAdapter, InboundMessage, ReplyTarget } from '../../core/models.js'
 import { parseRobotText } from './event.js'
 import { createRobotStream, type StreamClient } from './stream.js'
 

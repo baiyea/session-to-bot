@@ -1,5 +1,5 @@
 import { version } from '../../version.js';
-import type { AgentAdapter, SessionSummary } from '../../core/contracts.js';
+import type { AgentAdapter, SessionSummary } from '../../core/models.js';
 import { openAppServer, type Rpc } from './app-server.js';
 
 type RemoteThread = {

@@ -1,4 +1,4 @@
-import type { SessionSummary, WorkspaceSession } from '../../core/contracts.ts'
+import type { SessionSummary, WorkspaceSession } from '../../core/models.ts'
 import { DirectoryRow, duplicates } from './workspace-ui'
 import { Icon } from './icons'
 

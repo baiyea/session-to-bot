@@ -1,9 +1,9 @@
-import { requestControl } from '../../../../core/control-client.ts';
-import { parseControlRequest, type ControlRequest } from '../../../../core/control-protocol.ts';
+import { requestControl } from '../../../../infrastructure/ipc/control-client.ts';
+import { parseControlRequest, type ControlRequest } from '../../../../infrastructure/ipc/control-protocol.ts';
 import { currentAdminAuth } from '../../../admin-session';
 
 const webCommands = new Set<ControlRequest['command']>([
-  'status',
+  'status','capabilities',
   'start',
   'stop',
   'listBindings',

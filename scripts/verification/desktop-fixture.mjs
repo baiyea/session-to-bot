@@ -1,9 +1,10 @@
 import { readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { openStore } from '../../dist/core/store.js'
-import { startControlServer, controlPaths } from '../../dist/core/control.js'
-import { createAdminWeb } from '../../dist/core/web-server.js'
-import { createRuntime } from '../../dist/core/runtime.js'
+import { openStore } from '../../dist/infrastructure/sqlite/store.js'
+import { startControlServer, controlPaths } from '../../dist/infrastructure/ipc/control.js'
+import { createAdminWeb } from '../../dist/infrastructure/web/web-server.js'
+import {assemble as createRuntime} from '../../dist/bootstrap/registry.js'
+import {createHash} from 'node:crypto'
 import { createInterface } from 'node:readline'
 
 const home = process.env.SESSION_TO_BOT_HOME
@@ -36,9 +37,9 @@ sessions.push({
 })
 for (const [i, name] of ['发布助手', '研发值班', '报告助手', '测试机器人'].entries()) {
   const id = 'r' + i
-  store.addRobot({ name, id }, id)
+  store.addRobot({name,id,channelId:'dingtalk'},createHash('sha256').update(id).digest('hex'))
   await store.credentials.set(id, { appKey: id, appSecret: 'example' })
-  if (i < 3) store.bindSession(id, sessions[i === 2 ? 4 : i])
+  if (i < 3) store.bindSession(id, sessions[i === 2 ? 4 : i],'desktop-queue')
 }
 function exchange(n, origin, question, reply) {
   store.accept({
@@ -50,8 +51,8 @@ function exchange(n, origin, question, reply) {
     text: question,
     replyTarget: { type: 'group', id: 'group' },
   })
-  const job = store.pendingFor(sessions[0].sessionId)
-  store.claim(job.id)
+  const job = store.pendingFor(JSON.stringify(['codex',sessions[0].sessionId]))
+  store.saveResult(job.id,{status:'completed',text:reply});store.beginReply(job.id)
   store.recordSent(job.id, 0, reply, Date.now(), origin)
   store.finish(job.id, 'completed')
 }
@@ -59,7 +60,7 @@ exchange(0, undefined, '以前的消息', '旧版记录')
 store.close()
 const legacy = new DatabaseSync(dbFile)
 legacy.exec("UPDATE robot_messages SET speaker='钉钉扫码机器人 · 12345678' WHERE direction='out'")
-legacy.exec('ALTER TABLE robot_messages DROP COLUMN origin')
+
 legacy.close()
 store = openStore(dbFile)
 for (let i = 1; i <= 25; i++) exchange(i, 'agent', '检查任务 ' + i, '检查完成')
@@ -81,6 +82,10 @@ const confirmations = new Map()
 const runtime = createRuntime({
   store,
   credentials: store.credentials,
+  claude: { listSessions: async()=>{
+    await new Promise(resolve=>setTimeout(resolve,350))
+    return [{...sessions[0],agent:'claude',title:'Claude 测试',source:'cli'}]
+  } },
   agent: { listSessions: async () => sessions },
   openWeb: web.open,
   desktopQueue: { check: async () => 'ready' },
@@ -115,6 +120,16 @@ try {
     }
     if (line === 'new-target') sessions.push({ ...sessions[0], title: '目录变更验证', sessionId: 'qr-move', cwd: '/before' })
     if (line === 'move-target') sessions.find(s => s.sessionId === 'qr-move').cwd = '/after'
+    if(line==='claude-history'){
+      const key={agent:'claude',sessionId:sessions[0].sessionId}
+      const robotId=store.getSessionBinding(key).robotId
+      store.accept({chat:{robotId,chatId:'test'},messageId:'one',senderId:'test',senderName:'u',chatName:'test',text:'synthetic',replyTarget:{type:'direct',id:'test'}})
+      const {id}=store.pendingFor(JSON.stringify([key.agent,key.sessionId]))
+      store.saveResult(id,{status:'completed',text:'Claude synthetic answer'})
+      store.beginReply(id)
+      store.recordSent(id,0,'Claude synthetic answer',Date.now(),'agent')
+      store.finish(id,'completed')
+    }
     if (line === 'open') console.log(String(await web.open()))
   }
 } finally {

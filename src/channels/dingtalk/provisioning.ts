@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { RegistrationExpired, type ProvisioningProvider, type ReportProvisioningPoll } from '../../core/provisioning.js'
+import {RegistrationExpired} from '../../lib/identity.js'
+import type {ProvisioningProvider,ReportProvisioningPoll} from '../../core/ports.js'
 
 const endpoint = 'https://oapi.dingtalk.com/app/registration/'
 class RetryableRegistrationError extends Error {}

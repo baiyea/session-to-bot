@@ -1,6 +1,6 @@
 import { setImmediate } from 'node:timers/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { ControlRequest, ControlResponse } from '../core/control-protocol.js'
+import type { ControlRequest, ControlResponse } from '../infrastructure/ipc/control-protocol.js'
 
 const mocks = vi.hoisted(() => ({
   click: (_id: string) => {},
@@ -19,8 +19,8 @@ vi.mock('@trayjs/trayjs', () => ({
     quit() { mocks.quit(); mocks.close() }
   },
 }))
-vi.mock('../core/daemon-client.js', () => ({ ensureDaemon: mocks.ensureDaemon }))
-vi.mock('../core/control-client.js', () => ({ requestControl: mocks.requestControl }))
+vi.mock('../infrastructure/ipc/daemon-client.js', () => ({ ensureDaemon: mocks.ensureDaemon }))
+vi.mock('../infrastructure/ipc/control-client.js', () => ({ requestControl: mocks.requestControl }))
 vi.mock('./browser.js', () => ({ openAdminBrowser: mocks.openAdminBrowser }))
 
 const success = { ok: true, data: null } as const
