@@ -31,6 +31,10 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Inject a temporary boundary violation on Windows only
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo 'export const temporaryProbe = 1' > src/core/ci-probe.ts
       - run: pnpm run check:boundaries
       - run: pnpm run lint
       - run: pnpm run typecheck
