@@ -78,7 +78,7 @@
 | Windows x64 便携版 | `session-to-bot-<版本号>-win32-x64.zip` | 完整解压，双击 `SessionToBot.exe`。较早的包中名称为 `Session to Bot.exe`。 |
 | Apple Silicon Mac | `session-to-bot-<版本号>-darwin-arm64.dmg` | 打开 DMG，把 `SessionToBot.app` 拖到「应用程序」后启动。 |
 
-当前源码版本见 [package.json](package.json)。[打包工作流](.github/workflows/dist.yml) 由手动触发，安装包和 SHA-256 校验文件随该次运行保存，不会自动发布到 Releases。如果没有可下载的构建，可[从源码运行或打包](#从源码运行与打包)。
+从 [Releases](https://github.com/baiyea/session-to-bot/releases) 下载维护者已公开的安装包和 SHA-256 校验文件。版本标签触发 CI 打包和双平台验证，自动生成草稿，实机验收后由维护者公开。详见[发版流程](docs/github-pr.md#5-按版本发布)。当前源码版本见 [package.json](package.json)。尚无公开版本时，可[从源码运行或打包](#从源码运行与打包)。
 
 Windows 安装版仅为当前用户安装，默认目录为 `%LOCALAPPDATA%\Programs\SessionToBot Desktop`，可改为其他可写的空目录。无需管理员权限。两版默认共用 `%LOCALAPPDATA%\SessionToBot` 下的配置、凭据、消息和同一个后台。切换版本或升级前先在托盘退出旧版，升级时选原安装目录。在 Windows「已安装的应用」中卸载会保留用户数据。当前安装包未签名。
 
