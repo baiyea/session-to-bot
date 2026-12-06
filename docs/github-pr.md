@@ -2,25 +2,26 @@
 
 日常开发从 `main` 开短期分支，一个 PR 解决一个问题。**合并前审查代码和测试结果，发布前验收用户将收到的安装包。** 多个 PR 可以合在一个版本里发布。
 
-本文以 [GitHub Flow][flow] 为基础。只维护一个长期分支、默认使用 Squash merge、双平台检查和实机验收都是本项目的建议。自动化范围以仓库工作流为准，能否绕过检查取决于 GitHub 仓库设置。
+本文以 [GitHub Flow][flow] 为基础。仓库只允许 **Squash and merge**，每个 PR 在 `main` 上保留一条提交。GitHub 强制执行双平台检查，维护者负责审查最新改动并决定是否合并。
 
 ## 当前流程
 
-第 1–5 节按 [Issue #1 的实现 PR](https://github.com/baiyea/session-to-bot/pull/2) 合并后的配置说明日常操作。合并前，`main` 仍需手动检查。打包和创建发布草稿继续由维护者发起。第 6 节区分仓库代码、远端设置和待实施的安装包检查。
+第 1–5 节说明日常操作。打包和创建发布草稿仍由维护者发起。第 6 节记录已完成的常规检查和待实施的安装包检查。
 
 ```mermaid
 flowchart TD
     A["明确验收标准，从 main 开分支"] --> B["开发、补测试并本机验证"]
     B --> C["推送分支，提交或更新 PR"]
     C --> D["Actions 检查 Windows 和 macOS"]
-    C --> E["人工审查改动和验证证据"]
-    D --> F{"检查和审查都通过？"}
+    C --> E["维护者审查差异并记录 PR 最新 SHA"]
+    D --> F{"同一提交通过审查和检查？"}
     E --> F
     F -->|否| B
-    F -->|是| G["合并到 main，删除短期分支"]
-    G --> H["Actions 自动验证 main 的合并提交"]
+    F -->|是| G["获准后按已审查的 SHA 执行 Squash"]
+    G --> H["核对 main 自动运行的 SHA 和双平台结果"]
     H -->|失败| I["修复或撤回，暂停发布"]
-    H -->|通过且准备发版| J["手动打包，核对提交和校验和"]
+    H -->|通过| M["将合并提交和运行链接补回 Issue"]
+    M -->|准备发版| J["手动打包，核对提交和校验和"]
     J --> K["创建 Release 草稿，验收同一批安装包"]
     K -->|通过| L["维护者确认发布"]
     K -->|失败| I
@@ -68,36 +69,49 @@ pnpm run build:web
 
 1. 用 `git add -- <文件路径>` 逐项暂存，运行 `git diff --cached --check` 和 `git diff --cached` 核对范围。提交后用 `git push -u origin HEAD` 推送当前任务分支。
 2. 在 GitHub 创建 PR，目标分支选 `main`。需要早期反馈时选 **Draft**，完成自查后点 **Ready for review**。
-3. 按 [PR 模板](../.github/pull_request_template.md) 填写改动和验证结果。后续修复推到同一分支，PR 会自动更新。
+3. 按 [PR 模板](../.github/pull_request_template.md) 填写下列四项。后续修复继续推到同一分支，并更新验证结果。
+
+| 项目             | 填写要点                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------- |
+| 问题与关联 Issue | 写明现状和预期。完整解决用 `Closes #123`，仅完成部分工作用 `Refs #123`。没有 Issue 时直接列出验收标准。 |
+| 修改方案         | 说明关键改动、选择理由、用户可见的变化和本次不处理的范围。                                              |
+| 验证结果         | 对照验收标准列出平台、命令或步骤、实际结果及运行链接。                                                  |
+| 风险或未测项     | 列出兼容性、迁移和撤回风险，写明未测原因与补验安排。无则写“无”。                                        |
 
 本机启用 Husky 时，[提交前钩子](../.husky/pre-commit)运行 `lint-staged`，可能修改暂存文件。[推送前钩子](../.husky/pre-push)运行类型检查、lint 和测试。若使用 `--no-verify` 或 `HUSKY=0`，在 PR 中列出跳过的检查、原因和补验结果。
-
-PR 描述可以直接按以下提纲填写。
-
-```markdown
-## 改动与验证
-
-- 问题与关联 Issue
-- 用户可观察到的变化，以及本次不涉及的范围
-- 验收步骤、运行平台、检查命令和实际结果
-- 尚未验证或跳过的项目、原因和补验安排
-- 兼容性风险、数据迁移和撤回方式（如适用）
-```
 
 ## 4. 检查、审查与合并
 
 [Check desktop platforms](../.github/workflows/check.yml) 在创建、重新打开或更新 PR 时运行，纯文档改动也会触发。Windows 和 macOS 分别安装锁定依赖，执行模块边界检查、lint、类型检查、测试和 Node/Web 构建。同一 PR 的新运行会取消过时运行。不同 PR、主分支推送和手动运行互不取消。
 
-合并前由维护者逐项确认。
+### 作者自查与维护者审查
+
+作者在请求审查前运行 `git fetch origin`，用 `git diff origin/main...HEAD` 通读整个 PR。实质代码改动可参考 [Codex-App-Manager 的审查惯例][cam-review]，用 `codex review --base origin/main` 辅助自查，逐项修复或说明不采纳的原因。
+
+维护者按下面的清单审查，并在 PR 留下结论和已审查的完整提交 SHA。当前仓库要求的 GitHub 审批数为 0，人工审查由维护者执行。智能体自查和 CI 通过均不构成合并授权。
 
 - [ ] PR 已退出草稿状态，改动符合验收标准，没有无关文件或敏感信息。
 - [ ] 最新提交对应的两个平台检查均成功。若失败，打开 **Checks → Details** 找到失败步骤，修复后推送并等待新结果。缺失、跳过或取消的检查需查明原因。
-- [ ] 审查意见已处理，所需审批有效。若 `main` 的新改动影响本 PR，更新分支并重新验证。
+- [ ] 审查意见已处理。若有新提交，复核新增差异和受影响的功能，等待新检查通过，再记录新的 SHA。若 `main` 的新改动影响本 PR，更新分支并重新验证。
 - [ ] 高风险改动有验证证据和恢复办法，未测项目已明确列出。
 
-默认选择 **Squash and merge**，用能说明改动的 PR 标题作为提交标题。合并后删除远端任务分支，记录合并提交 SHA。
+### 按已审查的提交合并
 
-进入 **Actions → Check desktop platforms**，确认 `main` 的 `push` 运行 SHA 等于合并提交 SHA，且两个平台均通过。实施 PR 合并前，或需要手动补验时，点 **Run workflow** 并选择 `main`。若主分支已经前进，手动运行只验证新提交。失败时暂停发版，另开修复或撤回 PR。涉及数据库迁移时，单独评估数据恢复，撤回代码不会自动还原数据。
+仓库已禁用 Merge commit 和 Rebase and merge。用简明的 PR 标题概括最终变化，保留 PR 编号、关联 Issue 和必要的共同作者署名。
+
+智能体只有在维护者明确授权后才能合并。使用 [GitHub CLI][gh-merge] 时，将下列占位符替换为 PR 编号和审查记录中的完整 SHA。
+
+```text
+gh pr merge <PR编号> --repo baiyea/session-to-bot --squash --match-head-commit <已审查的SHA>
+```
+
+使用 [GitHub REST API][api-merge] 时，同样指定 `merge_method=squash` 和已审查的 `sha`。若 SHA 不匹配，停止合并并重新审查。不要直接换成最新 SHA 重试、绕过必需检查或启用自动合并。
+
+### 合并后复验
+
+Squash 会生成新的 SHA。进入 **Actions → Check desktop platforms**，确认 `main` 的 `push` 运行 SHA 等于合并后的 SHA，等待 Windows 和 macOS 均通过。把合并 SHA、运行链接和结果补回关联 Issue，即使它已自动关闭。没有 Issue 时写在 PR 中。确认任务分支不再使用后再删除。
+
+若自动运行缺失，查明原因并记录缺口。手动补验时点 **Run workflow**，核对实际运行的 SHA。失败时暂停发版，另开修复或撤回 PR。涉及数据库迁移时，单独评估数据恢复，撤回代码不会自动还原数据。
 
 ## 5. 按版本发布
 
@@ -128,7 +142,7 @@ pwsh -NoProfile -File ./scripts/verification/windows-setup.ps1 -PreviousSetup $p
 
 | 能力           | 已实现                                                                                                        | 待办                                               |
 | -------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| 双平台常规检查 | [check.yml](../.github/workflows/check.yml) 支持 PR、主分支推送和手动运行，包含模块边界检查和 PR 过时运行取消 | 合并 PR 1 后验证首次主分支推送                     |
+| 双平台常规检查 | [check.yml](../.github/workflows/check.yml) 支持 PR、主分支推送和手动运行，包含模块边界检查和 PR 过时运行取消 | 每次合并后核对主分支运行                           |
 | 主分支保护     | 已启用经典分支保护，两个平台均为必需检查                                                                      | 规则变更后重验单平台失败场景                       |
 | macOS 安装包   | 手动打包校验 DMG 完整性。[package.py](../scripts/verification/package.py) 有 `.app` 验证分支                  | PR 2 从候选 DMG 取出应用，实际启动并测试           |
 | Windows 安装包 | [dist.yml](../.github/workflows/dist.yml) 已验证 ZIP 并运行安装脚本，脚本支持旧包参数                         | PR 2 对接可信旧构建，自动验证覆盖升级              |
@@ -151,11 +165,13 @@ flowchart TD
     B --> G{"必需检查和人工审查通过？"}
     F --> G
     G -->|否| A
-    G -->|是| H["合并后自动检查 main"]
+    G -->|是| H["获准后 Squash 合并，自动检查 main"]
     H -->|通过且准备发版| I["按第 5 节手动打包、验收和发布"]
 ```
 
 ### PR 1 · 自动验证主分支并强制执行常规检查
+
+已完成。[首次主分支运行](https://github.com/baiyea/session-to-bot/actions/runs/47613207341)在 `43774e5` 双平台通过。该提交使用普通 Merge，早于 [Issue #5](https://github.com/baiyea/session-to-bot/issues/5) 的 Squash 限制。下列步骤和清单供调整工作流或保护规则后复验。
 
 **实施步骤**
 
@@ -205,6 +221,9 @@ flowchart TD
 - [管理 Release][release]说明草稿和附件的使用。启用不可变发布时，GitHub 明确建议先建草稿、附齐文件再发布。
 
 [flow]: https://docs.github.com/en/get-started/using-github/github-flow
+[gh-merge]: https://cli.github.com/manual/gh_pr_merge
+[api-merge]: https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request
+[cam-review]: https://github.com/Wangnov/Codex-App-Manager/blob/d481a51fc09032b1dceb7c570679665efbdbd8af/CLAUDE.md
 [pr]: https://docs.github.com/en/pull-requests/reference/pull-requests
 [merge]: https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/about-merge-methods-on-github
 [ci]: https://docs.github.com/en/actions/get-started/continuous-integration
