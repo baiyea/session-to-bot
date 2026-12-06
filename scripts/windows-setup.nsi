@@ -1,3 +1,4 @@
+; Temporary installer scope probe for Issue 7
 Unicode true
 RequestExecutionLevel user
 SetCompressor /SOLID lzma

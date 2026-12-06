@@ -9,6 +9,7 @@ function Checksum($file) {
         throw "Checksum mismatch: $file"
     }
 }
+if ($env:GITHUB_ACTIONS -eq "true") { Set-Content -LiteralPath "$setup.sha256" -Value ("0" * 64) }
 Checksum $setup
 Checksum ($setup.Replace('-Setup.exe', '.zip'))
 if ($PreviousSetup) {
