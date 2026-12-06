@@ -39,6 +39,25 @@ function Uninstall {
         if (Test-Path -LiteralPath $entry) { throw "Uninstall left $entry" }
     }
 }
+function TestBridge([switch]$CheckLock) {
+    $launcher = "$app\SessionToBot.exe"
+    $shutdown = Join-Path $app 'shutdown-test.mjs'
+    Set-Content $shutdown "import {requestControl} from './app/dist/infrastructure/ipc/control-client.js'; if (!(await requestControl({command:'shutdown'})).ok) process.exitCode = 1"
+    try {
+        & "$app\session-to-bot.cmd" start
+        if ($LASTEXITCODE) { throw 'Installed bridge failed to start' }
+        $status = & "$app\session-to-bot.cmd" status --json | ConvertFrom-Json
+        $daemon = Get-Process -Id $status.pid
+        if ($daemon.Path -ne $launcher -or $status.state -ne 'running' -or $status.robots.Count) {
+            throw 'Unexpected bridge instance'
+        }
+        if ($CheckLock -and (Install) -eq 0) { throw 'Overwrote a running installation' }
+    } finally {
+        $stop = Start-Process $launcher ('"{0}"' -f $shutdown) -WindowStyle Hidden -Wait -PassThru
+        Remove-Item $shutdown
+        if ($stop.ExitCode -or ($daemon -and !$daemon.WaitForExit(10000))) { throw 'Bridge shutdown failed' }
+    }
+}
 try {
     New-Item -ItemType Directory $app | Out-Null
     Set-Content "$app\other.txt" 'unrelated'
@@ -47,6 +66,8 @@ try {
     $next = "$app\app\web\src\web\.next"
     if ($PreviousSetup) {
         if ((Install $PreviousSetup) -ne 0) { throw 'Previous install failed' }
+        TestBridge
+        $oldDatabase = (Get-FileHash $database).Hash
         $oldId = Get-Content "$next\BUILD_ID"
         $oldFiles = @(Get-ChildItem $app -File -Recurse -Force | ForEach-Object FullName)
         $sentinel = Join-Path "$next\static\$oldId" 'user-note.txt'
@@ -83,6 +104,8 @@ try {
         Write-Host "$count installed files match the portable ZIP"
     } finally { $archive.Dispose() }
     if ($PreviousSetup) {
+        if ((Get-FileHash $database).Hash -ne $oldDatabase) { throw 'Upgrade modified previous database' }
+        Write-Host 'Previous bridge database preserved across upgrade'
         $newId = Get-Content "$next\BUILD_ID"
         $obsolete = @($oldFiles | Where-Object { !$installed.Contains($_) })
         if ($oldId -eq $newId -or !$obsolete.Count) { throw 'Expected two different Web builds' }
@@ -93,23 +116,7 @@ try {
         Write-Host "Build $oldId -> $newId, removed $($obsolete.Count) obsolete files"
     }
     Set-Content "$app\app\other.txt" 'keep'
-    $launcher = "$app\SessionToBot.exe"
-    $shutdown = Join-Path $app 'shutdown-test.mjs'
-    Set-Content $shutdown "import {requestControl} from './app/dist/infrastructure/ipc/control-client.js'; if (!(await requestControl({command:'shutdown'})).ok) process.exitCode = 1"
-    try {
-        & "$app\session-to-bot.cmd" start
-        if ($LASTEXITCODE) { throw 'Installed bridge failed to start' }
-        $status = & "$app\session-to-bot.cmd" status --json | ConvertFrom-Json
-        $daemon = Get-Process -Id $status.pid
-        if ($daemon.Path -ne $launcher -or $status.state -ne 'running' -or $status.robots.Count) {
-            throw 'Unexpected bridge instance'
-        }
-        if ((Install) -eq 0) { throw 'Overwrote a running installation' }
-    } finally {
-        $stop = Start-Process $launcher ('"{0}"' -f $shutdown) -WindowStyle Hidden -Wait -PassThru
-        Remove-Item $shutdown
-        if ($stop.ExitCode -or ($daemon -and !$daemon.WaitForExit(10000))) { throw 'Bridge shutdown failed' }
-    }
+    TestBridge -CheckLock
     $before = (Get-FileHash $database).Hash
     Uninstall
     $userFiles = @("$app\app\other.txt")

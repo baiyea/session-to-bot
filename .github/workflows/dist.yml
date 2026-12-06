@@ -1,15 +1,35 @@
 name: Package desktop apps
-on: workflow_dispatch
+on: [pull_request, workflow_dispatch]
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.scope.outputs.build }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        run: node scripts/verification/package-check.mjs scope
+
   dist:
+    needs: scope
+    if: needs.scope.outputs.build == 'true'
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .node-version
           cache: pnpm
@@ -18,12 +38,20 @@ jobs:
       - run: pnpm run dist:mac
       - run: brew install nsis
       - run: pnpm run dist:win:setup
-      - run: cd release && shasum -a 256 -c *.sha256
+      - name: Verify and record candidate hashes
+        working-directory: release
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          shasum -a 256 -c *.sha256
+          echo "Candidate $HEAD_SHA, checkout $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          cat *.sha256 | tee -a "$GITHUB_STEP_SUMMARY"
       - run: hdiutil verify release/*.dmg
       - run: python3 scripts/verification/package.py release/*.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: session-to-bot
+          retention-days: ${{ github.event_name == 'pull_request' && 3 || 0 }}
           path: |
             release/*.dmg
             release/*.zip
@@ -31,13 +59,118 @@ jobs:
             release/*.sha256
           if-no-files-found: error
 
-  verify-installer:
-    needs: dist
-    runs-on: windows-latest
+  baseline:
+    needs: scope
+    if: needs.scope.outputs.build == 'true'
+    runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - name: Look for a published stable Windows installer
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: baiyea/session-to-bot
+        shell: bash
+        run: |
+          stable=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq 'length')
+          if [[ "$stable" == 0 ]]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          setup="session-to-bot-${tag#v}-win32-x64-Setup.exe"
+          gh release download "$tag" --pattern "$setup" --pattern "$setup.sha256" --dir release
+          echo "Previous release: $GH_REPO $tag" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.release.outputs.build == 'true'
+        with:
+          repository: baiyea/session-to-bot
+          ref: 37dca316b314fcf9001a79cfacc0760745e65618
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        if: steps.release.outputs.build == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.release.outputs.build == 'true'
+        with:
+          node-version-file: .node-version
+      - name: Build reviewed baseline on a separate runner
+        if: steps.release.outputs.build == 'true'
+        run: |
+          echo "Two-build upgrade, baseline $(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          pnpm install --frozen-lockfile
+          brew install nsis
+          pnpm run dist:win:setup
+      - name: Verify and record baseline hash
+        working-directory: release
+        run: |
+          shasum -a 256 -c *-Setup.exe.sha256
+          cat *-Setup.exe.sha256 | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: previous-setup
+          retention-days: 1
+          path: |
+            release/*-Setup.exe
+            release/*-Setup.exe.sha256
+          if-no-files-found: error
+
+  verify-mac:
+    needs: dist
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: session-to-bot
           path: release
-      - run: ./scripts/verification/windows-setup.ps1
+      - name: Launch and test the app from the DMG
+        shell: bash
+        run: |
+          (cd release && shasum -a 256 -c *.dmg.sha256)
+          python3 -m venv "$RUNNER_TEMP/browser"
+          source "$RUNNER_TEMP/browser/bin/activate"
+          python -m pip install playwright==1.65.3
+          python -m playwright install chromium
+          mount="$RUNNER_TEMP/image"
+          app="$RUNNER_TEMP/SessionToBot.app"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" release/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          ditto "$mount/SessionToBot.app" "$app"
+          echo "Testing $app"
+          python scripts/verification/package.py "$app"
+
+  verify-installer:
+    needs: [dist, baseline]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: session-to-bot
+          path: release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: previous-setup
+          path: previous
+      - name: Verify Windows upgrade and reinstall
+        run: |
+          $old = @(Get-ChildItem previous/*-Setup.exe)
+          if ($old.Count -ne 1) { throw 'Expected exactly one previous installer' }
+          ./scripts/verification/windows-setup.ps1 -PreviousSetup $old[0].FullName
+
+  verification:
+    name: Package verification
+    if: always()
+    needs: [scope, dist, baseline, verify-mac, verify-installer]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: node scripts/verification/package-check.mjs verify
+        env:
+          NEEDS: ${{ toJSON(needs) }}
