@@ -74,6 +74,8 @@ pnpm run typecheck
 
 ### 真实单聊验收
 
+Windows 安装版在配置机器人前先验证管理页与 CLI 连接同一个后台。CI 的[安装验证](../../../scripts/verification/windows-setup.ps1)用隔离目录登录管理页，核对状态、版本和 PID，无需钉钉凭据。渠道绑定、Stream 和回包行为保持不变。
+
 1. 获得发送授权后，选专用机器人和会话。用 `status --json` 查看后台 PID 和连接状态，按 PID 核对进程入口，在管理页核对机器人、Agent 和会话 ID。隔离的 `SESSION_TO_BOT_HOME` 只隔离本机数据，不能防止两个后台同时连接同一 App Key。切换实例前确认没有在途任务。
 2. 在目标组织用 `dws chat +bot-find` 找到唯一机器人。以用户身份向其 `openDingTalkId` 发一条带随机编号的文本，例如「STB-IN-12345678 请把 IN 改成 OUT，只回复完整编号，无需使用工具」。发送状态未知时先查原单聊，不重复提交。
 3. 核对原单聊输入 ID 与 Stream 的 `msgId` 一致，SQLite 只有一笔完成投递。核对绑定会话的同轮最终回复和 `robot_messages` 已提交分段，再用 `dws chat +chat-messages` 从原单聊读回同一编号。Codex 桌面共享另按 `clientUserMessageId` 核对轮次。验证窗口自动更新需观察原窗口。

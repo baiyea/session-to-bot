@@ -52,6 +52,14 @@ function TestBridge([switch]$CheckLock) {
             throw 'Unexpected bridge instance'
         }
         if ($CheckLock -and (Install) -eq 0) { throw 'Overwrote a running installation' }
+        if ($CheckLock) {
+            # Only the candidate must pass. Older baselines may lack the working Web IPC route.
+            $web = & $launcher "$PSScriptRoot\windows-web.mjs" $status.pid $version | Out-String
+            if ($LASTEXITCODE -or !$web.Contains('Installed Windows management IPC OK')) {
+                throw 'Installed management page cannot reach the bridge'
+            }
+            Write-Host $web
+        }
     } finally {
         $stop = Start-Process $launcher ('"{0}"' -f $shutdown) -WindowStyle Hidden -Wait -PassThru
         Remove-Item $shutdown

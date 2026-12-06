@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, platform, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { joinNative, nativePath } from '../../lib/path.ts';
 import { createInterface } from 'node:readline';
@@ -22,26 +22,29 @@ export type RobotInput = {
   appSecret: string;
 };
 
+// Next.js folds process.platform at build time. Windows packages also ship a Mac-built server.
+const hostPlatform = platform();
+
 export function controlPaths(
   directory = process.env.SESSION_TO_BOT_HOME ??
-    (process.platform === 'win32'
+    (hostPlatform === 'win32'
       ? join(process.env.LOCALAPPDATA || homedir(), 'SessionToBot')
       : join(homedir(), '.session-to-bot')),
 ) {
   directory = resolve(/* turbopackIgnore: true */ directory);
   const identity =
-    (process.platform === 'win32' ? directory.toLowerCase() : directory) +
+    (hostPlatform === 'win32' ? directory.toLowerCase() : directory) +
     ':' +
     (process.getuid?.() ?? '');
   const hash = createHash('sha256').update(identity).digest('hex').slice(0, 24);
   const socket =
-    process.platform === 'win32'
+    hostPlatform === 'win32'
       ? '\\\\.\\pipe\\session-to-bot-' + hash
       : join(directory, 'control.sock');
   // Unix sockets have a short pathname limit on macOS.
   const address =
-    process.platform !== 'win32' && Buffer.byteLength(socket) >= 100
-      ? join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'stb-' + hash, 'control.sock')
+    hostPlatform !== 'win32' && Buffer.byteLength(socket) >= 100
+      ? join(hostPlatform === 'darwin' ? '/tmp' : tmpdir(), 'stb-' + hash, 'control.sock')
       : socket;
   const home = nativePath(directory);
   return {
