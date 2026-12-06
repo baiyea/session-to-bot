@@ -80,7 +80,13 @@ function sandbox(run) {
         'globalThis.fetch = async () => data.length ? Response.json(data.shift()) : new Response(null,{status:403})',
       ].join('\n'),
     );
-    git('add', 'scripts');
+    put(
+      'package.json',
+      JSON.stringify({
+        scripts: { test: "node -e \"if(require('fs').existsSync('.git/fail'))process.exit(1)\"" },
+      }),
+    );
+    git('add', 'scripts', 'package.json');
     git('commit', '-m', 'base');
     const base = git('rev-parse', 'main');
     git('switch', '-c', branch);
@@ -102,6 +108,75 @@ function sandbox(run) {
     rmSync(cwd, { force: true, recursive: true });
   }
 }
+
+function openPR({ git, sha, base, api }) {
+  const [p] = evidence(sha, null);
+  Object.assign(p, { merged: false, state: 'open', draft: false });
+  const ref = { ref: 'refs/heads/' + branch, object: { type: 'commit', sha } };
+  git('update-ref', 'refs/remotes/origin/main', base);
+  git('update-ref', 'refs/remotes/origin/' + branch, sha);
+  git('switch', branch);
+  api([p, ref, p, ref]);
+  return [p, ref];
+}
+
+it('hands off an open PR, restores its tracking branch, then hands off again', () => {
+  sandbox(s => {
+    openPR(s);
+    const { cli, git, sha } = s;
+    git('branch', 'codex/feishu-channel', 'main');
+    const release = () => {
+      cli('handoff', '15');
+      expect(git('branch', '--show-current')).toBe('main');
+      expect(git('branch', '--list', branch)).toBe('');
+      expect(git('rev-parse', 'origin/' + branch)).toBe(sha);
+      expect(git('config', '--local', '--list')).not.toContain('branch.' + branch);
+      expect(git('rev-parse', 'codex/feishu-channel')).toBe(s.base);
+    };
+    release();
+    cli('resume', '15');
+    expect(git('rev-parse', 'HEAD')).toBe(sha);
+    expect(git('rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/' + branch);
+    release();
+  });
+}, 60000);
+
+it('keeps local work when tests or remote checks fail, and never overwrites on resume', () => {
+  sandbox(s => {
+    const [p, ref] = openPR(s);
+    const { git, cli, api, put, sha, cwd, base } = s;
+    const refuse = () => {
+      expect(() => cli('handoff', '15')).toThrow();
+      expect(git('rev-parse', branch)).toBe(sha);
+    };
+    s.register();
+    refuse();
+    cli('cancel', '15');
+    put('untracked', 'keep');
+    refuse();
+    rmSync(join(cwd, 'untracked'));
+    git('update-ref', 'refs/remotes/origin/' + branch, base);
+    refuse();
+    git('update-ref', 'refs/remotes/origin/' + branch, sha);
+    put('.git/fail', '');
+    refuse();
+    rmSync(join(cwd, '.git/fail'));
+    for (const data of [
+      [],
+      [{ ...p, draft: true }, ref],
+      [{ ...p, state: 'closed' }, ref],
+      [p, { ...ref, object: { type: 'commit', sha: base } }],
+    ]) {
+      api(data);
+      refuse();
+    }
+    api([p, ref, { ...p, draft: true }, ref]);
+    refuse();
+    expect(git('branch', '--show-current')).toBe('main');
+    expect(() => cli('resume', '15')).toThrow(/禁止覆盖/);
+    expect(git('rev-parse', branch)).toBe(sha);
+  });
+}, 60000);
 
 it('cleans only registered branches during a real fast-forward and consumes the authorization', () => {
   sandbox(({ git, cli, sha, register }) => {

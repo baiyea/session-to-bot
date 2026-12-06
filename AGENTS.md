@@ -114,6 +114,8 @@ SQLite 按 `(robot_id, message_id)` 去重。重复消息不再执行，无绑�
 
 ## 开发与验证
 
+按 [GitHub 开发流程](docs/github-pr.md) 提交任务。除非用户要求保留分支，智能体从主工作区推送并创建或更新正式 PR 后，自动执行 `node scripts/pr-cleanup.mjs handoff <PR编号>`。核验未通过时报告原因，不强删。返工时从干净的 `main` 执行 `node scripts/pr-cleanup.mjs resume <PR编号>`，继续更新原 PR。合并仍须另获授权。不要清理原始开发分支或其他工作区。
+
 修改 `src/channels/feishu/` 的实现或测试，或在其他目录改动飞书接入、绑定、收发或验收时，必须先阅读[飞书渠道开发指南](src/channels/feishu/AGENTS.md)，并在同一次改动中同步更新该指南。共用逻辑影响两个通道时，两份指南都要更新。
 
 修改 `src/channels/dingtalk/` 的实现或测试，或在其他目录修改影响钉钉接入、绑定、收发或验收的行为时，先阅读[钉钉渠道开发指南](src/channels/dingtalk/AGENTS.md)，并在同一次改动中同步更新该文档。
