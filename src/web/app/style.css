@@ -60,6 +60,9 @@ svg { width: 19px; height: 19px; flex: none; vertical-align: middle; }
 .status:is([data-state=connected],[data-state=running])::before { background: var(--success); }
 .status:is([data-state=disconnected],[data-state=starting],[data-state=stopping])::before { background: var(--warning); }
 .status[data-state=error]::before { background: var(--danger); }
+.message-meta .status[data-state=submitted]::before { background: var(--success); }
+.message-meta .status[data-state=waiting]::before { background: var(--warning); }
+.message-meta .status[data-state=unknown]::before { background: var(--danger); }
 .compact { max-width: 540px; padding: 36px 16px; margin: auto; }
 .compact p { margin-top: 12px; }
 .workspace {

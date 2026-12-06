@@ -5,6 +5,7 @@ import { claudePort } from '../agents/claude/adapter.js';
 import { dingTalkPort } from '../channels/dingtalk/adapter.js';
 import { feishuPort } from '../channels/feishu/adapter.js';
 import { createFeishuProvisioner } from '../channels/feishu/provisioning.js';
+import { weixinPort } from '../channels/weixin/adapter.js';
 
 type Inputs = Pick<Parameters<typeof createRuntime>[0], 'store' | 'credentials' | 'openWeb'> & {
   agent: Parameters<typeof codexPort>[0];
@@ -13,6 +14,7 @@ type Inputs = Pick<Parameters<typeof createRuntime>[0], 'store' | 'credentials' 
   provisioner?: Parameters<typeof dingTalkPort>[0];
   robotName?: Parameters<typeof dingTalkPort>[1];
   channel?: Parameters<typeof dingTalkPort>[2];
+  weixinEnabled?: boolean;
 };
 export function assemble(o: Inputs) {
   const primary = codexPort(o.agent, o.desktopQueue);
@@ -24,7 +26,11 @@ export function assemble(o: Inputs) {
     defaultAgent: primary.id,
     defaultChannel: channel.id,
     agents: indexPorts([primary, ...(o.claude ? [claudePort(o.claude)] : [])]),
-    providers: indexPorts([channel, feishuPort(createFeishuProvisioner())]),
+    providers: indexPorts([
+      channel,
+      feishuPort(createFeishuProvisioner()),
+      ...(o.weixinEnabled ? [weixinPort(o.store.cursors)] : []),
+    ]),
   });
   return runtime;
 }

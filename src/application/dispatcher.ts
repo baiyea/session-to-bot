@@ -35,6 +35,43 @@ export function createDispatcher({
   const running = new Map<Delivery, AbortController>();
   let active: AbortController | undefined;
   let paused = false;
+  async function sendWindowed(job: Delivery, canSend: () => boolean) {
+    const parts = store.windowed;
+    try {
+      while (canSend()) {
+        const part = parts.claim(job);
+        if (!part) break;
+        let submitted = false;
+        let permitted: boolean | undefined;
+        const preflight = () => {
+          const ready = canSend() && Date.now() < part.deadline;
+          permitted ||= ready;
+          return ready;
+        };
+        try {
+          const sent = await sendText(
+            job.binding.robotId,
+            part.target,
+            part.text,
+            preflight,
+            () => {
+              parts.submitted(part.id);
+              submitted = true;
+            },
+          );
+          if (!submitted) {
+            if (sent === false && permitted === false) parts.skipped(part.id);
+            break;
+          }
+        } catch {
+          // A request may have reached the platform. Never replay the claimed part.
+          break;
+        }
+      }
+    } finally {
+      parts.settle(job.id);
+    }
+  }
   async function runDelivery(job: Delivery, signal: AbortSignal) {
     const { binding, message, id } = job;
     const current = () => !signal.aborted && store.isCurrentBinding(binding);
@@ -50,6 +87,7 @@ export function createDispatcher({
         return;
       }
       if (!canSend() || !store.beginReply(id)) return;
+      if (job.windowed) return sendWindowed(job, canSend);
       const { status, text } = job.result;
       try {
         const sent = await sendText(

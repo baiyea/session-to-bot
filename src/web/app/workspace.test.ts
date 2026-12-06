@@ -4,9 +4,41 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import type { WorkspaceSession } from '../../core/models';
 import { SessionList } from './session-list';
+import { Message } from './session-workspace';
 import { bridgeStartLabel, CreateButtons, permissions } from './workspace-ui';
 
 const noop = () => {};
+it('distinguishes submission, pending resumption and unknown results without implying phone delivery', () => {
+  expect(Message).toBeDefined();
+  for (const [deliveryState, label] of [
+    ['submitted', '已提交'],
+    ['waiting', '待补发'],
+    ['unknown', '结果未知，不重发'],
+    ['cancelled', '已取消'],
+    ['pending', '待提交'],
+  ] as const) {
+    const html = renderToStaticMarkup(
+      createElement(Message, {
+        platform: 'codex',
+        channel: 'weixin',
+        robotName: '助手',
+        message: {
+          id: 1,
+          direction: 'out',
+          speaker: '助手',
+          chatName: '本人',
+          occurredAt: Date.now(),
+          text: '此段正文',
+          origin: 'agent',
+          deliveryState,
+        },
+      }),
+    );
+    expect(html).toContain(label);
+    expect(html).toContain('此段正文');
+    expect(html).not.toContain('已送达');
+  }
+});
 const session = (sessionId: string, cwd: string, title = '检查'): WorkspaceSession => ({
   sessionId,
   cwd,
@@ -49,6 +81,39 @@ it('handles missing directory, blank title, mixed case and empty results', () =>
 });
 
 const robot = { id: 'r1', name: '助手', status: 'disconnected' } as const;
+it('only exposes Weixin when enabled and explains account scope and reauthorization', () => {
+  const selected = { ...robot, channelId: 'weixin', status: 'error' as const };
+  const list = (enabled: boolean) =>
+    renderToStaticMarkup(
+      createElement(RobotList, {
+        robots: [selected],
+        channels: enabled ? [...channels, { id: 'weixin', setup: 'qr' }] : channels,
+        repeatedNames: new Set<string>(),
+        statusError: '',
+        query: '',
+        robotId: '',
+        byRobot: new Map(),
+        title: () => '',
+        edit: noop,
+        select: noop,
+      }),
+    );
+  expect(list(false)).not.toContain('添加微信机器人');
+  expect(list(true)).toContain('添加微信机器人');
+  const html = renderToStaticMarkup(
+    createElement(RobotDetail, {
+      selected,
+      edit: noop,
+      open: noop,
+      unbind: noop,
+      retryName: noop,
+    }),
+  );
+  expect(html).toContain('重新扫码授权');
+  expect(html).toContain('身份指纹');
+  expect(permissions('codex', 'weixin')).toContain('本人');
+  expect(permissions('claude', 'weixin')).not.toContain('共享');
+});
 const feishu = { ...robot, id: 'r2', channelId: 'feishu', name: '飞书助手' };
 const channels = [
   { id: 'dingtalk', setup: 'qr' as const },

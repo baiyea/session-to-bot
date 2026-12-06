@@ -1,4 +1,5 @@
 import type { MessageSent, ReplyTarget } from '../../core/models.js';
+import { fragments } from '../../lib/fragments.js';
 import type { WSClient } from './sdk.js';
 import { messageId, openId } from './event.js';
 
@@ -39,22 +40,6 @@ async function request(
     // Never expose provider responses, request bodies or network diagnostics.
   }
   throw new Error('飞书 API 请求失败');
-}
-
-function* fragments(text: string) {
-  let part = '',
-    bytes = 0;
-  for (const char of text) {
-    const size = Buffer.byteLength(char);
-    if (bytes + size > 3000) {
-      yield part;
-      part = '';
-      bytes = 0;
-    }
-    part += char;
-    bytes += size;
-  }
-  if (part) yield part;
 }
 
 export function feishuHttp(config: { appKey: string; appSecret: string }) {

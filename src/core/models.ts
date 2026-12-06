@@ -20,6 +20,7 @@ export type ProvisioningPollDiagnostic =
   | {
       state:
         | 'waiting'
+        | 'pin_required'
         | 'success'
         | 'expired'
         | 'rejected'
@@ -44,6 +45,7 @@ export type ProvisioningStatus = { diagnostic?: ProvisioningPollDiagnostic } & (
     }
 );
 export type RobotMessage = {
+  deliveryState?: 'pending' | 'submitted' | 'waiting' | 'unknown' | 'cancelled';
   id: number;
   direction: 'in' | 'out';
   origin?: 'agent' | 'system';

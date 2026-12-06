@@ -2,7 +2,7 @@
 import claudeIcon from './claude.png';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { applyLatest, applyOlder, type DetailView } from './session-history';
+import { applyLatest, applyOlder, refreshSegments, type DetailView } from './session-history';
 import type {
   RobotMessage,
   SessionWorkspace as WorkspaceDetail,
@@ -64,6 +64,10 @@ export default function SessionDetail({
   onRobot,
 }: Props) {
   const [view, setView] = useState<DetailView>();
+  const visible = useRef(view);
+  useEffect(() => {
+    visible.current = view;
+  }, [view]);
   const [error, setError] = useState('');
   const [paging, setPaging] = useState(false);
   const [historyError, setHistoryError] = useState('');
@@ -92,6 +96,7 @@ export default function SessionDetail({
   useEffect(() => {
     let active = true;
     let pending = false;
+    let poll = 0;
     const key = { agent, sessionId };
     async function refresh() {
       if (pending) return;
@@ -109,7 +114,12 @@ export default function SessionDetail({
         setError('');
         if (!detail.binding) return;
         try {
-          const latest = await call<WorkspaceHistory>({ command: 'listRobotMessages', key });
+          let latest = await call<WorkspaceHistory>({ command: 'listRobotMessages', key });
+          if (active && detail.binding.channel === 'weixin') {
+            latest = await refreshSegments(visible.current, latest, poll++, before =>
+              call<WorkspaceHistory>({ command: 'listRobotMessages', key, before }),
+            );
+          }
           if (!active) return;
           setView(current => applyLatest(current, detail, latest));
           setHistoryError('');
@@ -389,7 +399,15 @@ export default function SessionDetail({
   );
 }
 
-function Message({
+const deliveryLabels = {
+  submitted: '已提交至微信',
+  waiting: '待补发 · 等待本人新消息',
+  unknown: '发送结果未知，不重发',
+  pending: '待提交',
+  cancelled: '已取消',
+};
+
+export function Message({
   platform,
   message,
   robotName,
@@ -434,8 +452,15 @@ function Message({
             {agent ? agentName(platform) : message.origin === 'system' ? '系统提示' : '机器人发出'}
           </strong>
           <small>
-            经{robotName}回复{message.chatName}
+            {message.deliveryState
+              ? `${robotName} → ${message.chatName}`
+              : `经${robotName}回复${message.chatName}`}
           </small>
+          {message.deliveryState && (
+            <small className="status" data-state={message.deliveryState}>
+              {deliveryLabels[message.deliveryState]}
+            </small>
+          )}
           {time}
         </div>
         <p>{message.text}</p>

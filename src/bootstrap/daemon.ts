@@ -82,6 +82,7 @@ export async function startDaemon(paths = controlPaths()) {
     ).unref();
     runtime = createRuntime({
       store,
+      weixinEnabled: process.env.SESSION_TO_BOT_WEIXIN === '1',
       credentials: store.credentials,
       agent: {
         listSessions: async options =>

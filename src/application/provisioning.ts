@@ -18,6 +18,7 @@ export type {
 import { RegistrationExpired } from '../lib/identity.js';
 export { RegistrationExpired };
 export class RegistrationConflict extends Error {}
+export class RegistrationIdentityChanged extends RegistrationConflict {}
 export class RegistrationSessionUnavailable extends Error {}
 export class ReceiptStorageError extends Error {}
 export class CredentialChange extends Error {
@@ -30,6 +31,8 @@ export class CredentialChange extends Error {
 }
 
 type Attempt = {
+  expectedRobotId?: string;
+  ticket?: DeviceTicket;
   newOnly?: boolean;
   session: SessionRef | null;
   robotId: string;
@@ -57,8 +60,10 @@ export function createProvisioning(
     receipt: RobotReceipt,
     previous?: string,
     newOnly?: boolean,
+    expectedRobotId?: string,
   ) => Promise<SessionBinding | string>,
   publicId: (receipt: RobotReceipt) => string,
+  qrOnly = false,
 ) {
   const attempts = new Map<string, Attempt>();
   let closed = false;
@@ -66,6 +71,7 @@ export function createProvisioning(
   function stopPending(attempt: Attempt, state: 'expired' | 'cancelled') {
     if (attempt.status.state !== 'pending' || attempt.status.saving) return;
     clearTimeout(attempt.expiration);
+    attempt.ticket = undefined;
     attempt.status = { state };
     attempt.controller.abort();
     if (!attempt.session) attempts.delete(attempt.robotId);
@@ -84,6 +90,7 @@ export function createProvisioning(
         receipt,
         previous,
         attempt.newOnly,
+        attempt.expectedRobotId,
       );
       attempt.status =
         typeof binding === 'string'
@@ -96,7 +103,10 @@ export function createProvisioning(
         attempt.status = {
           state: 'failed',
           retryable: false,
-          message: '机器人或会话已绑定，请重新扫码选择其他机器人。',
+          message:
+            error instanceof RegistrationIdentityChanged
+              ? '扫码身份与原机器人不一致，请使用原账号重新扫码。'
+              : '机器人或会话已绑定，请重新扫码选择其他机器人。',
         };
         return;
       }
@@ -128,6 +138,7 @@ export function createProvisioning(
   }
 
   async function wait(attempt: Attempt, ticket: DeviceTicket) {
+    if (provider.submitPin) attempt.ticket = ticket;
     try {
       const receipt = await provider.waitForRobot(ticket, attempt.controller.signal, diagnostic => {
         if (!attempt.controller.signal.aborted) attempt.diagnostic = diagnostic;
@@ -145,6 +156,8 @@ export function createProvisioning(
         error instanceof RegistrationExpired
           ? { state: 'expired' }
           : { state: 'failed', retryable: false, message: '扫码创建未完成，请重新发起扫码。' };
+    } finally {
+      attempt.ticket = undefined;
     }
   }
 
@@ -165,6 +178,7 @@ export function createProvisioning(
       retained?: RobotReceipt,
       originalCwd?: string,
       newOnly = false,
+      expectedRobotId?: string,
     ): Promise<ProvisioningInvitation> {
       if (closed) return Promise.reject(new Error('管理后台正在退出'));
       const id = randomUUID();
@@ -208,7 +222,7 @@ export function createProvisioning(
           if (duration <= 0) throw new RegistrationExpired();
           const invitation = {
             id,
-            verificationUrl: ticket.verificationUrl,
+            ...(qrOnly ? {} : { verificationUrl: ticket.verificationUrl }),
             qrCode,
             expiresAt: ticket.expiresAt,
           };
@@ -223,6 +237,7 @@ export function createProvisioning(
         });
       const attempt: Attempt = {
         newOnly,
+        expectedRobotId,
         session,
         originalCwd: session?.cwd,
         robotId: reservedId ?? id,
@@ -232,6 +247,26 @@ export function createProvisioning(
       };
       attempts.set(key, attempt);
       return start;
+    },
+    submitPin(id: string, pin: string) {
+      const attempt = find(id);
+      if (
+        !provider.submitPin ||
+        !attempt?.ticket ||
+        attempt.status.state !== 'pending' ||
+        attempt.status.saving ||
+        attempt.diagnostic?.state !== 'pin_required' ||
+        Date.now() >= attempt.ticket.expiresAt ||
+        !/^[0-9]{1,12}$/.test(pin)
+      )
+        return false;
+      try {
+        provider.submitPin(attempt.ticket, pin);
+        attempt.diagnostic = { state: 'waiting' };
+        return true;
+      } catch {
+        return false;
+      }
     },
     retry(id: string, expectedCwd?: string, confirmation?: string) {
       const attempt = find(id);
