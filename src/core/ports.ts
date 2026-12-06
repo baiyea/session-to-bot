@@ -73,6 +73,7 @@ export interface ChannelPort {
     robotId: string,
     secret: Payload,
     onConnected?: () => void,
+    onFailed?: () => void,
   ): ChannelAdapter & { readonly connected: boolean };
 }
 export interface CredentialVault {
@@ -130,6 +131,7 @@ export interface Repository extends DeliveryRepository {
   listRobotMessages(id: string, before?: RobotMessageCursor): RobotMessagePage;
   lastDelivery(): BridgeStatus['lastDelivery'];
   pendingRegistrationId(key: SessionKey): string | undefined;
+  registrationChannel(id: string): { channelId: string; newOnly: boolean } | undefined;
   releaseRegistration(id: string): void;
   registrationCwd(id: string): string | undefined;
   setRegistrationCwd(id: string, cwd: string): void;

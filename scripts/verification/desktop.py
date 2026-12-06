@@ -9,6 +9,9 @@ from urllib.parse import urljoin
 from playwright.sync_api import expect, sync_playwright
 
 
+CREATE_DINGTALK = re.compile(r"^(创建钉钉机器人|创建机器人|继续钉钉授权)$")
+
+
 def verify_prototype(browser):
     tab = browser.new_page()
     tab.goto(Path("docs/design/workspace.html").resolve().as_uri() + "?demo")
@@ -24,10 +27,36 @@ def verify_prototype(browser):
     expect(tab.locator(".joint")).to_have_text("未绑定")
     tab.get_by_role("button", name="Codex", exact=True).click()
     tab.get_by_role("button", name="机器人绑定交互，未绑定").click()
-    tab.get_by_role("button", name="创建机器人").click()
+    tab.get_by_role("button", name=CREATE_DINGTALK).click()
     tab.get_by_role("button", name="模拟扫码确认").click()
     expect(tab.locator(".context")).to_contain_text("已绑定 钉钉助手 6")
     expect(tab.locator(".messages")).to_contain_text("暂无消息")
+    tab.get_by_role("button", name="机器人", exact=True).click()
+    tab.get_by_role("button", name="添加飞书机器人").click()
+    tab.get_by_text("手动填写 App ID", exact=True).click()
+    tab.get_by_label("机器人名称").fill("飞书示例")
+    tab.get_by_label("App ID").fill("demo-app-001")
+    tab.get_by_role("button", name="测试连接").click()
+    tab.get_by_role("button", name="保存机器人").click()
+    expect(tab.locator(".joint")).to_have_text("未绑定")
+    expect(tab.locator(".context")).to_contain_text("飞书已连接")
+    tab.get_by_role("button", name="编辑").click()
+    expect(tab.get_by_label("App Secret")).to_be_empty()
+    tab.keyboard.press("Escape")
+    tab.get_by_role("button", name="Codex", exact=True).click()
+    tab.get_by_role("button", name="Windows 安装包验收，未绑定").click()
+    tab.get_by_role("button", name="绑定机器人", exact=True).click()
+    tab.get_by_role("radio", name=re.compile("飞书示例")).check()
+    dialog = tab.locator("dialog")
+    expect(dialog).to_contain_text("群成员可见")
+    dialog.get_by_role("button", name="创建飞书机器人").click()
+    tab.get_by_text("模拟授权异常").click()
+    tab.get_by_role("button", name="模拟目录变更").click()
+    tab.get_by_role("button", name="取消").click()
+    tab.get_by_role("button", name="继续飞书授权").click()
+    expect(dialog).to_contain_text("确认飞书授权")
+    tab.get_by_role("button", name="确认绑定到此目录").click()
+    expect(tab.locator(".context")).to_contain_text("已绑定 飞书助手")
     tab.close()
 
 
@@ -99,6 +128,8 @@ def verify(browser, backend, env):
     expect(work).to_contain_text("请从中栏选择会话")
     expect(button("绑定机器人")).to_have_count(0)
     click("机器人")
+    verify_connection_retry(page)
+    verify_feishu_form(page)
     for width in (1565, 1440, 1024, 900):
         page.set_viewport_size({"width": width, "height": 900})
         assert page.locator(".entries section").evaluate_all("els => els.map(e => e.ariaLabel)") == ["钉钉", "飞书"]
@@ -253,10 +284,10 @@ def verify(browser, backend, env):
         route.fulfill(response=response, json=data)
 
     page.route("**/api/control", busy_detail)
-    expect(button("创建机器人")).to_be_disabled(timeout=6500)
+    expect(button(CREATE_DINGTALK)).to_be_disabled(timeout=6500)
     page.unroute("**/api/control", busy_detail)
-    expect(button("创建机器人")).to_be_enabled(timeout=6500)
-    click("创建机器人")
+    expect(button(CREATE_DINGTALK)).to_be_enabled(timeout=6500)
+    click(CREATE_DINGTALK)
     qr = page.get_by_alt_text("钉钉扫码创建机器人的二维码")
     expect(qr).to_be_visible()
     expect(dialog.get_by_role("link")).to_have_attribute("href", re.compile(r"^https://example[.]org/[0-9]+$"))
@@ -268,7 +299,7 @@ def verify(browser, backend, env):
     second = login()
     button("Codex", second).click()
     second.locator(".item").filter(has_text="Windows").click()
-    button("创建机器人", second).click()
+    button(CREATE_DINGTALK, second).click()
     expect(second.get_by_role("link")).to_be_visible()
     second.keyboard.press("Escape")
     expect(second.locator("dialog")).to_have_count(0)
@@ -279,7 +310,7 @@ def verify(browser, backend, env):
     second.close()
     click("取消")
     click("绑定机器人")
-    dialog.get_by_role("button", name="创建机器人").click()
+    dialog.get_by_role("button", name=CREATE_DINGTALK).click()
     expect(dialog).to_contain_text("Windows 安装包验收")
     page.get_by_text("手动填写 App Key").click()
     for field, value in [("机器人名称", "示例"), ("App Key", "fixture"), ("App Secret", "example")]:
@@ -324,15 +355,15 @@ def verify(browser, backend, env):
     expect(page.locator(".pair")).to_contain_text("AppID · ding-list")
     click("Codex")
     item("消息回执整理")
-    click("创建机器人")
+    click(CREATE_DINGTALK)
     expect(qr).to_be_visible()
     backend.stdin.write("confirm ding-session\n")
     backend.stdin.flush()
     expect(dialog).to_have_count(0)
     expect(page.locator(".context")).to_contain_text("已绑定 会话助手")
-    expect(button("创建机器人")).to_have_count(0)
+    expect(button(CREATE_DINGTALK)).to_have_count(0)
     item("项目名称")
-    click("创建机器人")
+    click(CREATE_DINGTALK)
     expect(qr).to_be_visible()
     backend.stdin.write("confirm ding-unknown\n")
     backend.stdin.flush()
@@ -343,6 +374,77 @@ def verify(browser, backend, env):
     verify_registrations(page, backend, login)
     assert not errors, errors
     print("Modes, concurrent windows, QR, credentials and CLI OK")
+
+
+def verify_connection_retry(page):
+    def mixed(route):
+        if route.request.post_data_json["command"] != "status":
+            return route.continue_()
+        response = route.fetch()
+        data = response.json()
+        data["data"]["robots"][-1]["status"] = "error"
+        route.fulfill(response=response, json=data)
+
+    page.route("**/api/control", mixed)
+    try:
+        page.get_by_role("button", name="桥接运行中").click()
+        dialog = page.locator("dialog")
+        expect(dialog.get_by_role("button", name="停止桥接")).to_be_visible()
+        retry = dialog.get_by_role("button", name="重试失败的连接")
+        expect(retry).to_be_visible(timeout=8000)
+    finally:
+        page.unroute("**/api/control", mixed)
+    with page.expect_request(lambda request: request.url.endswith("/api/control")
+                             and request.post_data_json["command"] == "start"):
+        retry.click()
+    expect(dialog).to_have_count(0)
+    page.get_by_role("button", name="桥接运行中").click()
+    expect(retry).to_have_count(0)
+    page.keyboard.press("Escape")
+
+
+def verify_feishu_form(page):
+    # Inspect the real UI's requests without contacting Feishu or creating an app.
+    requests = []
+
+    def offline(route):
+        data = route.request.post_data_json
+        if data["command"] not in {"startProvisioning", "testRobot"}:
+            return route.continue_()
+        requests.append(data)
+        route.fulfill(json={"ok": False, "message": "测试环境离线"})
+
+    page.route("**/api/control", offline)
+    try:
+        dialog = page.locator("dialog")
+        page.get_by_role("button", name="添加飞书机器人").click()
+        expect(dialog).to_contain_text("测试环境离线")
+        expect(dialog).to_contain_text("仅保存机器人")
+        assert requests[-1]["key"] is None and requests[-1]["newOnly"]
+        assert requests[-1]["channel"] == "feishu"
+        dialog.get_by_text("手动填写 App ID").click()
+        for field, value in [("机器人名称", "示例"), ("App ID", "example"), ("App Secret", "example")]:
+            dialog.get_by_label(field, exact=True).fill(value)
+        dialog.get_by_role("button", name="测试连接").click()
+        expect(dialog).to_contain_text("测试环境离线")
+        assert requests[-1]["robot"]["channelId"] == "feishu"
+        expect(dialog.get_by_role("button", name="保存机器人")).to_be_disabled()
+        page.keyboard.press("Escape")
+        page.get_by_role("button", name="Codex", exact=True).click()
+        page.locator(".entries .item").filter(has_text="机器人绑定交互").click()
+        page.get_by_role("button", name="绑定机器人", exact=True).click()
+        dialog.get_by_role("button", name="创建飞书机器人").click()
+        expect(dialog).to_contain_text("测试环境离线")
+        expect(dialog).to_contain_text("群成员可见")
+        assert requests[-1]["channel"] == "feishu" and requests[-1]["newOnly"]
+        assert requests[-1]["key"] == {"agent": "codex", "sessionId": "demo-session-003"}
+        dialog.get_by_text("手动填写 App ID").click()
+        expect(dialog.get_by_label("App Secret")).to_be_empty()
+        page.keyboard.press("Escape")
+        page.get_by_role("button", name="机器人", exact=True).click()
+    finally:
+        page.unroute("**/api/control", offline)
+    print("Feishu list, session and credential routing with simulated offline response OK")
 
 
 def verify_registrations(page, backend, login):
@@ -437,7 +539,7 @@ def verify_registrations(page, backend, login):
     click(page, "Codex")
     click(page, "刷新会话")
     page.locator(".entries .item").filter(has_text="目录变更验证").click()
-    click(page, "创建机器人")
+    click(page, CREATE_DINGTALK)
     a = ticket(page)
     send("move-target")
     send(f"confirm moved-app {a}")
@@ -445,7 +547,7 @@ def verify_registrations(page, backend, login):
     click(page, "取消")
     click(page, "刷新会话")
     expect(page.locator(".entries")).to_contain_text("after")
-    click(page, "创建机器人")
+    click(page, CREATE_DINGTALK)
     for text in ("确认钉钉授权", "目录已变更", "moved-app", "/before", "/after"):
         expect(dialog).to_contain_text(text)
     expect(page.locator(".context")).to_contain_text("未绑定机器人")
@@ -463,7 +565,7 @@ def verify_registrations(page, backend, login):
     expect(page.locator(".entries")).not_to_contain_text("Claude 测试")
     click(page, "Claude Code")
     page.locator(".entries .item").filter(has_text="Claude 测试").click()
-    click(page, "创建机器人")
+    click(page, CREATE_DINGTALK)
     a = ticket(page)
     expect(dialog).to_contain_text("Claude Code 原会话")
     expect(dialog).to_contain_text("demo-session-001")

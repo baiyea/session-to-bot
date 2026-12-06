@@ -11,6 +11,7 @@ export type SessionBinding = {
 };
 export type ProvisioningInvitation = {
   id: string;
+  channelId?: string;
   verificationUrl?: string;
   qrCode?: string;
   expiresAt?: number;
@@ -105,6 +106,7 @@ export interface AgentAdapter {
 
 export type BridgeState = 'stopped' | 'running' | 'starting' | 'stopping' | 'error';
 export type BridgeStatus = {
+  channels?: Array<{ id: string; setup: 'qr' | 'manual' }>;
   state: BridgeState;
   pid: number | null;
   robots: Array<{

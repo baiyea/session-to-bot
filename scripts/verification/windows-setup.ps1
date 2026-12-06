@@ -86,6 +86,18 @@ try {
         }
         if ((& "$app\session-to-bot.cmd" --version) -ne $version -or $LASTEXITCODE) { throw 'Installed CLI failed' }
     }
+    Push-Location $root
+    $options, $modulePath = $env:NODE_OPTIONS, $env:NODE_PATH
+    try {
+        $env:NODE_OPTIONS = $env:NODE_PATH = $null
+        $output = & "$app\SessionToBot.exe" "$PSScriptRoot\feishu-sdk.mjs" | Out-String
+        Write-Host $output
+        if ($LASTEXITCODE -or !$output.Contains('Offline Feishu SDK OK')) { throw 'Installed Feishu SDK check failed' }
+    } finally {
+        $env:NODE_OPTIONS = $options
+        $env:NODE_PATH = $modulePath
+        Pop-Location
+    }
     $archive = [IO.Compression.ZipFile]::OpenRead($setup.Replace('-Setup.exe', '.zip'))
     try {
         $count = 0

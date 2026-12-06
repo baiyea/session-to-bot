@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import type { WorkspaceSession } from '../../core/models';
 import { SessionList } from './session-list';
+import { bridgeStartLabel, CreateButtons, permissions } from './workspace-ui';
 
 const noop = () => {};
 const session = (sessionId: string, cwd: string, title = '检查'): WorkspaceSession => ({
@@ -48,6 +49,64 @@ it('handles missing directory, blank title, mixed case and empty results', () =>
 });
 
 const robot = { id: 'r1', name: '助手', status: 'disconnected' } as const;
+const feishu = { ...robot, id: 'r2', channelId: 'feishu', name: '飞书助手' };
+const channels = [
+  { id: 'dingtalk', setup: 'qr' as const },
+  { id: 'feishu', setup: 'qr' as const },
+];
+
+it('keeps legacy robots in DingTalk and filters each enabled channel independently', () => {
+  const list = (query: string) =>
+    renderToStaticMarkup(
+      createElement(RobotList, {
+        robots: [feishu, robot],
+        channels,
+        repeatedNames: new Set<string>(),
+        statusError: '',
+        query,
+        robotId: robot.id,
+        byRobot: new Map(),
+        title: () => '',
+        edit: noop,
+        select: noop,
+      }),
+    );
+  const html = list('');
+  expect(html).toContain('添加飞书机器人');
+  expect(html.indexOf('助手，未绑定')).toBeLessThan(html.indexOf('添加飞书机器人'));
+  expect(html.indexOf('飞书助手，未绑定')).toBeGreaterThan(html.indexOf('添加飞书机器人'));
+  expect(list('飞书')).toContain('没有匹配的机器人');
+});
+
+it('offers session creation per channel and only resumes the channel of a pending invitation', () => {
+  const buttons = (pending?: string) =>
+    renderToStaticMarkup(createElement(CreateButtons, { channels, pending, create: noop }));
+  expect(buttons()).toContain('创建飞书机器人');
+  expect(buttons()).toContain('创建钉钉机器人');
+  expect(buttons('feishu')).toContain('继续飞书授权');
+  expect(buttons('feishu')).not.toContain('创建钉钉机器人');
+});
+
+it('shows Feishu status and explains visibility and local permissions for both agents', () => {
+  expect(
+    renderToStaticMarkup(
+      createElement(RobotDetail, {
+        selected: feishu,
+        edit: noop,
+        open: noop,
+        unbind: noop,
+        retryName: noop,
+      }),
+    ),
+  ).toContain('飞书正在重连');
+  for (const agent of ['codex', 'claude']) {
+    const warning = permissions(agent, 'feishu');
+    expect(warning).toContain('飞书');
+    expect(warning).toContain('群成员可见');
+    expect(warning).toContain('共享');
+    expect(warning).toContain(agent === 'codex' ? 'Desktop' : '本机已授权');
+  }
+});
 const binding = {
   robotId: 'r1',
   id: 'link',
@@ -108,4 +167,12 @@ it('shows connection independently and only offers binding removal on robot deta
   const free = renderToStaticMarkup(createElement(RobotDetail, props));
   expect(free).toContain('从中栏选中会话');
   expect(free).not.toMatch(/查看会话|解除绑定|确认绑定/);
+});
+
+it('offers start as a retry only when some connections failed while running', () => {
+  const failed = { ...feishu, status: 'error' as const };
+  expect(bridgeStartLabel({ state: 'running', robots: [robot, failed] })).toBe('重试失败的连接');
+  expect(bridgeStartLabel({ state: 'running', robots: [robot] })).toBeUndefined();
+  expect(bridgeStartLabel({ state: 'stopped', robots: [failed] })).toBe('启动桥接');
+  expect(bridgeStartLabel({ state: 'starting', robots: [failed] })).toBeUndefined();
 });

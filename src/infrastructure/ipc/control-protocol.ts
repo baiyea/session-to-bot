@@ -14,7 +14,13 @@ import type {
 
 import type { ControlRequest, ControlResponse } from '../../core/commands.js';
 export type { ControlRequest, ControlResponse, ControlHandler } from '../../core/commands.js';
-export type RobotInput = { id?: string; name: string; appKey: string; appSecret: string };
+export type RobotInput = {
+  id?: string;
+  channelId?: string;
+  name: string;
+  appKey: string;
+  appSecret: string;
+};
 
 export function controlPaths(
   directory = process.env.SESSION_TO_BOT_HOME ??

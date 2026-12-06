@@ -4,6 +4,63 @@ import { createRuntime } from './runtime.js';
 import { indexPorts } from './registry.js';
 import type { AgentPort, ChannelPort } from '../core/ports.js';
 import type { InboundMessage } from '../core/models.js';
+import { dingTalkPort } from '../channels/dingtalk/adapter.js';
+import { codexPort } from '../agents/codex/adapter.js';
+
+it('resumes the correct channel, rejects concurrent switches and frees cancelled reservations', async () => {
+  const store = openStore(':memory:');
+  const key = { agent: 'codex', sessionId: 'original' };
+  const providers = indexPorts(
+    ['X', 'Y'].map(id => ({
+      ...dingTalkPort({
+        begin: async () => ({
+          verificationUrl: 'https://example.org',
+          expiresAt: Date.now() + 60_000,
+          deviceCode: '',
+          intervalMs: 0,
+        }),
+        waitForRobot: (_ticket, signal) =>
+          new Promise((_resolve, reject) => signal.addEventListener('abort', reject)),
+      }),
+      id,
+    })),
+  );
+  const options = {
+    store,
+    credentials: store.credentials,
+    providers,
+    defaultAgent: 'codex',
+    defaultChannel: 'X',
+    agents: indexPorts([
+      codexPort({ listSessions: async () => [{ ...key, title: 't', cwd: '/work' }] }),
+    ]),
+    openWeb: async () => new URL('http://localhost'),
+  };
+  let runtime = createRuntime(options);
+  const start = (channel: string) => runtime.handle({ command: 'startProvisioning', key, channel });
+  const workspace = () => runtime.handle({ command: 'getSessionWorkspace', key });
+  try {
+    expect(await runtime.handle({ command: 'status' })).toMatchObject({
+      data: { channels: [{ id: 'X' }, { id: 'Y' }] },
+    });
+    const first = await start('X');
+    if (!first.ok) throw new Error(first.message);
+    expect(await start('Y')).toMatchObject({ ok: false });
+    await runtime.handle({ command: 'cancelProvisioning', id: (first.data as { id: string }).id });
+    expect(await start('Y')).toMatchObject({ ok: true, data: { channelId: 'Y' } });
+    expect(await workspace()).toMatchObject({ data: { provisioning: { channelId: 'Y' } } });
+    const reserved = store.pendingRegistrationId(key)!;
+    await runtime.stop();
+    await store.credentials.set(reserved, { appKey: 'key', appSecret: 'kept' });
+    runtime = createRuntime(options);
+    expect(await start('X')).toMatchObject({ ok: false });
+    expect(await workspace()).toMatchObject({ data: { provisioning: { channelId: 'Y' } } });
+    expect(await store.credentials.get(reserved)).toMatchObject({ appSecret: 'kept' });
+  } finally {
+    await runtime.stop();
+    store.close();
+  }
+});
 it('routes four independent combinations and rejects spoofed input', async () => {
   const store = openStore(':memory:');
   const inputs = new Map<string, (msg: InboundMessage) => Promise<void>>();

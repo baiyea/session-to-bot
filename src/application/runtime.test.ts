@@ -33,7 +33,14 @@ it('runs with no robots and connects the first robot without restarting', async 
     openWeb: async () => new URL('http://localhost'),
     channel: () => adapter,
   });
-  const running = { ok: true, data: { state: 'running', robots: [] } };
+  const running = {
+    ok: true,
+    data: {
+      state: 'running',
+      robots: [],
+      channels: [{ id: 'dingtalk' }, { id: 'feishu', setup: 'qr' }],
+    },
+  };
   try {
     await expect(runtime.handle({ command: 'start' })).resolves.toMatchObject(running);
     await expect(runtime.handle({ command: 'status' })).resolves.toMatchObject(running);
@@ -44,6 +51,12 @@ it('runs with no robots and connects the first robot without restarting', async 
         robot: { name: 'First', appKey: 'test', appSecret: 'test' },
       }),
     ).resolves.toMatchObject({ ok: true });
+    expect(adapter.connect).toHaveBeenCalledOnce();
+    const robot = { name: 'same', appKey: 'test', appSecret: 'test' };
+    expect(await runtime.handle({ command: 'testRobot', robot })).toMatchObject({ ok: true });
+    expect(
+      await runtime.handle({ command: 'testRobot', robot: { ...robot, appSecret: 'different' } }),
+    ).toMatchObject({ ok: false });
     expect(adapter.connect).toHaveBeenCalledOnce();
     await expect(runtime.handle({ command: 'status' })).resolves.toMatchObject({
       data: { state: 'running', robots: [{ status: 'connected' }] },
