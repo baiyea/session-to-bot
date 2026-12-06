@@ -1,0 +1,219 @@
+# SessionToBot 的 GitHub 开发与发布流程
+
+日常开发从 `main` 开短期分支，一个 PR 解决一个问题。**合并前审查代码和测试结果，发布前验收用户将收到的安装包。** 多个 PR 可以合在一个版本里发布。
+
+本文以 [GitHub Flow][flow] 为基础。只维护一个长期分支、默认使用 Squash merge、双平台检查和实机验收都是本项目的建议。自动化范围以仓库工作流为准，能否绕过检查取决于 GitHub 仓库设置。
+
+## 当前流程
+
+第 1–5 节是今天可执行的操作指南。下图中，合并后的检查、打包和创建草稿都需人工发起。第 6 节列出实现状态和两个待实施的 PR。
+
+```mermaid
+flowchart TD
+    A["明确验收标准，从 main 开分支"] --> B["开发、补测试并本机验证"]
+    B --> C["推送分支，提交或更新 PR"]
+    C --> D["Actions 检查 Windows 和 macOS"]
+    C --> E["人工审查改动和验证证据"]
+    D --> F{"检查和审查都通过？"}
+    E --> F
+    F -->|否| B
+    F -->|是| G["合并到 main，删除短期分支"]
+    G --> H["手动验证合并后的提交"]
+    H -->|失败| I["修复或撤回，暂停发布"]
+    H -->|通过且准备发版| J["手动打包，核对提交和校验和"]
+    J --> K["创建 Release 草稿，验收同一批安装包"]
+    K -->|通过| L["维护者确认发布"]
+    K -->|失败| I
+```
+
+## 1. 明确范围，创建分支
+
+- 大功能或缺陷先建 Issue，写清现状、预期行为和可复现的验收步骤。小改动直接写在 PR 中。
+- 先读[仓库开发指南](../AGENTS.md)和目标目录的规则。按根指南要求同步钉钉渠道文档。涉及管理页时，遵循[原型与每日清单规则](design/AGENTS.md)。
+- 先运行 `git status -sb`。有其他任务的改动时，保留原工作区，另建 worktree。不要为了切分支清空工作区。
+
+工作区干净时，在仓库根目录执行。下面以修复重复回包为例，分支名按任务替换。
+
+```powershell
+git fetch origin
+git switch --no-track -c codex/fix-duplicate-reply origin/main
+```
+
+## 2. 开发和本机验证
+
+修缺陷时先写能复现问题的测试，再修复并确认测试通过。功能改动覆盖正常路径和关键失败路径。把无关重构、全仓格式化和依赖升级拆到其他 PR。
+
+使用 [.node-version](../.node-version) 指定的 Node.js 和 [package.json](../package.json) 中 `packageManager` 指定的 pnpm。代码改动在仓库根目录逐项执行，失败后先定位原因。
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm run check:boundaries
+pnpm run lint
+pnpm run typecheck
+pnpm test
+pnpm run build:node
+pnpm run build:web
+```
+
+| 改动范围           | 额外验证                                                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| 纯文档             | 检查链接、示例命令和图表预览。可省略本机构建，PR 仍按仓库规则运行检查。                                                   |
+| 管理页或托盘       | 使用独立的 `SESSION_TO_BOT_HOME` 启动 `pnpm run tray`，核对进程入口和关键交互。管理页附脱敏截图，完成验证后更新对应清单。 |
+| 渠道、Agent 或存储 | 覆盖重复消息、绑定变更和中断恢复等受影响场景。涉及迁移时，用隔离数据验证旧库升级和恢复。                                  |
+| 打包或安装         | 用候选安装包验证受影响平台。涉及 Windows 升级时，按第 5 节测试两个不同构建。                                              |
+
+只有获得明确授权后才用测试机器人发送真实消息。记录原会话是否完成、回复是否回到原聊天。无法实测时写明缺口。不要上传凭据、数据库、聊天原文或含密钥的日志。
+
+## 3. 提交 PR
+
+1. 用 `git add -- <文件路径>` 逐项暂存，运行 `git diff --cached --check` 和 `git diff --cached` 核对范围。提交后用 `git push -u origin HEAD` 推送当前任务分支。
+2. 在 GitHub 创建 PR，目标分支选 `main`。需要早期反馈时选 **Draft**，完成自查后点 **Ready for review**。
+3. 按 [PR 模板](../.github/pull_request_template.md) 填写改动和验证结果。后续修复推到同一分支，PR 会自动更新。
+
+本机启用 Husky 时，[提交前钩子](../.husky/pre-commit)运行 `lint-staged`，可能修改暂存文件。[推送前钩子](../.husky/pre-push)运行类型检查、lint 和测试。若使用 `--no-verify` 或 `HUSKY=0`，在 PR 中列出跳过的检查、原因和补验结果。
+
+PR 描述可以直接按以下提纲填写。
+
+```markdown
+## 改动与验证
+
+- 问题与关联 Issue
+- 用户可观察到的变化，以及本次不涉及的范围
+- 验收步骤、运行平台、检查命令和实际结果
+- 尚未验证或跳过的项目、原因和补验安排
+- 兼容性风险、数据迁移和撤回方式（如适用）
+```
+
+## 4. 检查、审查与合并
+
+[Check desktop platforms](../.github/workflows/check.yml) 在 PR 创建、重新打开或推送新提交时运行，也支持手动触发。Windows 和 macOS 分别安装锁定依赖，执行 lint、类型检查、测试和 Node/Web 构建。**当前工作流未显式运行 `check:boundaries`，代码 PR 需附本机结果。**
+
+合并前由维护者逐项确认。
+
+- [ ] PR 已退出草稿状态，改动符合验收标准，没有无关文件或敏感信息。
+- [ ] 最新提交对应的两个平台检查均成功。若失败，打开 **Checks → Details** 找到失败步骤，修复后推送并等待新结果。缺失、跳过或取消的检查需查明原因。
+- [ ] 审查意见已处理，所需审批有效。若 `main` 的新改动影响本 PR，更新分支并重新验证。
+- [ ] 高风险改动有验证证据和恢复办法，未测项目已明确列出。
+
+默认选择 **Squash and merge**，用能说明改动的 PR 标题作为提交标题。合并后删除远端任务分支，记录合并提交 SHA。
+
+当前 `main` 更新不会自动触发检查。进入 **Actions → Check desktop platforms → Run workflow**，选 `main`，核对运行记录中的 SHA。若主分支已经前进，这次结果只适用于新提交。失败时暂停发版，另开修复或撤回 PR。涉及数据库迁移时，单独评估数据恢复，撤回代码不会自动还原数据。
+
+## 5. 按版本发布
+
+当前 [Package desktop apps](../.github/workflows/dist.yml) 仅支持手动触发。它在 macOS 上生成 DMG、Windows x64 ZIP 和 Setup.exe，校验后上传 Actions 构建产物，再在 Windows 上运行安装验证。**上传产物后仍须等待 `verify-installer` 成功。** 工作流不会创建标签或发布 Release。
+
+1. **选定提交。** 建议单开一个发版 PR，同时更新 `package.json` 和 `docs/releases/vX.Y.Z.md`。根据上次发版以来的 PR 和关键改动写明用户可见变化、升级步骤和已知限制。合并后确认版本号与计划使用的标签一致，记录已通过主分支检查的完整 SHA。
+2. **生成候选包。** 在 **Actions → Package desktop apps → Run workflow** 选择 `main`。核对运行 SHA 与选定提交一致。若不同，停止发版，重新选定并验证提交。
+3. **准备草稿。** 两个任务都成功后，下载该次运行的 `session-to-bot` 产物。为已验证的 SHA 创建版本标签，核对标签指向，再创建 Release 草稿。附上安装包、各自的 `.sha256`、更新说明和已知限制。
+4. **验收候选包。** 核对文件哈希、目标架构及签名状态。在对应系统验证安装、启动、托盘和管理页。升级要验证绑定和历史数据保留。把平台、SHA、Actions 运行链接、实测结果和未测项记入[验收记录](verification/)。
+5. **确认发布。** 维护者确认标签、安装包和验收记录一致后发布草稿。验收后不重新打包。若文件有变，重新校验并验收。发布后发现严重问题，标明受影响版本，修复后发新版本，不覆盖旧标签或安装包。
+
+### Windows 覆盖升级
+
+当前 Actions 没有给 [Windows 安装验证脚本](../scripts/verification/windows-setup.ps1) 传入 `-PreviousSetup`。验证从旧版升级时，在干净的 Windows 测试账号或虚拟机中检出候选提交，把候选 Setup.exe、ZIP 和两份校验文件放入仓库根目录的 `release/`。旧版 Setup.exe 和同名 `.sha256` 放在另一目录。
+
+```powershell
+$previousSetup = Read-Host '上一正式版 Setup.exe 的完整路径'
+pwsh -NoProfile -File ./scripts/verification/windows-setup.ps1 -PreviousSetup $previousSetup
+```
+
+脚本要求两个不同的 Web 构建，检查旧资源清理、用户文件保留、卸载和原目录重装。它使用隔离数据，发现已有安装登记或快捷方式时会拒绝覆盖。真实绑定和历史数据保留需单独验证。首次发布没有旧版时，记录升级测试不适用。
+
+## 6. 分两个 PR 完善 GitHub Actions
+
+### 实现状态
+
+核对日期为 2026-12-06。以下以 SessionToBot 的 `main`（`0bea2d3`）为基准。“已实现”表示仓库中有相应配置或脚本。是否运行成功要看对应提交的日志，是否强制执行要看远端规则。
+
+| 能力           | 已实现                                                                                       | 待办                                               |
+| -------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| 双平台常规检查 | [check.yml](../.github/workflows/check.yml) 支持 PR 和手动运行，权限只读                     | PR 1 增加主分支触发、模块边界检查和取消过时运行    |
+| 主分支保护     | 远端规则待核实                                                                               | PR 1 由维护者核对必需检查和绕过权限，补齐缺失规则  |
+| macOS 安装包   | 手动打包校验 DMG 完整性。[package.py](../scripts/verification/package.py) 有 `.app` 验证分支 | PR 2 从候选 DMG 取出应用，实际启动并测试           |
+| Windows 安装包 | [dist.yml](../.github/workflows/dist.yml) 已验证 ZIP 并运行安装脚本，脚本支持旧包参数        | PR 2 对接可信旧构建，自动验证覆盖升级              |
+| 版本发布       | 可手动生成安装包和 SHA-256                                                                   | 发版 PR 可立即采用。标签触发和自动创建草稿另行配置 |
+
+借鉴 [Codex-App-Manager 的常规 CI][cam-ci]、[macOS 应用测试][cam-mac]和 [Windows 安装包检查][cam-win]，把日常检查与较慢的安装包测试分开。其[发版 PR #530][cam-pr] 和[发布记录][cam-run]展示了如何从发布说明追溯到同一版本的构建。SessionToBot 复用现有 Node.js 和 NSIS 脚本，保留人工发布。
+
+### 两个 PR 完成后的流程
+
+```mermaid
+flowchart TD
+    A["创建或更新 PR"] --> B["PR 1 · 双平台常规检查"]
+    A --> C{"PR 2 · 改动影响安装包？"}
+    C -->|是| D["打包并验证 macOS 启动和 Windows 升级"]
+    C -->|否| E["记录无需打包的原因"]
+    D --> F["汇总安装包检查结果"]
+    E --> F
+    B --> G{"必需检查和人工审查通过？"}
+    F --> G
+    G -->|否| A
+    G -->|是| H["合并后自动检查 main"]
+    H -->|通过且准备发版| I["按第 5 节手动打包、验收和发布"]
+```
+
+### PR 1 · 自动验证主分支并强制执行常规检查
+
+**实施步骤**
+
+1. 修改 `check.yml`，保留 `pull_request` 和 `workflow_dispatch`，增加仅针对 `main` 的 `push`。保留现有双平台任务名称。安装依赖后运行 `pnpm run check:boundaries`，再执行原有检查。
+2. 设置 `concurrency`。同一工作流内按 PR 编号分组，仅 PR 启用 `cancel-in-progress`。主分支和手动运行使用独立运行 ID，避免漏验合并提交。常规检查不加路径过滤。
+3. 保持 `contents: read`，把本次工作流引用的 Action 固定到审核过的完整提交 SHA，旁注版本号。
+4. 等两个平台首次运行后，维护者在 **Settings → Rules → Rulesets** 或 **Branches** 核对 `main`。要求通过 PR 合并，按检查面板的实际名称选择两个必需检查，禁止强推和删除。单人维护可设零个必需审批，多人维护建议至少一名其他维护者批准。记录规则生效范围及绕过权限。
+
+**验收标准**
+
+- [ ] 普通代码 PR 和纯文档 PR 都出现两个平台检查，日志中可见模块边界检查。手动运行仍可用。
+- [ ] 同一 PR 检查运行中再次推送，旧运行取消，新运行完成。其他 PR 和主分支运行不受影响。
+- [ ] 用无绕过权限的账号，在独立测试 PR 中引入可撤销的模块边界违规。标记 **Ready for review**，确认合并面板明确列出失败的必需检查。修复后确认该阻碍解除，关闭测试 PR，无需合并。草稿状态不能证明规则生效。
+- [ ] 合并 PR 1 后，`push` 自动触发双平台检查，运行 SHA 等于合并提交 SHA。附运行链接和规则验证结果。无权核实远端设置时，将该项保留为待验收。
+
+### PR 2 · 高风险 PR 自动验证桌面安装包
+
+**实施步骤**
+
+1. 扩展 `dist.yml`，保留手动全量运行。PR 先比较目标分支与当前改动，覆盖新增、删除和重命名。首版对 `src/**`、`scripts/**`、`.github/workflows/**`、依赖清单与锁文件、Node.js 版本及构建配置运行双平台打包。纯文档改动可跳过，测试读取的原型或样例除外。无法判断范围时执行全量验证。
+2. 增加始终报告结果的汇总任务，例如 `Package verification`。仅在明确无需打包时允许跳过平台任务。需要打包时，构建、macOS 和 Windows 验证必须全部成功。检测失败、任务缺失或意外跳过均不得报成功。验证稳定后，维护者将汇总任务设为必需。避免对整个必需工作流配置 [路径过滤][paths]，否则无关 PR 可能一直等待检查。
+3. macOS 安装 Python Playwright 和 Chromium，只读挂载候选 DMG。将其中的 `SessionToBot.app` 复制到临时目录，交给 `scripts/verification/package.py`。无论成败都卸载映像。保留原有哈希、DMG 和 ZIP 检查。
+4. Windows 下载同次运行的候选包，按第 5 节调用 `windows-setup.ps1 -PreviousSetup`。旧包优先取上一正式版。无正式版时，由维护者指定已审核的 `main` 提交并构建基准包，记录来源 SHA 和校验和。禁止执行 PR 作者提供的任意下载链接。基准包缺失、校验失败或构建相同时，停止升级验收。
+5. PR 使用临时运行器和隔离数据目录，保持只读权限，固定 Action 的完整 SHA。不要传入机器人或签名凭据。若候选版本包含飞书 SDK，增加离线加载测试，确认模块从安装目录解析，不依赖源码目录或外部网络。
+
+**验收标准**
+
+- [ ] 纯文档 PR 报告无需打包，常规检查照常运行。修改安装器、运行时依赖或打包脚本的 PR 自动跑两个平台。手动触发始终跑全量。
+- [ ] macOS 从候选 DMG 验证签名完整性、CLI 版本、托盘启动与退出、后台状态和管理页。日志能确认启动的是包内程序。签名完整性检查不代表通过 Apple 公证。
+- [ ] Windows 日志列出两个不同的 Web `BUILD_ID` 和清理的旧资源数量。覆盖升级、卸载及原目录重装通过，测试数据库与用户文件保留。用基准构建测试时，将结论标为“两构建升级”，不声称已验证上一正式版。
+- [ ] 汇总任务设为必需后，在独立测试 PR 的 Windows 任务中，下载后临时改错候选 Setup.exe 的校验和。确认安装前即报错，汇总检查失败，无绕过权限的账号无法合并。移除测试改动后检查通过，关闭测试 PR。
+- [ ] 附运行链接、候选提交 SHA、安装包哈希和脱敏日志。若包含飞书 SDK，附离线加载结果。真实绑定、原会话回复和历史保留仍按第 2、5 节单独验收。
+
+每个 PR 验收后，同步更新本文的状态表、当前流程图和相关手动步骤。合并后才能验证的事项在 PR 评论中补充运行链接。
+
+### 两个 PR 之外的后续配置
+
+- **发布草稿自动化。** 用受保护的 `v*` 标签触发。确认版本、已合入 `main` 的提交 SHA、该 SHA 的检查结果和候选包哈希一致。只给创建草稿的任务写权限，不复用未受信任的 PR 产物。验收后由维护者发布同一批文件。
+- **依赖维护。** 参考 [Dependabot 配置][cam-deps]，按周分组更新 GitHub Actions 和 pnpm 依赖，走同一套 PR 检查。镜像同步、Homebrew 和 WinGet 暂不纳入。
+
+## GitHub 官方依据
+
+- [GitHub Flow][flow] 说明分支、PR、审查、合并和清理分支的流程。[PR 状态][pr] 和[合并方式][merge]说明草稿限制及 Squash 等选项。
+- [持续集成][ci]说明如何自动构建和测试。[分支保护][protection]说明如何强制执行检查和审批。
+- [手动运行工作流][dispatch]、[并发控制][concurrency]和 [Actions 安全指南][security]分别说明手动触发、取消过时运行和权限管理。
+- [管理 Release][release]说明草稿和附件的使用。启用不可变发布时，GitHub 明确建议先建草稿、附齐文件再发布。
+
+[flow]: https://docs.github.com/en/get-started/using-github/github-flow
+[pr]: https://docs.github.com/en/pull-requests/reference/pull-requests
+[merge]: https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/about-merge-methods-on-github
+[ci]: https://docs.github.com/en/actions/get-started/continuous-integration
+[protection]: https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches
+[dispatch]: https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow
+[concurrency]: https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
+[security]: https://docs.github.com/en/actions/reference/security/secure-use
+[release]: https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository
+[paths]: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpathspaths-ignore
+[cam-ci]: https://github.com/Wangnov/Codex-App-Manager/blob/d481a51fc09032b1dceb7c570679665efbdbd8af/.github/workflows/ci.yml
+[cam-mac]: https://github.com/Wangnov/Codex-App-Manager/blob/d481a51fc09032b1dceb7c570679665efbdbd8af/.github/workflows/mac-packaged-smoke.yml
+[cam-win]: https://github.com/Wangnov/Codex-App-Manager/blob/d481a51fc09032b1dceb7c570679665efbdbd8af/.github/workflows/win-installer-check.yml
+[cam-pr]: https://github.com/Wangnov/Codex-App-Manager/pull/530
+[cam-run]: https://github.com/Wangnov/Codex-App-Manager/actions/runs/47029543198
+[cam-deps]: https://github.com/Wangnov/Codex-App-Manager/blob/d481a51fc09032b1dceb7c570679665efbdbd8af/.github/dependabot.yml
