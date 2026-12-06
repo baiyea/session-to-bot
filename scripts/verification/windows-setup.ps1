@@ -94,6 +94,14 @@ try {
         foreach ($file in $archive.Entries) {
             if (!$file.Name -or !$file.FullName.StartsWith('SessionToBot/') -or $file.Name.StartsWith('._')) { continue }
             $path = Join-Path $app $file.FullName.Substring('SessionToBot/'.Length)
+            # macOS ditto can mark directory entries via Unix mode instead of a trailing slash.
+            $mode = ($file.ExternalAttributes -shr 16) -band 0xf000
+            if ($file.FullName.EndsWith('/') -or $mode -eq 0x4000 -or ($file.ExternalAttributes -band 0x10)) {
+                if ($file.Length -or !(Test-Path -LiteralPath $path -PathType Container)) {
+                    throw "Invalid installed directory: $path"
+                }
+                continue
+            }
             [void]$installed.Add([IO.Path]::GetFullPath($path))
             $stream = $file.Open()
             try { $expected = (Get-FileHash -InputStream $stream).Hash }
