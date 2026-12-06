@@ -5,7 +5,7 @@ import { createClaudeAgent } from '../agents/claude/agent.js';
 import { createCodexAgent } from '../agents/codex/agent.js';
 import { createDesktopQueue } from '../agents/codex/desktop-queue.js';
 import { desktopExecutable } from '../agents/codex/desktop-readiness.js';
-import { readRobotName } from '../channels/dingtalk/name.js';
+import { robotNameLookup } from '../channels/dingtalk/name.js';
 import { createDingTalkProvisioner } from '../channels/dingtalk/provisioning.js';
 import { controlPaths, startControlServer } from '../infrastructure/ipc/control.js';
 import { assemble as createRuntime } from './registry.js';
@@ -91,7 +91,7 @@ export async function startDaemon(paths = controlPaths()) {
       desktopQueue: createDesktopQueue(),
       openWeb: web.open,
       provisioner: createDingTalkProvisioner(),
-      robotName: readRobotName,
+      robotName: robotNameLookup(paths.directory),
     });
   } catch (error) {
     if (error instanceof BindingConflictError) {

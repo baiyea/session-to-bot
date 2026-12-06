@@ -111,6 +111,7 @@ export type BridgeStatus = {
     channelId?: string;
     id: string;
     name: string;
+    nameError?: string;
     status: 'connected' | 'disconnected' | 'stopped' | 'error';
   }>;
   lastDelivery?: { status: string; updatedAt: number };

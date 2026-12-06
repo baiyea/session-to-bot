@@ -77,8 +77,17 @@ it('uses the same row for robots, distinguishes duplicate names and orders the p
 });
 
 it('shows connection independently and only offers binding removal on robot detail', () => {
-  const props = { selected: robot, edit: noop, open: noop, unbind: noop };
+  const props = { selected: robot, edit: noop, open: noop, unbind: noop, retryName: noop };
   const linked = renderToStaticMarkup(createElement(RobotDetail, { ...props, binding }));
+  const failed = renderToStaticMarkup(
+    createElement(RobotDetail, {
+      ...props,
+      selected: { ...robot, nameError: '请核对组织（40000）' },
+    }),
+  );
+  expect(failed).toContain('请核对组织（40000）');
+  expect(failed).toContain('重试');
+  expect(linked).not.toContain('重试');
   for (const [status, label] of [
     ['connected', '钉钉已连接'],
     ['disconnected', '钉钉正在重连'],

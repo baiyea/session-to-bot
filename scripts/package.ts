@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
@@ -13,7 +13,7 @@ const win = targetPlatform === 'win32'
 if (!mac && !win) throw new Error('请使用 macOS 或 Windows 构建安装包')
 if (process.argv.includes('--mac') && !mac) throw new Error('dist:mac 需要 macOS')
 if (process.argv.includes('--win-x64') && targetArch !== 'x64') throw new Error('dist:win 需要 macOS 或 Windows x64')
-const appName = mac ? 'SessionToBot' : 'Session to Bot'
+const appName = 'SessionToBot'
 const repository = process.cwd()
 const release = resolve('release')
 const stage = mkdtempSync(join(tmpdir(), 'session-to-bot-package-'))
@@ -46,6 +46,33 @@ async function checksum(file: string) {
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(file)) hash.update(chunk)
   return hash.digest('hex')
+}
+
+// Both the pre-install collision check and uninstaller use the exact same payload.
+function payloadList(directory: string, prefix = '$INSTDIR'): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    if (/[\r\n"\\*?$]/.test(entry.name)) throw new Error('不支持的安装文件名 ' + entry.name)
+    const path = prefix + '\\' + entry.name
+    return entry.isDirectory()
+      ? [...payloadList(join(directory, entry.name), path), '!insertmacro PayloadDir "' + path + '"']
+      : ['!insertmacro PayloadFile "' + path + '"']
+  })
+}
+
+function windowsSetup(version: string, stem: string) {
+  const compiler = process.env.MAKENSIS || (process.platform === 'win32' && [
+    join(process.env.LOCALAPPDATA || '', 'Programs', 'NSIS', 'makensis.exe'),
+    join(process.env['ProgramFiles(x86)'] || '', 'NSIS', 'makensis.exe'),
+  ].find(existsSync)) || 'makensis'
+  const filename = stem + '-Setup.exe'
+  const setup = join(release, filename)
+  cpSync(join(repository, 'scripts', 'windows-setup.nsi'), join(stage, 'setup.nsi'))
+  writeFileSync(join(stage, 'payload.nsh'), payloadList(bundle).join('\n'))
+  const flag = process.platform === 'win32' ? '/' : '-'
+  run(compiler, [flag + 'V2', flag + 'INPUTCHARSET', 'UTF8', flag + 'DVERSION=' + version,
+    flag + 'DAPPID=' + identifier, flag + 'DOUTPUT=' + filename, 'setup.nsi'], stage)
+  cpSync(join(stage, filename), setup)
+  return setup
 }
 
 async function nodeDistribution() {
@@ -157,16 +184,20 @@ try {
     run('hdiutil', ['create', '-ov', '-format', 'UDZO', '-fs', 'HFS+', '-volname', appName, '-srcfolder', stage, artifact])
   } else {
     writeFileSync(join(bundle, 'session-to-bot.cmd'),
-      '@echo off\r\n"%~dp0Session to Bot.exe" "%~dp0app\\dist\\cli\\main.js" %*\r\n')
+      '@echo off\r\n"%~dp0SessionToBot.exe" "%~dp0app\\dist\\cli\\main.js" %*\r\n')
     artifact = join(release, stem + '.zip')
     rmSync(artifact, { force: true })
     if (crossWin) run('/usr/bin/ditto', ['-c', '-k', '--keepParent', bundle, artifact])
     else run('tar.exe', ['-a', '-c', '-f', artifact, '-C', stage, appName])
   }
-  const digest = await checksum(artifact)
-  writeFileSync(artifact + '.sha256', digest + '  ' + artifact.split(/[\\/]/).pop() + '\n')
-  console.log(artifact)
-  console.log('SHA-256 ' + digest)
+  async function record(file: string) {
+    const digest = await checksum(file)
+    writeFileSync(file + '.sha256', digest + '  ' + file.split(/[\\/]/).pop() + '\n')
+    console.log(file)
+    console.log('SHA-256 ' + digest)
+  }
+  await record(artifact)
+  if (win && process.argv.includes('--setup')) await record(windowsSetup(version, stem))
 } finally {
   rmSync(stage, { recursive: true, force: true })
 }

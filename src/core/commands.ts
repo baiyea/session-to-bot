@@ -28,7 +28,7 @@ export type ControlRequest =
         | 'listBindings';
     }
   | { command: 'testRobot' | 'saveRobot'; robot: RobotInput; session?: SessionRef }
-  | { command: 'getRobotAppId'; robotId: string }
+  | { command: 'getRobotAppId' | 'retryRobotName'; robotId: string }
   | { command: 'bind'; binding: BindInput }
   | { command: 'unbind'; robotId: string; bindingId?: string }
   | { command: 'listWorkspaceSessions'; agent: WorkspacePlatform; refresh?: boolean }

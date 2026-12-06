@@ -1,15 +1,20 @@
 import { requestControl } from '../../../../infrastructure/ipc/control-client.ts';
-import { parseControlRequest, type ControlRequest } from '../../../../infrastructure/ipc/control-protocol.ts';
+import {
+  parseControlRequest,
+  type ControlRequest,
+} from '../../../../infrastructure/ipc/control-protocol.ts';
 import { currentAdminAuth } from '../../../admin-session';
 
 const webCommands = new Set<ControlRequest['command']>([
-  'status','capabilities',
+  'status',
+  'capabilities',
   'start',
   'stop',
   'listBindings',
   'testRobot',
   'saveRobot',
   'getRobotAppId',
+  'retryRobotName',
   'bind',
   'unbind',
   'listWorkspaceSessions',

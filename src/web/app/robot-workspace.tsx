@@ -78,6 +78,7 @@ export function RobotList({
 
 export function RobotDetail({
   selected,
+  retryName,
   appId,
   binding,
   session,
@@ -86,6 +87,7 @@ export function RobotDetail({
   unbind,
 }: {
   selected: Robot;
+  retryName(): void;
   appId?: string | null;
   binding?: SessionBinding;
   session?: WorkspaceSession;
@@ -99,6 +101,14 @@ export function RobotDetail({
       <header className="detail-heading">
         <h1>{selected.name}</h1>
       </header>
+      {selected.nameError && (
+        <p className="inline-error" role="status">
+          未能获取机器人名称。{selected.nameError}{' '}
+          <button className="text-button" onClick={retryName}>
+            重试
+          </button>
+        </p>
+      )}
       <div className="context">
         {boundId && (
           <button className="secondary" onClick={() => open(boundId)}>

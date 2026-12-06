@@ -31,6 +31,7 @@
     "tray": "node dist/tray/main.js",
     "dist:mac": "pnpm run package --mac",
     "dist:win": "pnpm run package --win-x64",
+    "dist:win:setup": "pnpm run package --win-x64 --setup",
     "package": "pnpm run build:node && pnpm run build:web && node scripts/package.ts"
   },
   "lint-staged": {

@@ -17,6 +17,7 @@ it('routes four independent combinations and rejects spoofed input', async () =>
       validate: v => v,
       account: v => String(v.account),
       publicId: () => '',
+      publicError: () => '',
       connection: r => ({
         connected: true,
         async connect(fn) {
@@ -94,6 +95,7 @@ it('quiesce waits for an in-flight start and rejects a late start', async () => 
     validate: v => v,
     account: () => 'a',
     publicId: () => '',
+    publicError: () => '',
     connection: () => ({
       connected: true,
       connect: () => wait,

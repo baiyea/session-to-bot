@@ -164,7 +164,7 @@ export function parseControlRequest(payload: unknown): ControlRequest | undefine
     if (before) return { command, key, before };
     return;
   }
-  if (command === 'getRobotAppId' && nonempty(body.robotId))
+  if ((command === 'getRobotAppId' || command === 'retryRobotName') && nonempty(body.robotId))
     return { command, robotId: body.robotId };
   if (command === 'unbind' && nonempty(body.robotId)) {
     if (body.bindingId === undefined) return { command, robotId: body.robotId };

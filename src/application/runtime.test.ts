@@ -23,6 +23,41 @@ function workspaceRuntime(
   });
 }
 
+it('runs with no robots and connects the first robot without restarting', async () => {
+  const store = openStore(':memory:');
+  const adapter = { connect: vi.fn(), disconnect: vi.fn(), connected: true, sendText: vi.fn() };
+  const runtime = createRuntime({
+    store,
+    credentials: store.credentials,
+    agent: { listSessions: async () => [] },
+    openWeb: async () => new URL('http://localhost'),
+    channel: () => adapter,
+  });
+  const running = { ok: true, data: { state: 'running', robots: [] } };
+  try {
+    await expect(runtime.handle({ command: 'start' })).resolves.toMatchObject(running);
+    await expect(runtime.handle({ command: 'status' })).resolves.toMatchObject(running);
+    expect(adapter.connect).not.toHaveBeenCalled();
+    await expect(
+      runtime.handle({
+        command: 'saveRobot',
+        robot: { name: 'First', appKey: 'test', appSecret: 'test' },
+      }),
+    ).resolves.toMatchObject({ ok: true });
+    expect(adapter.connect).toHaveBeenCalledOnce();
+    await expect(runtime.handle({ command: 'status' })).resolves.toMatchObject({
+      data: { state: 'running', robots: [{ status: 'connected' }] },
+    });
+    adapter.connected = false;
+    await expect(runtime.handle({ command: 'status' })).resolves.toMatchObject({
+      data: { state: 'error' },
+    });
+  } finally {
+    await runtime.stop();
+    store.close();
+  }
+});
+
 it('shows a binding if its agent is unavailable and reports robot status independently', async () => {
   const store = openStore(':memory:');
   try {
@@ -670,8 +705,21 @@ it('backfills by app identity, preserving the binding and concurrent edits', asy
         expect.objectContaining({
           id: 'c',
           name: '钉钉机器人（名称待确认）',
+          nameError: expect.not.stringContaining('offline'),
         }),
-        expect.objectContaining({ id: 'd', name: '钉钉机器人（名称待确认）' }),
+        expect.objectContaining({ id: 'd', nameError: expect.stringContaining('凭据') }),
+      ]),
+    });
+    robotName.mockResolvedValueOnce('c助手');
+    expect(await runtime.handle({ command: 'retryRobotName', robotId: 'c' })).toMatchObject({
+      ok: true,
+    });
+    await vi.waitFor(() =>
+      expect(store.robotByAccount(account('c'), 'dingtalk')?.name).toBe('c助手'),
+    );
+    expect(await runtime.handle({ command: 'listRobots' })).toMatchObject({
+      data: expect.arrayContaining([
+        { channelId: 'dingtalk', id: 'c', name: 'c助手', status: 'stopped' },
       ]),
     });
   } finally {

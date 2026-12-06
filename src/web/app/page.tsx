@@ -450,7 +450,7 @@ export default function Page() {
   if (!csrf)
     return (
       <main className="compact">
-        <h1>Session to Bot</h1>
+        <h1>SessionToBot</h1>
         <p role="status">
           {csrf === null ? '正在连接本机管理后台…' : '请从系统托盘选择「打开管理后台」。'}
         </p>
@@ -683,6 +683,12 @@ export default function Page() {
               <>
                 <RobotDetail
                   selected={selected}
+                  retryName={() =>
+                    void run('retryRobotName', async () => {
+                      await call({ command: 'retryRobotName', robotId: selected.id });
+                      await refresh();
+                    })
+                  }
                   appId={identity?.robotId === selected.id ? identity.appId : undefined}
                   binding={binding}
                   session={boundId ? byId.get(boundId) : undefined}

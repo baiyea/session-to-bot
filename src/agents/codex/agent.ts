@@ -14,7 +14,7 @@ type RemoteThread = {
 };
 export async function initializeCodex(rpc: Rpc, experimental = false) {
   await rpc.request('initialize', {
-    clientInfo: { name: 'session_to_bot', title: 'Session to Bot', version },
+    clientInfo: { name: 'session_to_bot', title: 'SessionToBot', version },
     ...(experimental ? { capabilities: { experimentalApi: true } } : {}),
   });
   rpc.notify('initialized');

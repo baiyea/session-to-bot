@@ -67,6 +67,7 @@ export interface ChannelPort {
   account(secret: Payload): string;
   publicId(secret: Payload): string;
   lookup?(secret: Payload, signal: AbortSignal): Promise<string | undefined>;
+  publicError(error: unknown): string;
   provisioner?: ProvisioningProvider;
   connection(
     robotId: string,

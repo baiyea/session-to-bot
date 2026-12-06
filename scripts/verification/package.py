@@ -25,12 +25,12 @@ def windows(path):
     with ZipFile(path) as z:
         assert z.testzip() is None
         files = {i.filename: i.file_size for i in z.infolist() if not i.is_dir()}
-        base = "Session to Bot/"
+        base = "SessionToBot/"
         version = json.loads(z.read(base + "app/package.json"))["version"]
         assert path.name == f"session-to-bot-{version}-win32-x64.zip"
-        launcher = base + "Session to Bot.exe"
+        launcher = base + "SessionToBot.exe"
         check_files(files, launcher)
-        assert b'Session to Bot.exe' in z.read(base + "session-to-bot.cmd")
+        assert b'SessionToBot.exe' in z.read(base + "session-to-bot.cmd")
         for name in ("session-to-bot.cmd", "app/web/src/web/server.js", "app/dist/tray/main.js",
                      "app/node_modules/@trayjs/win32-x64/bin/tray.exe"):
             assert base + name in files
@@ -86,13 +86,14 @@ def mac(bundle):
         assert version == plist["CFBundleShortVersionString"] == plist["CFBundleVersion"]
         assert sp.check_output([cli, "--version"], env=env, text=True).strip() == version
         print("App and CLI version", version)
-        # An empty profile can launch the daemon but cannot start a bridge.
+        # The bridge can run before the first robot is configured.
         shutdown = tmp / "shutdown.mjs"
         shutdown.write_text("import {requestControl} from './dist/infrastructure/ipc/control-client.js';"
                             "if (!(await requestControl({command:'shutdown'})).ok) process.exitCode = 1")
         try:
-            start = sp.run([cli, "start"], env=env, capture_output=True, text=True)
-            assert start.returncode == 1 and "添加机器人" in start.stderr
+            sp.run([cli, "start"], env=env, check=True)
+            status = json.loads(sp.check_output([cli, "status", "--json"], env=env, text=True))
+            assert status["state"] == "running" and status["robots"] == []
         finally:
             sp.run([tmp / "node", shutdown], env=env, check=True)
         (tmp / "docs").symlink_to(Path("docs").resolve())

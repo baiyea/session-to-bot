@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Session to Bot 设计预览</title>
+<title>SessionToBot 设计预览</title>
 <!-- ISC License
 
 Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
@@ -210,6 +210,9 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 }
 .detail-card dl { grid-template-columns: 92px minmax(0,1fr); gap: 10px 12px; padding: 0; border: 0; }
 .detail-card code { font-size: 13px; }
+.sharing { margin-top:16px; padding-top:12px; border-top:1px solid var(--border); }
+.sharing p, .target p { margin-top:8px; }
+.target, .authorization { overflow-wrap:anywhere; }
 
   .actions .primary,.actions .outline{padding-inline:18px}
   .actions button img{width:22px;height:22px}
@@ -225,6 +228,17 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   .option:has(:disabled){color:var(--muted);cursor:default}
   .option:hover:not(:has(:disabled,:checked)){background:var(--background)}
   .option:has(:checked){background:var(--selected)}
+  dialog:has(.options){
+    overflow-wrap:anywhere;
+    h2,strong{font-weight:600}
+    >strong{margin-top:0}
+    >p{margin-top:12px}
+    [role=alert]:empty{display:none}
+    fieldset{border:0;min-width:0;margin:12px 0 0;padding:0}
+    button{display:inline-flex;border-radius:99px;gap:8px}
+    button:not(.icon){padding-inline:16px}
+    button:disabled{background:var(--selected);color:var(--muted)}
+  }
   button.primary{transition:none}
   dialog .row strong{flex:1}
   .credentials label,dialog .feedback{margin-top:12px}
@@ -233,7 +247,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   .authorization .web{color:var(--focus);text-decoration:underline;text-underline-offset:3px}
   dialog details{border-top:1px solid var(--border)}
   dialog summary{padding-block:12px;cursor:pointer;font-weight:590}
-  dialog input[readonly]{background:var(--background);color:var(--muted)}
+  .bucket .refresh{margin-block:-8px;padding-inline:10px}
+  .authorization details{width:100%}
   @media(max-width:1080px){
     .pair{padding:20px 12px;gap:10px;grid-template-columns:minmax(0,1fr) 50px minmax(0,1fr)}
   }
@@ -256,7 +271,13 @@ function preview(root){
   const icon=name=>icons[name] || '<i data-lucide="'+name+'" aria-hidden="true"></i>'
   const image=name=>'<img alt="" src="'+images[name]+'">'
   const escapeText=value=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-  const snapshot=location.search==='?demo'?null:globalThis.workspaceSnapshot
+  const bindPreview=location.search==='?bind'
+  const demoPath='D:\\Code\\session-to-bot'
+  const snapshot=bindPreview?{
+    labels:{[demoPath]:'session-to-bot'},
+    sessions:[{title:'Windows会话测试',cwd:demoPath,sessionId:'00000000-0000-4000-8000-000000000001',source:'desktop',availability:'available',readiness:'ready'}],
+    robots:[{name:'钉钉机器人（名称待确认）',appId:'demo-app-001'}]
+  }:location.search==='?demo'?null:globalThis.workspaceSnapshot
   const sessions=snapshot?.sessions.map(x=>escapeText(x.title.trim()||x.sessionId))??['版本发布检查','桌面共享队列排查','机器人绑定交互','Windows 安装包验收','月报模板校对','工作区权限检查','消息回执整理','服务部署记录']
   const projects=snapshot?Object.keys(snapshot.labels):['session-to-bot','report-studio','gateway']
   const project=i=>snapshot?snapshot.sessions[i].cwd:projects[i<4?0:i<6?1:2]
@@ -264,6 +285,22 @@ function preview(root){
   const sessionId=i=>snapshot?escapeText(snapshot.sessions[i].sessionId):'demo-session-00'+(i+1)
   const robots=snapshot?.robots.map(x=>escapeText(x.dingTalkName||x.name))??['发布助手','研发值班','报告助手','测试机器人']
   const bound=snapshot?.robots.map(x=>snapshot.sessions.findIndex(y=>y.sessionId===x.sessionId))??[0,1,4,-1]
+  const demoKey=i=>'demo-app-'+String(i+1).padStart(3,'0')
+  const appIds=robots.map((_,i)=>snapshot?snapshot.robots[i].appId:demoKey(i))
+  const robotId=i=>escapeText(snapshot?.robots[i]?.id||'demo-robot-'+(i+1))
+  const pending=new Map()
+  const newAppId=()=>{
+    let i=robots.length
+    const reserved=Array.from(pending.values(),receipt=>receipt.appId)
+    while(appIds.includes(demoKey(i))||reserved.includes(demoKey(i)))i++
+    return demoKey(i)
+  }
+  let historyLimit=50
+  const permission='钉钉可用范围内的成员将共享原会话，任务按 Desktop 当前权限执行，包括完全访问。'
+  const target=title=>`<div class="target"><strong>${title}</strong><p class="sub">${cwd(s)} · ${sessionId(s)}</p><p>${permission}</p></div>`
+  const availability=i=>snapshot?snapshot.sessions[i]?.availability:i===7?'busy':'available'
+  const canBind=()=>s>=0&&!bound.includes(s)&&!['busy','unavailable'].includes(availability(s))&&
+    (snapshot?.sessions[s]?.detailStatus||availability(s))==='available'
   let agent='codex',originalBinding=true
   let s=-1,r=0,selectedRobot=0,view='robot',running=snapshot?.running??true
   const button=(action,label,style='',attr='')=>`<button type="button" class="${style}" data-action="${action}" ${attr}>${label}</button>`
@@ -293,7 +330,9 @@ function preview(root){
     const items=Array.from(area.querySelectorAll('.item'))
     items.forEach(item=>item.hidden=!(item.querySelector('.name').textContent+' '+(item.dataset.context||'')).toLowerCase().includes(q))
     area.querySelectorAll('.session-project').forEach(group=>group.hidden=!group.querySelector('.item:not([hidden])'))
-    area.querySelector('.no-match').hidden=items.some(item=>!item.hidden)
+    const note=area.querySelector('.no-match')
+    note.textContent=isSession()?(q?'没有匹配的会话':'暂无可选会话'):(q?'没有匹配的机器人':'暂无机器人')
+    note.hidden=items.some(item=>!item.hidden)
   }
   function initializeSearch(area){
     const field=area.querySelector('input')
@@ -320,7 +359,7 @@ function preview(root){
     const empty='<p class="sub entrynote no-match" role="status" hidden>没有匹配项</p>'
     if(!isSession()){
       const entries=robots.map((name,i)=>{
-        const id=robots.indexOf(name)!==robots.lastIndexOf(name)?'demo-robot-'+(i+1):''
+        const id=robots.indexOf(name)!==robots.lastIndexOf(name)?robotId(i):''
         return listItem('robot:'+i,name,i===r,sessions[bound[i]],{id})
       }).join('')
       const add=button('add',icon('plus'),'icon','aria-label="添加钉钉机器人" title="添加钉钉机器人"')
@@ -339,7 +378,7 @@ function preview(root){
 
   function pair(has){
     const end=(logo,name,subtitle)=>`<div class="endpoint">${image(logo)}<div><strong>${name}</strong><small>${subtitle}</small></div></div>`
-    const appId=escapeText(snapshot?.robots[r]?.appId??'demo-app-'+String(r+1).padStart(3,'0'))
+    const appId=escapeText(appIds[r]||'暂不可用')
     return `<div class="pair">
       ${end('dingtalk',robots[r],'AppID · '+appId)}
       <div class="joint" data-bound="${has}">${icon(has?'link-2':'unlink')}<small>${has?'已绑定':'未绑定'}</small></div>
@@ -352,17 +391,21 @@ function preview(root){
     const id=['会话 ID','<code>'+sessionId(i)+'</code>']
     const path=['项目目录','<code>'+cwd(i)+'</code>']
     const source=item?({desktop:'桌面端',cli:'Codex CLI'}[item.source]??'来源未确认'):'桌面端'
-    const state=(isSession()&&item?.detailStatus)||item?.availability
-    const ready=[isSession()?'会话状态':'Codex 会话状态',item?({available:'可续接',busy:'处理中',unavailable:'暂不可用'}[state]??'状态未知'):'可续接']
+    const state=(isSession()&&item?.detailStatus)||availability(i)
+    const ready=[isSession()?'会话状态':'Codex 会话状态',{available:'可续接',busy:'处理中',unavailable:'暂不可用'}[state]??'状态未知']
     const fields=isSession()?[['会话来源',source],id,path,ready]:[ready,path,id]
     if(isSession()){
       if(r>=0)fields.push(['机器人',robots[r]],['连接状态',connected(r)],['执行方式','桌面共享'])
       else fields.push(['绑定状态','未绑定'])
-      if(r>=0&&item?.readiness)fields.push(['桌面共享',{ready:'就绪',busy:'会话忙碌',not_loaded:'请在桌面打开会话',unsupported:'当前平台或版本暂不支持'}[item.readiness]])
     }
-    return '<dl>'+fields.map(([k,v])=>'<dt>'+k+'</dt><dd>'+v+'</dd>').join('')+'</dl>'
+    const readiness={ready:'就绪',busy:'会话忙碌',not_loaded:'请在桌面打开会话',unsupported:'当前平台或版本暂不支持'}
+    const sharing=isSession()&&r>=0?`<section class="sharing"><h2>桌面共享</h2>
+      <p class="sub">${item?(readiness[item.readiness]??'快照未记录共享状态'):'就绪'}</p>
+      <p>钉钉可用范围内的成员共享原会话历史，任务按 Desktop 当前权限执行，包括完全访问。</p></section>`:''
+    return '<dl>'+fields.map(([k,v])=>'<dt>'+k+'</dt><dd>'+v+'</dd>').join('')+'</dl>'+sharing
   }
   function robot(){
+    if(!robots.length)return `<section class="paper"><div class="emptyview">还未添加机器人${button('add','添加钉钉机器人','primary')}</div></section>`
     const has=bound[r]>=0
     return `<section class="paper">
       <div class="detail-heading"><h1 aria-live="polite">${robots[r]}</h1></div>
@@ -379,19 +422,20 @@ function preview(root){
   function exchange(time,question,answer){
     return `<div class="exchange">
       <div class="inbox">
-        <div class="row"><small>林夏发自研发群　${time}</small><b>发布助手</b>${image('dingtalk')}</div>
+        <div class="row"><small>林夏发自研发群　${time}</small><b>${robots[r]}</b>${image('dingtalk')}</div>
         <p>${question}</p>
       </div>
       <div class="reply">${image('codex')}<div>
-        <div class="row"><b>Codex</b><small>经发布助手回复研发群　${time}</small></div>
+        <div class="row"><b>Codex</b><small>经${robots[r]}回复研发群　${time}</small></div>
         <p>${answer}</p>
       </div></div>
     </div>`
   }
   function snapshotHistory(){
-    const messages=snapshot.robots[r]?.messages.filter(m=>Date.now()-m.when<90*86400000)
+    const messages=snapshot.robots[r]?.messages?.filter(m=>Date.now()-m.when<90*86400000)
     if(!messages?.length)return ''
-    return '<div class="snapshot-history" tabindex="0" role="group" aria-label="机器人消息">'+messages.map(m=>{
+    const more=messages.length>historyLimit?button('older','查看更早消息','outline'):''
+    return more+'<div class="snapshot-history" tabindex="0" role="group" aria-label="机器人消息列表">'+messages.slice(-historyLimit).map(m=>{
       const via='经'+snapshot.robots[r].name+'回复'
       const caption=!m.incoming&&m.meta.startsWith(via)?'经'+robots[r]+'回复'+escapeText(m.meta.slice(via.length)):escapeText(m.meta)
       const meta=`<small>${caption}　${escapeText(m.time)}</small>`
@@ -405,7 +449,7 @@ function preview(root){
       ${image('claude')}<h1 aria-live="polite">Claude Code 尚未接入</h1>
       <p>当前可查看 Codex 会话。</p>${button('agent:codex','返回 Codex','outline')}
     </div></section>`
-    if(s<0)return '<section class="paper"><div class="emptyview">请从中栏选择会话</div></section>'
+    if(s<0)return '<section class="paper"><div class="emptyview">'+(sessions.length?'请从中栏选择会话':'暂无可选会话。')+'</div><p class="result sub" role="status"></p></section>'
     const title=`<div class="detail-heading"><h1 aria-live="polite">${sessions[s]}</h1>
       <div class="detail-hover">${button('details',icon('info'),'icon','aria-label="会话详情" aria-controls="session-info" aria-expanded="false"')}
         <section class="detail-card" id="session-info" aria-label="会话详情" hidden>${info()}</section>
@@ -416,9 +460,13 @@ function preview(root){
       exchange('10:18','这次发布还需要检查什么？','先核对 macOS 和 Windows 安装包的校验值，再分别检查托盘启动、会话绑定和消息回传。')+
       exchange('10:21','macOS 上怎么验证消息回传？','从菜单栏打开管理后台，确认「发布助手」绑定到「版本发布检查」。然后在钉钉研发群里发一条测试消息，核对这里的回复与群里收到的内容。'):
       ''
-    const empty=`<div class="empty"><p class="sub">暂无消息</p>
-        ${r<0?actions(button('setup','绑定机器人','primary')+button('add','创建机器人','outline')):''}</div>`
+    const disabled=canBind()?'':'disabled'
+    const empty=`<div class="empty"><p class="sub">暂无消息${r>=0?'。消息经机器人收发后会显示在这里。':''}</p>
+        ${r<0?actions(button('setup','绑定机器人','primary',disabled)+button('add','创建机器人','outline',disabled)):''}
+        ${pending.has(s)?'<small>已有授权申请，点击「创建机器人」继续查看。</small>':''}</div>`
     return `<section class="paper">${title}
+      <p class="result sub" role="status"></p>
+      ${r<0&&disabled?'<p role="status">会话暂时无法绑定，请刷新后重试。</p>':''}
       <div class="row context">${status}</div>
       <section class="messages"><div class="row spread"><h2>对话记录</h2><span class="row sub">${icon('lock-keyhole')}只读</span></div>${history||empty}</section>
     </section>`
@@ -433,9 +481,9 @@ function preview(root){
       ${button('agent:claude',image('claude')+'Claude','agent','aria-label="Claude Code，尚未接入" aria-pressed="'+(isSession()&&agent==='claude')+'"')}
     </nav>
     <div class="bar">
-      <small>${snapshot?'本机快照 · '+escapeText(snapshot.date):'示例数据'}</small>
+      <small>${snapshot&&!bindPreview?'本机快照 · '+escapeText(snapshot.date):'示例数据'}</small>
       ${button('bridge',(running?dot('桥接运行中'):dot('桥接已停止','off'))+icon('chevron-down'),'bridge')}</div>
-      <aside class="side" aria-label="${directoryTitle()}"><div class="bucket"><b>${directoryTitle()}</b></div>${directory()}</aside>
+      <aside class="side" aria-label="${directoryTitle()}"><div class="bucket row spread"><b>${directoryTitle()}</b>${key()==='codex'?button('refresh','刷新','refresh','aria-label="刷新会话"'):''}</div>${directory()}</aside>
       <main class="work">${isSession()?session():robot()}</main><dialog></dialog>`
     globalThis.lucide?.createIcons()
     const side=root.querySelector('.side')
@@ -463,6 +511,7 @@ function preview(root){
   function modal(title,contents){
     const dialog=currentDialog()
     dialog.setAttribute('aria-label',title)
+    dialog.oncancel=event=>{event.preventDefault();if(!dialog.hasAttribute('aria-busy'))closeModal()}
     dialog.innerHTML='<div class="row spread"><h2>'+title+'</h2>'+button('close',icon('x'),'icon','aria-label="关闭"')+'</div>'+contents
     globalThis.lucide?.createIcons()
     if(!dialog.open)dialog.showModal()
@@ -471,29 +520,61 @@ function preview(root){
   }
   const actions=items=>'<div class="row actions">'+items+'</div>'
   const cancel=button('close','取消','outline','autofocus')
+  const scope=()=>isSession()?s:-1
+  function closeModal(){
+    if(!isSession())pending.delete(-1)
+    const dialog=currentDialog()
+    dialog.close()
+    dialog.replaceChildren()
+  }
+  function receiptForm(receipt){
+    receipt.target=isSession()?cwd(s):''
+    const {existing,appId,original}=receipt
+    const update=existing>=0
+    const confirm=update?(isSession()?'确认更新密钥并绑定':'确认更新密钥'):(isSession()?'确认绑定到此目录':'重试保存')
+    modal('确认钉钉授权',`
+      ${isSession()?target('待确认绑定到「'+sessions[s]+'」'):update?'<p>更新密钥后，机器人名称和会话绑定保持不变。</p>':'<p>创建后仅保存机器人，可稍后绑定会话。</p>'}
+      <section class="authorization" aria-label="钉钉授权">
+        <p class="warn" role="alert">${update?'已有机器人的密钥发生变化，请确认更新。':isSession()?'项目目录已变更，请重新核对。':'机器人暂未保存，请重试。'}</p>
+        ${update?'<strong>'+robots[existing]+'</strong>':''}
+        <small>AppID · ${escapeText(appId)}</small>
+        ${isSession()?`<small>原目录 · ${original}</small><strong>目标目录 · ${cwd(s)}</strong>`:''}
+        <p class="sub">离线演示 · 不会更新真实密钥或绑定</p>
+        ${button('retry',confirm,'primary')}
+        ${isSession()?button('discard','放弃本次授权'):''}
+      </section>${actions(cancel)}`)
+  }
   function robotForm(edit){
+    if(!edit&&pending.has(scope()))return receiptForm(pending.get(scope()))
+    const existing=appIds.findIndex((id,i)=>id&&(!isSession()||bound[i]<0))
     const fields=`<div class="credentials">
-      <p class="sub">仅模拟连接测试。请使用示例值，勿填写真实凭据。</p>
+      <p>${edit?'请重新填写应用凭据，并测试连接。':'请先在钉钉开放平台启用机器人与 Stream 模式。'}</p>
+      <p class="sub">仅模拟连接测试。请勿填写真实密钥。${edit&&appIds[r]?'本次演示的 App Key 与详情中的 AppID 相同。':''}</p>
       <label>机器人名称<input class="robot-name" value="${edit?robots[r]:''}" maxlength="80" required ${edit?'autofocus':''}></label>
-      <label>App Key<input value="demo-app-key" required autocomplete="off" ${edit?'readonly':''}></label>
-      <label>App Secret<input type="password" value="preview" required autocomplete="off" ${edit?'readonly':''}></label>
+      <label>App Key<input class="app-key" value="${edit?'':newAppId()}" required autocomplete="off"></label>
+      <label>App Secret<input type="password" value="${edit?'':'preview'}" required autocomplete="new-password"></label>
       <p class="sub feedback" role="status">保存前请先测试连接。</p>
-      ${actions(button('test','测试连接','outline',edit?'':'disabled')+button(edit?'update':'create',isSession()?'保存并绑定':'保存机器人','primary','disabled'))}
+      ${actions((edit?button('close','取消','outline'):'')+button('test','测试连接','outline','disabled')+button(edit?'update':'create',isSession()?'保存并绑定':'保存机器人','primary','disabled'))}
     </div>`
     modal(edit?'编辑机器人':'创建钉钉机器人',edit?fields:`
-      <p>${isSession()?'创建后自动绑定到「'+sessions[s]+'」':'创建后仅保存机器人，可稍后绑定会话。'}</p>
+      ${isSession()?target('创建后自动绑定到「'+sessions[s]+'」'):'<p>创建后仅保存机器人，可稍后绑定会话。</p>'}
       <section class="authorization" aria-label="钉钉授权">
         <img alt="模拟二维码" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALkAAAC5AQAAAABc1qPxAAABoklEQVR4nO1YQW7jMAwcxgXkm/ID5SV291kBEtiBDfRb1fYj1g+kmwK4mYIOdg9FrmWBonMgYOswJGdEExbiIS67x++B34Mf0JIiIrvylK67ItJGEWkNsxrIVyD4V7+GKuTmQSvyd2nh11Se0URtxMGSXFHOvb9hxn9YkvtpKSKjPXnDqr33MR8PgOdiSX4ReS5j0MfQUkSsyJ+0VNUcqbZAqKDtPT/LVYJT0mbBX8zJ8p7PQFfW5JiPIr2smwAW5CDJxcV8gou5uZdPcjQiz6dQOzRLhSfRk6bkCJA8KOVEzQWG5IobgNppEFXBiHynIbVvnOimPCxfxvEQZB6Izo+hdn4F+tzQ1HD45/E1uBs29c00X4EOp7AFpxlYVj5sE1WLRtgEMK08aL3gbet9BizdPied6JA/PPcie9iOV5K5Wapk1TzDVHNAJxxrrx2P91k3mm6v7wen2ys6zGitt9cptnH/slxlf+yr/fZaUc4HvW+mlW94ideBY6rwbrHeXv0Kd9mfQvuWNAO7DwvubgfUcD0nM7fL78+BzzB1+3ccfAB9kxaOOs70zgAAAABJRU5ErkJggg==">
         <p>等待手机钉钉 APP 扫码，在钉钉中确认创建后，这里会自动更新。</p>
         ${button('web','打开钉钉授权页','web')}
         <p class="sub preview-note" role="status">离线演示 · 二维码和网页授权均为模拟</p>
         ${button('authorized','模拟扫码确认','outline')}
+        <details><summary>模拟授权异常</summary>
+          ${button('expire','模拟二维码过期')}
+          ${button('defer',isSession()?'模拟目录变更':'模拟保存失败')}
+          ${existing<0?'':button('rotate:'+existing,'模拟密钥变更 · '+robots[existing])}
+        </details>
       </section>
       <details><summary>手动填写 App Key</summary>
         <p>接入已在钉钉创建的机器人。</p>${fields}
-      </details>`)
+      </details>${actions(button('close','取消','outline'))}`)
     const dialog=currentDialog()
-    const manual=dialog.querySelector('details')
+    const manual=dialog.querySelector(':scope > details')
     if(manual)manual.ontoggle=()=>{if(manual.open)manual.scrollIntoView({block:'nearest'})}
     dialog.querySelector('.credentials').oninput=()=>{
       dialog.querySelector('[data-action="test"]').disabled=Array.from(dialog.querySelectorAll('input')).some(input=>!input.value.trim())
@@ -504,11 +585,14 @@ function preview(root){
   function assign(){
     proposedRobot=-1
     const rows=robots.map((name,i)=>`<label class="option"><input type="radio" name="robot" value="${i}" ${bound[i]>=0?'disabled':''}>
-      <span>${name}${robots.indexOf(name)!==robots.lastIndexOf(name)?`<small>demo-robot-${i+1}</small>`:""}<small>${bound[i]>=0?'已绑定 / '+sessions[bound[i]]:'未绑定'}</small></span></label>`).join('')
-    modal('绑定钉钉机器人',`<strong>${sessions[s]}</strong><p class="sub">${cwd(s)} · ${sessionId(s)}</p>
-      <div class="options" role="radiogroup" aria-label="钉钉机器人">${rows}</div>`+
+      <span>${name}${robots.indexOf(name)!==robots.lastIndexOf(name)?`<small>${robotId(i)}</small>`:""}<small>${bound[i]>=0?'已绑定 / '+sessions[bound[i]]:'未绑定'}</small></span></label>`).join('')
+    modal('绑定钉钉机器人',`<strong>${sessions[s]}</strong>
+      <p>${permission}</p>
+      <p class="sub">${cwd(s)} · ${sessionId(s)}</p>
+      <fieldset class="options" aria-label="钉钉机器人">${rows}</fieldset>`+
       (bound.includes(-1)?'':'<p class="sub">暂无空闲机器人</p>')+
-      button('add',icon('plus')+'创建机器人')+actions(cancel+button('save','确认绑定','primary','disabled')))
+      button('add',icon('plus')+'创建机器人')+'<p class="warn" role="alert"></p>'+
+      actions(button('close','取消','outline')+button('save','确认绑定','primary','disabled')))
     currentDialog().querySelector('.options').onchange=e=>{
       proposedRobot=Number(e.target.value)
       currentDialog().querySelector('.primary').disabled=false
@@ -526,25 +610,63 @@ function preview(root){
     if(item.offsetTop<list.scrollTop || item.offsetTop+item.offsetHeight>list.scrollTop+list.clientHeight)
       list.scrollTop=item.offsetTop-list.clientHeight/2
   }
-  root.addEventListener('click',event=>{
+  root.addEventListener('click',async event=>{
     const control=event.target.closest('button')
-    if(!control)return
+    if(!control||control.disabled||currentDialog().hasAttribute('aria-busy'))return
     const action=control.dataset.action
     const [a,index]=action.split(':')
     const dialog=currentDialog()
-    if(a==='close')return dialog.close()
+    if(a==='close')return closeModal()
+    if(a==='expire'){
+      const qr=dialog.querySelector('.authorization')
+      const initial=qr.innerHTML
+      qr.innerHTML='<p role="status">二维码已过期，请重新获取。</p>'+button('renew','获取钉钉二维码','outline')
+      qr.querySelector('button').onclick=event=>{
+        event.stopPropagation()
+        qr.innerHTML=initial
+        qr.querySelector('details').open=false
+        qr.querySelector('.preview-note').textContent='离线演示 · 已重新获取模拟二维码'
+        qr.querySelector('[data-action=authorized]').textContent='模拟扫码确认'
+        qr.querySelector('[data-action=authorized]').focus()
+      }
+      qr.querySelector('button').focus()
+      return
+    }
+    if(a==='defer'||a==='rotate'){
+      const existing=a==='rotate'?Number(index):-1
+      const receipt={existing,appId:appIds[existing]||newAppId(),
+        original:isSession()?cwd(s)+(existing<0?'-old':''):''}
+      pending.set(scope(),receipt)
+      if(isSession())root.querySelector('.empty').insertAdjacentHTML('beforeend','<small>已有授权申请，点击「创建机器人」继续查看。</small>')
+      return receiptForm(receipt)
+    }
     if(a==='web'){
       dialog.querySelector('.preview-note').textContent='离线演示 · 等待网页授权，与扫码共用本次申请。'
       dialog.querySelector('[data-action=authorized]').textContent='模拟网页授权确认'
       return
     }
     if(a==='details')return setDetails(true)
-    if(a==='bridge')return modal('桥接服务','<p>此操作影响全部机器人。绑定关系会保留。</p>'+actions(cancel+button('flip',running?'停止桥接':'启动桥接','primary')))
+    if(a==='bridge'){
+      const last=snapshot?.lastDelivery
+      const labels={pending:'排队中',running:'处理中',completed:'已回复',approval_required:'需要本机审批',session_in_use:'会话写入被占用',session_unavailable:'会话不可用',interrupted:'已中断',failed:'处理失败',uncertain:'执行结果不确定',binding_changed:'绑定已变更',reply_failed:'回复失败',expired:'已过期'}
+      const recent=last?(labels[last.status]??escapeText(last.status))+'　'+new Date(last.updatedAt).toLocaleString('zh-CN'):snapshot?'':'已回复　10:21（示例）'
+      return modal('桥接服务','<p>启动或停止桥接会影响全部机器人。绑定关系会保留。</p>'+(recent?'<p class="sub">最近处理 '+recent+'</p>':'')+actions(cancel+button('flip',running?'停止桥接':'启动桥接','primary')))
+    }
     if(a==='remove')return modal('解除绑定？','<p><b>'+robots[r]+' / '+sessions[bound[r]]+'</b></p><small>'+sessionId(bound[r])+'</small><p>解绑后，该机器人的消息将停止转入此会话。</p>'+actions(cancel+button('confirm','确认解绑','danger')))
     if(a==='add'||a==='edit')return robotForm(a==='edit')
     if(a==='test'){
       dialog.querySelector('.primary').disabled=false
       dialog.querySelector('.feedback').textContent='示例连接测试通过'
+      return
+    }
+    if(a==='older'){
+      const messages=root.querySelector('.snapshot-history')
+      const bottom=messages.scrollHeight-messages.scrollTop
+      historyLimit+=50
+      render()
+      const updated=root.querySelector('.snapshot-history')
+      updated.scrollTop=updated.scrollHeight-bottom
+      updated.focus({preventScroll:true})
       return
     }
     const side=root.querySelector('.side .entries')
@@ -553,15 +675,26 @@ function preview(root){
     const previousKey=key()
     const previousScroll=detail.scrollTop
     let result=''
-    if(a==='create'||a==='authorized'||a==='update'){
-      const name=a==='authorized'?'钉钉助手 '+(robots.length+1):escapeText(dialog.querySelector('.robot-name').value.trim())
-      if(a!=='update'){
-        if(isSession()&&(s<0||bound.includes(s)))return
-        r=robots.length
-        bound.push(isSession()?s:-1)
-      }
-      robots[r]=name
-      result='示例机器人已保存'
+    if(a==='refresh')result='已刷新离线列表，未连接 Codex。'
+    if(a==='discard')pending.delete(scope())
+    if(['create','authorized','update','retry'].includes(a)){
+      const receipt=a==='retry'?pending.get(scope()):null
+      const existing=a==='update'?r:receipt?.existing??-1
+      const appId=receipt?.appId??(a==='authorized'?newAppId():dialog.querySelector('.app-key').value.trim())
+      const fail=message=>{dialog.querySelector('[role=alert],.feedback').textContent=message}
+      if(isSession()&&(!canBind()||(receipt&&cwd(s)!==receipt.target)))return fail('会话已绑定、目录已变更或当前不可用，请重新核对。')
+      if(isSession()&&existing>=0&&bound[existing]>=0)return fail('所选机器人已被占用，请重新选择。')
+      if(existing>=0&&appIds[existing]&&appIds[existing]!==appId)return fail('更换钉钉应用请添加新的机器人，已有绑定会保留在原机器人')
+      if(appIds.includes(appId)&&appIds.indexOf(appId)!==existing)return fail('此钉钉应用已经添加')
+      const name=dialog.querySelector('.robot-name')
+      r=existing>=0?existing:robots.length
+      if(a==='update'||a==='create')robots[r]=escapeText(name.value.trim())
+      else if(existing<0)robots[r]='钉钉助手 '+(r+1)
+      appIds[r]=appId
+      if(isSession()&&snapshot?.robots[r])snapshot.robots[r].messages=[]
+      if(existing<0||isSession())bound[r]=scope()
+      pending.delete(scope())
+      result=isSession()?'机器人已绑定':'机器人已保存'
     }
     if(a==='flip')running=!running
     if(a==='setup')return assign()
@@ -569,23 +702,36 @@ function preview(root){
     if(a==='agent'){agent=index;view='session'}
     if(a==='confirm'||a==='save'){
       if(a==='save'){
-        if(s<0||bound[proposedRobot]!==-1||bound.includes(s))return
+        if(!canBind()||bound[proposedRobot]!==-1)return
+        dialog.setAttribute('aria-busy','true')
+        dialog.querySelectorAll('button,fieldset').forEach(el=>el.disabled=true)
+        control.textContent='正在绑定…'
+        await new Promise(resolve=>setTimeout(resolve,1500))
+        dialog.removeAttribute('aria-busy')
+        if(pending.has(s)){
+          dialog.querySelectorAll('button,fieldset').forEach(el=>el.disabled=false)
+          control.textContent='确认绑定'
+          dialog.querySelector('[role=alert]').textContent='该会话正在扫码接入，请先取消扫码或完成保存'
+          control.focus()
+          return
+        }
         r=proposedRobot
       }
       if(r===0)originalBinding=false
       if(snapshot?.robots[r])snapshot.robots[r].messages=[]
       bound[r]=a==='confirm'?-1:s
-      result=a==='confirm'?'已解除绑定':'绑定已保存'
+      result=a==='confirm'?'会话已解绑':'会话绑定已保存'
     }
     if(a==='open'){agent='codex';s=bound[r];view='session'}
     if(a==='robot'||a==='session'){
       view=a
       if(index!==undefined){if(isSession())s=Number(index);else r=Number(index)}
     }
-    if(dialog.open)dialog.close()
+    if(dialog.open)closeModal()
+    if(['open','session','agent','confirm','save'].includes(a))historyLimit=50
     render()
-    if(result&&!isSession())root.querySelector('.result').textContent=result
-    if(['open','create','authorized','update'].includes(a)||(a==='robot'&&index===undefined))reveal()
+    if(result)root.querySelector('.result').textContent=result
+    if(['open','create','authorized','update','retry'].includes(a)||(a==='robot'&&index===undefined))reveal()
     if(previousKey===key()&&index===undefined)root.querySelector('.work').scrollTop=previousScroll
     const next=root.querySelector('[data-action="'+action+'"]')
     const fallback=root.querySelector('.agents [aria-pressed=true]')
@@ -593,7 +739,9 @@ function preview(root){
     focus.focus({preventScroll:true})
   })
 
+  if(bindPreview){view='session';s=0}
   render()
+  if(bindPreview)assign()
   if(globalThis.Tweak){
     const settings={measure:748}
     new Tweak({container:root,onChange:()=>root.style.setProperty('--measure',settings.measure+'px')})

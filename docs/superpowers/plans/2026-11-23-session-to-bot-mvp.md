@@ -1,4 +1,4 @@
-# Session to Bot MVP Implementation Plan
+# SessionToBot MVP Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -10,7 +10,7 @@
 
 **Spec:** [首版设计](../specs/2026-11-23-session-to-bot-design.md)
 
-**验收记录**见 [Session to Bot 首版验证](../../verification/mvp.md)。
+**验收记录**见 [SessionToBot 首版验证](../../verification/mvp.md)。
 
 ## 验收状态
 

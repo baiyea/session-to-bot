@@ -103,15 +103,18 @@ export function createRuntime({
 
   const names = new AbortController();
   const lookingUp = new Set<string>();
+  const nameErrors = new Map<string, string>();
 
   async function fillName(robot: Robot) {
     const port = providers.get(robot.channelId);
     if (!port?.lookup || !port.needsName(robot.name) || lookingUp.has(robot.id)) return;
     lookingUp.add(robot.id);
+    nameErrors.delete(robot.id);
     try {
       const secret = await credentials.get(robot.id);
       if (names.signal.aborted) return;
       if (!secret || store.robotByAccount(port.account(secret), port.id)?.id !== robot.id) {
+        nameErrors.set(robot.id, '应用凭据与机器人不匹配');
         return;
       }
       const name = await port.lookup(secret, names.signal);
@@ -120,8 +123,8 @@ export function createRuntime({
       const current = store.robotByAccount(port.account(secret), port.id);
       if (current?.id === robot.id && current.name === robot.name)
         store.updateRobot({ ...robot, name }, port.account(secret));
-    } catch {
-      // Name lookup is optional.
+    } catch (error) {
+      if (!names.signal.aborted) nameErrors.set(robot.id, port.publicError(error));
     } finally {
       lookingUp.delete(robot.id);
     }
@@ -135,6 +138,9 @@ export function createRuntime({
       name: providers.get(robot.channelId)?.needsName(robot.name)
         ? provider(robot.channelId).pendingName
         : robot.name,
+      ...(providers.get(robot.channelId)?.needsName(robot.name) && nameErrors.has(robot.id)
+        ? { nameError: nameErrors.get(robot.id) }
+        : {}),
       status: (failures.has(robot.id)
         ? 'error'
         : channels.get(robot.id)?.connected
@@ -145,7 +151,9 @@ export function createRuntime({
     }));
     return {
       state:
-        state === 'running' && !robots.some(robot => robot.status === 'connected')
+        state === 'running' &&
+        robots.length > 0 &&
+        !robots.some(robot => robot.status === 'connected')
           ? 'error'
           : state,
       pid: process.pid,
@@ -512,6 +520,12 @@ export function createRuntime({
           .then(okay, () => errorResponse('agent_unavailable', '无法列出会话'));
       case 'listWorkspaceSessions':
         return okay(await listWorkspaceSessions(request.agent, request.refresh));
+      case 'retryRobotName': {
+        const robot = store.listRobots().find(item => item.id === request.robotId);
+        if (!robot) return errorResponse('not_found', '机器人已不存在');
+        void fillName(robot);
+        return okay();
+      }
       case 'getRobotAppId':
         if (!store.robotAccount(request.robotId))
           return errorResponse('not_found', '机器人已不存在');
@@ -611,7 +625,6 @@ export function createRuntime({
       case 'start':
         return serialize(async () => {
           const robots = store.listRobots();
-          if (!robots.length) return errorResponse('not_configured', '请先在管理后台添加机器人');
           state = 'starting';
           for (const robot of robots) void fillName(robot);
           for (const robot of robots) if (!channels.has(robot.id)) await connectRobot(robot);

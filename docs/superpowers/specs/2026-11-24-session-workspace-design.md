@@ -1,4 +1,4 @@
-# Session to Bot 三栏会话管理设计
+# SessionToBot 三栏会话管理设计
 
 2026-11-24 · 已确认的界面与留存规则
 

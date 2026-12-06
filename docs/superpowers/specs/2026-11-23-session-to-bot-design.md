@@ -1,4 +1,4 @@
-# Session to Bot 首版设计
+# SessionToBot 首版设计
 
 2026-11-23 · 已确认
 

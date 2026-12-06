@@ -1,4 +1,4 @@
-# Session to Bot 会话管理验证
+# SessionToBot 会话管理验证
 
 ## 2026-11-24 · 钉钉扫码接入
 

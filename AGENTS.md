@@ -1,6 +1,6 @@
-# Session to Bot 开发者指南
+# SessionToBot 开发者指南
 
-Session to Bot 在本机桥接钉钉与 Codex 或 Claude Code。机器人与已有会话一对一绑定。后台按绑定调用 Agent，再把回复发回消息来源。安装和绑定步骤见 [README.md](README.md)。
+SessionToBot 在本机桥接钉钉与 Codex 或 Claude Code。机器人与已有会话一对一绑定。后台按绑定调用 Agent，再把回复发回消息来源。安装和绑定步骤见 [README.md](README.md)。
 
 ## 技术栈
 
