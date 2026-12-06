@@ -13,16 +13,17 @@ flowchart TD
     A["明确验收标准，从 main 开分支"] --> B["开发、补测试并本机验证"]
     B --> C["推送分支，提交或更新 PR"]
     C --> D["双平台常规检查，按范围验证安装包"]
-    C --> E["维护者审查差异并记录 PR 最新 SHA"]
+    C --> T["正式 PR 默认先验本地测试与远端 SHA，再清理本地分支"]
+    T --> E["维护者审查差异并记录 PR 最新 SHA"]
     D --> F{"同一提交通过审查和检查？"}
     E --> F
-    F -->|否| B
-    F -->|是| R["获准清理时，登记 PR 编号、分支和审查 SHA"]
-    R --> G["另获合并授权后 Squash，GitHub 删除远端分支"]
+    F -->|需修改| U["从原 PR 恢复分支或继续用保留的分支"]
+    U --> B
+    F -->|是| G["获准后按审查 SHA 执行 Squash，GitHub 删除远端分支"]
     G --> H["核对 main 自动运行的 SHA 和双平台结果"]
     H -->|失败| I["修复或撤回，暂停发布"]
     H -->|通过| M["将合并提交和运行链接补回 Issue"]
-    M --> N["快进 main，钩子核验并清理已登记分支，报告保留项"]
+    M --> N["清理失效跟踪引用，快进 main，报告保留项"]
     N -->|准备发版| J["手动打包，核对提交和校验和"]
     J --> K["创建 Release 草稿，验收同一批安装包"]
     K -->|通过| L["维护者确认发布"]
@@ -121,9 +122,20 @@ Squash 会生成新的 SHA。进入 **Actions → Check desktop platforms**，�
 
 ### 任务收尾
 
-仓库已开启 [合并后自动删除远端 PR 分支](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-the-automatic-deletion-of-branches)。GitHub 在合并时清理远端分支，本地分支和工作区由任务负责人在验收后处理。**只清理本任务获准删除的内容，有疑问就保留。**
+仓库已开启 [合并后自动删除远端 PR 分支](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-the-automatic-deletion-of-branches)。本地默认在提交正式 PR 时清理。**只清理当前任务，有疑问就保留。** 合并仍须维护者单独授权。
 
-#### 自动清理本地任务分支
+#### 默认在提交 PR 后清理本地
+
+智能体在创建、更新正式 PR 或把草稿转为待审查后，自动执行以下步骤。手动提 PR 时由开发者运行同一命令。GitHub 上创建 PR 本身不会触发本机脚本。
+
+1. 在主工作区的编号任务分支完成自查，运行 `git push -u origin HEAD`，确认正式 PR 已指向新提交。
+2. 执行 `node scripts/pr-cleanup.mjs handoff <PR编号>`。脚本运行 `pnpm test`，核对本地提交、同名跟踪引用、GitHub 分支和开放 PR 的完整 SHA。切回 `main` 后再次核对，再按预期 SHA 删除本地任务分支。无需等待审查，也无需登记合并后清理。
+3. CI 失败或审查需要修改时，在干净的 `main` 执行 `node scripts/pr-cleanup.mjs resume <PR编号>`。脚本核对线上最新提交，按需获取并恢复同名跟踪分支。已有本地分支时不覆盖。修复后推到原 PR，再执行第 2 步。
+4. 合并后确认 GitHub 已自动删除远端分支。等主分支双平台验收通过，再执行 `git fetch --prune origin` 和 `git merge --ff-only --no-overwrite-ignore origin/main`。此时本地的 `origin/任务名` 跟踪引用也会移除。关闭但未合并的 PR 须先核对独有提交与备份，不能自动删除远端唯一副本。
+
+仅处理本仓库目标为 `main` 的编号任务分支。草稿、未保存或未推送的改动、已有登记、工作区占用、分支依赖、测试失败或无法核实 GitHub 时均保留分支。失败时可能已切回 `main`，先看 `git status -sb` 和 `git branch -vv`。不要并行切换分支、强推或删除远端分支。脚本不删除工作区或安装包。
+
+#### 需要保留本地分支时，改用合并后清理
 
 **登记只授权本地清理，合并仍需单独授权。** 在主工作区安装开发依赖，确认 `git config --get core.hooksPath` 为 `.husky/_`。完成审查后，将下面的占位符替换为 PR 编号、对应任务分支和已审查的 40 位 SHA。分支中的数字是 Issue 编号。
 

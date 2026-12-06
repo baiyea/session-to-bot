@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { resolve } from 'node:path';
 
 const repo = 'baiyea/session-to-bot';
@@ -59,18 +59,25 @@ function repository() {
   );
 }
 
-function ready({ ref, sha, record }) {
+function workspace(expected) {
   repository();
   const tip = commit(main);
-  check(git(['symbolic-ref', 'HEAD']) === main && tip === commit(upstream), '请先同步 main');
+  check(git(['symbolic-ref', 'HEAD']) === expected, '当前分支必须是 ' + expected);
+  check(tip === commit(upstream), '请先同步 main');
   check(!git(['status', '--porcelain', '-uall']), '主工作区有未提交或未跟踪文件');
+  return tip;
+}
+
+function ready({ ref, sha }, proof, expected = main) {
+  const tip = workspace(expected);
   const worktrees = git(['worktree', 'list', '--porcelain', '-z']).split('\0');
   check(
-    !worktrees.includes('branch ' + ref) && !worktrees.includes('detached'),
+    worktrees.filter(x => x === 'branch ' + ref).length === Number(expected === ref) &&
+      !worktrees.includes('detached'),
     '任务分支被占用或有工作区处于分离状态',
   );
-  check(commit(ref) === sha && commit(record) === sha, '任务提交或授权已变化');
-  check(!git(['for-each-ref', '--format=%(symref)', ref, record]).trim(), '不能删除符号引用');
+  check(commit(ref) === sha && commit(proof) === sha, '任务提交或核验引用已变化');
+  check(!git(['for-each-ref', '--format=%(symref)', ref, proof]).trim(), '不能使用符号引用');
   check(
     git(['for-each-ref', '--contains=' + sha, '--format=%(refname)', 'refs/heads']) === ref &&
       !git(['for-each-ref', '--format=%(upstream)', 'refs/heads']).split('\n').includes(ref),
@@ -146,22 +153,27 @@ export async function verifiedMerge({ pr, branch, sha }, read = api) {
 }
 
 async function clean(t, preview) {
-  const tip = ready(t);
+  const tip = ready(t, t.record);
   const merged = await verifiedMerge(t);
   git(['merge-base', '--is-ancestor', merged, tip]);
   check(
     git(['rev-parse', merged + '^{tree}']) === git(['rev-parse', t.sha + '^{tree}']),
     '合并提交与任务内容不同',
   );
-  check(ready(t) === tip, '核验期间主分支已变化');
+  check(ready(t, t.record) === tip, '核验期间主分支已变化');
   if (preview) return '可删除，预览未作修改';
-  // Commit the SHA checks and both deletions together. Never follow a symbolic ref.
+  removeLocal(t, tip, ['delete ' + t.record + ' ' + t.sha]);
+  return '已删除本地分支和登记';
+}
+
+function removeLocal(t, tip, checks) {
+  // Check the expected refs and delete in one transaction. Never follow a symbolic ref.
   git(
     ['update-ref', '--no-deref', '--stdin'],
     [
       'verify ' + main + ' ' + tip,
       'verify ' + upstream + ' ' + tip,
-      'delete ' + t.record + ' ' + t.sha,
+      ...checks,
       'delete ' + t.ref + ' ' + t.sha,
       '',
     ].join('\n'),
@@ -188,10 +200,78 @@ async function clean(t, preview) {
   } catch {
     console.warn('分支已删除，请核对残留的本地跟踪配置');
   }
-  return '已删除本地分支和登记';
+}
+
+async function openTask(pr) {
+  check(/^[1-9]\d*$/.test(pr), '需要 PR 编号');
+  const p = await api('pulls/' + pr);
+  check(
+    p.number === Number(pr) &&
+      p.state === 'open' &&
+      p.merged === false &&
+      p.base?.repo?.full_name === repo &&
+      p.base.ref === 'main' &&
+      p.head?.repo?.full_name === repo,
+    '需要本仓库中目标为 main 的开放 PR',
+  );
+  const t = task(pr, p.head.ref, p.head.sha);
+  const remote = await api('git/ref/heads/' + t.branch);
+  check(
+    remote.ref === t.ref && remote.object?.type === 'commit' && remote.object.sha === t.sha,
+    '远端分支与 PR 提交不一致',
+  );
+  return { ...t, draft: p.draft, tracking: 'refs/remotes/origin/' + t.branch };
+}
+
+function unregistered(t) {
+  check(
+    !registrations().some(x => x.pr === t.pr || x.branch === t.branch),
+    '已有合并后清理登记，保留本地分支',
+  );
+}
+
+async function handoff(pr) {
+  const t = await openTask(pr);
+  check(t.draft === false, '草稿 PR 保留本地分支');
+  unregistered(t);
+  const tip = ready(t, t.tracking, t.ref);
+  check(
+    git(['rev-parse', '--symbolic-full-name', '@{upstream}']) === t.tracking,
+    '请先推送到 origin 同名分支并设置跟踪',
+  );
+  // A successful push is not evidence that the local test hook ran.
+  execSync('pnpm test', { stdio: 'inherit' });
+  check(ready(t, t.tracking, t.ref) === tip, '测试期间主分支已变化');
+  git(['switch', '--no-overwrite-ignore', 'main']);
+  const latest = await openTask(pr);
+  check(latest.draft === false && latest.ref === t.ref && latest.sha === t.sha, 'PR 已变化');
+  unregistered(t);
+  check(ready(t, t.tracking) === tip, '核验期间主分支已变化');
+  removeLocal(t, tip, ['verify ' + t.tracking + ' ' + t.sha, 'verify ' + t.record]);
+  console.log('#' + pr, t.branch, t.sha, '已删除本地分支，远端保留。恢复用 resume', pr);
+}
+
+async function resume(pr) {
+  workspace(main);
+  const t = await openTask(pr);
+  unregistered(t);
+  check(!git(['for-each-ref', '--format=%(refname)', t.ref]), '已有本地分支，禁止覆盖');
+  check(!git(['for-each-ref', '--format=%(symref)', t.tracking]), '不能使用符号引用');
+  if (git(['for-each-ref', '--format=%(objectname)', t.tracking]) !== t.sha) {
+    git(['fetch', '--no-tags', '--no-prune', '--refmap=', 'origin', t.ref + ':' + t.tracking]);
+  }
+  workspace(main);
+  check(commit(t.tracking) === t.sha, '远端在恢复期间已变化');
+  git(['switch', '--no-overwrite-ignore', '-c', t.branch, '--track', t.tracking]);
+  check(commit('HEAD') === t.sha, '恢复后 SHA 不符，请先核对');
+  console.log('#' + pr, t.branch, t.sha, '已恢复，继续更新原 PR');
 }
 
 async function run([mode = 'preview', ...args]) {
+  if (['handoff', 'resume'].includes(mode) && args.length === 1) {
+    repository();
+    return mode === 'handoff' ? handoff(args[0]) : resume(args[0]);
+  }
   const tasks = registrations();
   if (mode === 'register' && args.length === 3) {
     repository();
@@ -216,7 +296,7 @@ async function run([mode = 'preview', ...args]) {
   }
   check(
     ['hook', 'retry', 'preview'].includes(mode) && !args.length,
-    '用法：register <PR> <分支> <SHA> | cancel <PR> | preview | retry',
+    '用法：handoff <PR> | resume <PR> | register <PR> <分支> <SHA> | cancel <PR> | preview | retry',
   );
   if (!tasks.length) {
     if (mode !== 'hook') console.log('没有已登记任务');
