@@ -200,6 +200,8 @@ git merge --ff-only --no-overwrite-ignore origin/main
 
 ### Windows 覆盖升级
 
+候选安装版还须通过[管理页连接测试](../scripts/verification/windows-web.mjs)。用安装目录中的启动器和独立数据目录登录管理页，携带 Cookie 和 CSRF 查询状态，确认 PID、版本与 CLI 一致。只检查页面能打开或 HTTP 返回 200，无法发现后台连接失败。
+
 Actions 为 [Windows 安装验证脚本](../scripts/verification/windows-setup.ps1) 传入 `-PreviousSetup`。基准来自本仓库最新稳定 Release 的 `vX.Y.Z` 标签和配套 Setup.exe、`.sha256`。没有稳定 Release 时，从已验证的 [主分支提交 `37dca31`](https://github.com/baiyea/session-to-bot/actions/runs/47615592568) 在独立运行器构建基准包，只报告“两构建升级”。若正式版已发布但附件缺失或校验失败，停止验收。
 
 本机复验时，在干净的 Windows 测试账号或虚拟机中检出候选提交，把候选 Setup.exe、ZIP 和两份校验文件放入仓库根目录的 `release/`。旧版 Setup.exe 和同名 `.sha256` 放在另一目录。

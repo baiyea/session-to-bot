@@ -22,26 +22,30 @@ export type RobotInput = {
   appSecret: string;
 };
 
+// Turbopack folds process.platform and os.platform() on the Mac building both packages.
+// Read the host value dynamically so the Windows named pipe survives optimization.
+const hostPlatform = Reflect.get(process, 'platform');
+
 export function controlPaths(
   directory = process.env.SESSION_TO_BOT_HOME ??
-    (process.platform === 'win32'
+    (hostPlatform === 'win32'
       ? join(process.env.LOCALAPPDATA || homedir(), 'SessionToBot')
       : join(homedir(), '.session-to-bot')),
 ) {
   directory = resolve(/* turbopackIgnore: true */ directory);
   const identity =
-    (process.platform === 'win32' ? directory.toLowerCase() : directory) +
+    (hostPlatform === 'win32' ? directory.toLowerCase() : directory) +
     ':' +
     (process.getuid?.() ?? '');
   const hash = createHash('sha256').update(identity).digest('hex').slice(0, 24);
   const socket =
-    process.platform === 'win32'
+    hostPlatform === 'win32'
       ? '\\\\.\\pipe\\session-to-bot-' + hash
       : join(directory, 'control.sock');
   // Unix sockets have a short pathname limit on macOS.
   const address =
-    process.platform !== 'win32' && Buffer.byteLength(socket) >= 100
-      ? join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'stb-' + hash, 'control.sock')
+    hostPlatform !== 'win32' && Buffer.byteLength(socket) >= 100
+      ? join(hostPlatform === 'darwin' ? '/tmp' : tmpdir(), 'stb-' + hash, 'control.sock')
       : socket;
   const home = nativePath(directory);
   return {
