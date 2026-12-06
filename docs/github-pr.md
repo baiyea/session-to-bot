@@ -2,7 +2,7 @@
 
 日常开发从 `main` 开短期分支，一个 PR 解决一个问题。**合并前审查代码和测试结果，发布前验收用户将收到的安装包。** 多个 PR 可以合在一个版本里发布。
 
-本文以 [GitHub Flow][flow] 为基础。仓库只允许 **Squash and merge**，每个 PR 在 `main` 上保留一条提交。GitHub 强制执行双平台检查，维护者负责审查最新改动并决定是否合并。
+本文以 [GitHub Flow][flow] 为基础。仓库只允许 **Squash and merge**，每个 PR 在 `main` 上保留一条提交。GitHub 强制执行双平台常规检查和安装包汇总检查。维护者决定是否合并，负责该任务的开发者或智能体跟进验收和清理。
 
 ## 当前流程
 
@@ -21,7 +21,8 @@ flowchart TD
     G --> H["核对 main 自动运行的 SHA 和双平台结果"]
     H -->|失败| I["修复或撤回，暂停发布"]
     H -->|通过| M["将合并提交和运行链接补回 Issue"]
-    M -->|准备发版| J["手动打包，核对提交和校验和"]
+    M --> N["同步 main，清理本任务的分支和工作区，报告保留项"]
+    N -->|准备发版| J["手动打包，核对提交和校验和"]
     J --> K["创建 Release 草稿，验收同一批安装包"]
     K -->|通过| L["维护者确认发布"]
     K -->|失败| I
@@ -29,15 +30,16 @@ flowchart TD
 
 ## 1. 明确范围，创建分支
 
-- 大功能或缺陷先建 Issue，写清现状、预期行为和可复现的验收步骤。小改动直接写在 PR 中。
+- 长期维护 `main`。默认一次做一个需求，先建 Issue，写清现状、预期行为和验收步骤。用 Issue 跟踪待办，用开放 PR 跟踪正在审查的改动。
+- 一个需求用一个短期分支，按 `codex/<Issue 编号>-<简短主题>` 命名。补测试、修 CI 和处理审查意见都继续推到原 PR。下一个需求从最新 `origin/main` 开始。
 - 先读[仓库开发指南](../AGENTS.md)和目标目录的规则。按根指南要求同步钉钉渠道文档。涉及管理页时，遵循[原型与每日清单规则](design/AGENTS.md)。
-- 先运行 `git status -sb`。有其他任务的改动时，保留原工作区，另建 worktree。不要为了切分支清空工作区。
+- 先运行 `git status -sb` 和 `git worktree list`。默认复用干净的主工作区。并行开发、已有其他改动或需要隔离时才另建工作区。记录目录和分支，不清空别人的工作区。
 
 工作区干净时，在仓库根目录执行。下面以修复重复回包为例，分支名按任务替换。
 
 ```powershell
 git fetch origin
-git switch --no-track -c codex/fix-duplicate-reply origin/main
+git switch --no-track -c codex/123-fix-duplicate-reply origin/main
 ```
 
 ## 2. 开发和本机验证
@@ -92,7 +94,7 @@ pnpm run build:web
 
 - [ ] PR 已退出草稿状态，改动符合验收标准，没有无关文件或敏感信息。
 - [ ] 最新提交对应的两个平台检查均成功。若失败，打开 **Checks → Details** 找到失败步骤，修复后推送并等待新结果。缺失、跳过或取消的检查需查明原因。
-- [ ] `Package verification` 成功。只有已识别为纯文档的 PR 可以跳过安装包任务。若汇总检查尚未设为必需，维护者仍须核对该项。
+- [ ] `Package verification` 成功。只有已识别为纯文档的 PR 可以跳过安装包任务，汇总检查仍须通过。
 - [ ] 审查意见已处理。若有新提交，复核新增差异和受影响的功能，等待新检查通过，再记录新的 SHA。若 `main` 的新改动影响本 PR，更新分支并重新验证。
 - [ ] 高风险改动有验证证据和恢复办法，未测项目已明确列出。
 
@@ -110,9 +112,21 @@ gh pr merge <PR编号> --repo baiyea/session-to-bot --squash --match-head-commit
 
 ### 合并后复验
 
-Squash 会生成新的 SHA。进入 **Actions → Check desktop platforms**，确认 `main` 的 `push` 运行 SHA 等于合并后的 SHA，等待 Windows 和 macOS 均通过。把合并 SHA、运行链接和结果补回关联 Issue，即使它已自动关闭。没有 Issue 时写在 PR 中。确认任务分支不再使用后再删除。
+Squash 会生成新的 SHA。进入 **Actions → Check desktop platforms**，确认 `main` 的 `push` 运行 SHA 等于合并后的 SHA，等待 Windows 和 macOS 均通过。`Package desktop apps` 不监听 `push`。需要复验合并后的安装包时，在 `main` 手动触发，核对同一 SHA 并等待 `Package verification` 通过。若 `main` 已前移，不把其他提交的检查计入本次验收。
+
+把合并 SHA、运行链接、触发方式和未测项补回关联 Issue，即使它已自动关闭。没有 Issue 时写在 PR 中。
 
 若自动运行缺失，查明原因并记录缺口。手动补验时点 **Run workflow**，核对实际运行的 SHA。失败时暂停发版，另开修复或撤回 PR。涉及数据库迁移时，单独评估数据恢复，撤回代码不会自动还原数据。
+
+### 任务收尾
+
+仓库已开启 [合并后自动删除远端 PR 分支](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-the-automatic-deletion-of-branches)。GitHub 在合并时清理远端分支，本地分支和工作区由任务负责人在验收后处理。**只清理本任务获准删除的内容，有疑问就保留。**
+
+1. **核对提交。** 确认 PR 已合入 `main`，记下合并前的 PR 分支 SHA 和合并 SHA。运行 `git fetch --prune origin`，确认合并提交在 `origin/main` 历史中，本地分支仍指向 PR 最后提交。Squash 后不能只凭 `git branch --merged` 判断。对比 PR 末端与合并提交的文件差异，不能解释的差异、额外提交或其他任务的依赖都先保留。
+2. **保护文件。** 在目标工作区检查 `git status --short --untracked-files=all` 和 `git status --short --ignored`。有未提交、未跟踪或用途不明的文件就暂停。将需保留的安装包及校验文件复制到工作区之外，核对 SHA-256。需要保留提交历史时用 `git bundle create` 归档指定分支，再用 `git bundle verify` 验证。备份留在本地。
+3. **同步与清理。** 主工作区干净且空闲时切回 `main`，用 `git merge --ff-only origin/main` 更新。只对已核准的独立目录执行 `git worktree remove <路径>`，不强制移除。确认分支未被其他工作区使用，复核 SHA 后删除本地分支。若远端分支仍在，确认没有开放 PR 依赖它且 SHA 未变，按预期 SHA 删除。分支变化或快进失败时停止。
+4. **处理例外。** 关闭而未合并的测试分支要逐个检查独有提交和最终差异。确认仅用于临时测试、已有备份且获准删除后再清理。原始开发分支中的未合入功能或敏感历史留在本地，不整支推送。
+5. **报告结果。** 用 `git branch -vv`、`git ls-remote --heads origin` 和 `git worktree list` 列出剩余分支和工作区，说明保留原因及备份位置。对外记录省去私人路径和凭据。
 
 ## 5. 按版本发布
 
@@ -146,13 +160,13 @@ pwsh -NoProfile -File ./scripts/verification/windows-setup.ps1 -PreviousSetup $p
 | 能力           | 已实现                                                                                                        | 待办                                               |
 | -------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | 双平台常规检查 | [check.yml](../.github/workflows/check.yml) 支持 PR、主分支推送和手动运行，包含模块边界检查和 PR 过时运行取消 | 每次合并后核对主分支运行                           |
-| 主分支保护     | 已启用经典分支保护，两个平台均为必需检查                                                                      | 规则变更后重验单平台失败场景                       |
+| 主分支保护     | 已启用经典分支保护，三项检查均为必需                                                                          | 规则变更后重验单平台失败场景                       |
 | macOS 安装包   | [package.py](../scripts/verification/package.py) 验证候选 DMG 内应用的签名完整性、托盘、CLI、后台和管理页     | Apple 公证和真实桌面共享另验                       |
 | Windows 安装包 | [dist.yml](../.github/workflows/dist.yml) 验证 ZIP 和从可信旧包覆盖升级                                       | 使用生产数据的迁移与恢复另验                       |
-| 安装包汇总     | `Package verification` 报告全量验证或纯文档跳过                                                               | 合入后评估设为必需                                 |
+| 安装包汇总     | `Package verification` 报告全量验证或纯文档跳过                                                               | 调整范围规则后复验跳过与失败场景                   |
 | 版本发布       | 可手动生成安装包和 SHA-256                                                                                    | 发版 PR 可立即采用。标签触发和自动创建草稿另行配置 |
 
-2026-12-06 核对的 `main` 规则要求通过 PR 合并，必需审批数为 0。两项必需检查 `check (windows-latest)` 和 `check (macos-15)` 均限定来源为 GitHub Actions。规则对管理员生效，禁止强推和删除，未强制 PR 分支与最新 `main` 同步。单平台失败及恢复结果见[验证 PR #3](https://github.com/baiyea/session-to-bot/pull/3)。调整矩阵或任务名称时，同步更新仓库中的必需检查。
+2026-12-06 核对的 `main` 规则要求通过 PR 合并，必需审批数为 0。三项必需检查 `check (windows-latest)`、`check (macos-15)` 和 `Package verification` 均限定来源为 GitHub Actions。规则对管理员生效，禁止强推和删除，未强制 PR 分支与最新 `main` 同步。单平台失败及恢复结果见[验证 PR #3](https://github.com/baiyea/session-to-bot/pull/3)。调整矩阵或任务名称时，同步更新仓库中的必需检查。
 
 借鉴 [Codex-App-Manager 的常规 CI][cam-ci]、[macOS 应用测试][cam-mac]和 [Windows 安装包检查][cam-win]，把日常检查与较慢的安装包测试分开。其[发版 PR #530][cam-pr] 和[发布记录][cam-run]展示了如何从发布说明追溯到同一版本的构建。SessionToBot 复用现有 Node.js 和 NSIS 脚本，保留人工发布。
 
@@ -170,7 +184,8 @@ flowchart TD
     F --> G
     G -->|否| A
     G -->|是| H["获准后 Squash 合并，自动检查 main"]
-    H -->|通过且准备发版| I["按第 5 节手动打包、验收和发布"]
+    H -->|通过| J["按第 4 节记录结果并清理任务分支"]
+    J -->|准备发版| I["按第 5 节手动打包、验收和发布"]
 ```
 
 ### PR 1 · 自动验证主分支并强制执行常规检查
@@ -200,7 +215,7 @@ flowchart TD
 
 运行摘要保留候选 SHA、实际检出 SHA 和安装包散列。PR 产物保留 3 天，手动试包沿用仓库默认期限，基准安装包保留 1 天。产物过期后应重新运行完整工作流。
 
-合入后，先确认所有开放 PR 都能报告 `Package verification`，必要时更新分支并重跑。维护者再将这一个汇总任务设为必需，限定来源为 GitHub Actions，保留现有两项常规检查。不要把纯文档 PR 会跳过的单个平台任务单独列为必需。
+PR #8 已合入，仓库已将 `Package verification` 设为必需。以后调整任务名称或规则时，先确认所有开放 PR 都能报告新检查，再更新保护规则。不要把纯文档 PR 会跳过的单个平台任务单独列为必需。
 
 **维护清单**
 
