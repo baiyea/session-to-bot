@@ -3,6 +3,109 @@ import { expect, it, vi } from 'vitest';
 import { assemble as createRuntime } from '../bootstrap/registry.js';
 import { openStore } from '../infrastructure/sqlite/store.js';
 import type { ProvisioningInvitation, SessionSummary } from '../core/models.js';
+import { createRuntime as runtimeWithPorts } from './runtime.js';
+import type { ChannelPort } from '../core/ports.js';
+
+it('restricts QR-only reauthorization to the selected identity and requires confirmation', async () => {
+  const store = openStore(':memory:');
+  const robot = { channelId: 'qr', name: '助手', id: 'r' };
+  const previous = { identity: 'original', token: 'private-old' };
+  const next = { identity: 'other', token: 'private-next' };
+  store.addRobot(robot, previous.identity, previous);
+  store.bindSession(robot.id, workspaceSession, 'desktop-queue');
+  const binding = store.getRobotBinding(robot.id)!;
+  store.accept({
+    chat: { robotId: robot.id, chatId: 'owner' },
+    chatName: '单聊',
+    senderId: 'owner',
+    senderName: '本人',
+    messageId: 'original',
+    text: '原消息',
+    replyTarget: { type: 'direct', id: 'owner' },
+  });
+  const port: ChannelPort = {
+    id: 'qr',
+    name: '扫码',
+    qrOnly: true,
+    pendingName: '助手',
+    needsName: () => false,
+    validate: value => value,
+    publicError: () => '失败',
+    account: value => String(value.identity),
+    publicId: value => String(value.identity),
+    connection: () => ({
+      connected: true,
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      sendText: vi.fn(),
+    }),
+    provisioner: {
+      begin: async () => ({
+        verificationUrl: 'https://example.org',
+        deviceCode: 'private-code',
+        expiresAt: Date.now() + 60_000,
+        intervalMs: 1,
+      }),
+      waitForRobot: async () => next,
+    },
+  };
+  const runtime = runtimeWithPorts({
+    store,
+    credentials: store.credentials,
+    providers: new Map([[port.id, port]]),
+    defaultChannel: port.id,
+    agents: new Map(),
+    defaultAgent: 'codex',
+    openWeb: vi.fn(),
+  });
+  const scan = async () => {
+    const response = await runtime.handle({
+      command: 'startProvisioning',
+      channel: 'qr',
+      robotId: robot.id,
+      key: null,
+    });
+    if (!response.ok) throw new Error(response.message);
+    const invitation = response.data as ProvisioningInvitation;
+    expect(invitation.verificationUrl).toBeUndefined();
+    const id = invitation.id;
+    return { id, status: () => runtime.handle({ command: 'provisioningStatus', id }) };
+  };
+  try {
+    for (const command of ['testRobot', 'saveRobot'] as const)
+      expect(
+        await runtime.handle({ command, robot: { ...robot, fields: previous } }),
+      ).toMatchObject({ ok: false, code: 'qr_required' });
+    const wrong = await scan();
+    await vi.waitFor(async () =>
+      expect(await wrong.status()).toMatchObject({
+        data: { state: 'failed', retryable: false, message: expect.stringContaining('身份') },
+      }),
+    );
+    expect(store.listRobots()).toHaveLength(1);
+    next.identity = 'original';
+    const same = await scan();
+    const confirmation = await vi.waitFor(async () => {
+      const result = await same.status();
+      if (!result.ok) throw new Error();
+      expect(JSON.stringify(result)).not.toContain('private');
+      return (result.data as { update: { confirmation: string } }).update.confirmation;
+    });
+    expect(await store.credentials.get(robot.id)).toEqual(previous);
+    await runtime.handle({ command: 'retryProvisioning', id: same.id, confirmation });
+    await vi.waitFor(async () =>
+      expect(await same.status()).toMatchObject({
+        data: { state: 'saved', robotId: robot.id },
+      }),
+    );
+    expect(await store.credentials.get(robot.id)).toEqual(next);
+    expect(store.getRobotBinding(robot.id)).toEqual(binding);
+    expect(store.listRobotMessages(binding.id).items).toMatchObject([{ text: '原消息' }]);
+  } finally {
+    await runtime.stop();
+    store.close();
+  }
+});
 
 const workspaceSession: SessionSummary = {
   agent: 'codex',
@@ -10,6 +113,26 @@ const workspaceSession: SessionSummary = {
   cwd: '/work',
   title: '检查发布',
 };
+
+it('leaves a persisted robot stopped if its channel is no longer enabled', async () => {
+  const store = openStore(':memory:');
+  store.addRobot({ id: 'old', name: '助手', channelId: 'disabled' }, 'identity');
+  const runtime = workspaceRuntime(store);
+  try {
+    expect(await runtime.handle({ command: 'start' })).toMatchObject({
+      data: { state: 'running', robots: [{ id: 'old', status: 'stopped' }] },
+    });
+    expect(
+      await runtime.handle({
+        command: 'bind',
+        binding: { robotId: 'old', session: workspaceSession },
+      }),
+    ).toMatchObject({ ok: false, code: 'unavailable' });
+  } finally {
+    await runtime.stop();
+    store.close();
+  }
+});
 
 function workspaceRuntime(
   store: ReturnType<typeof openStore>,
@@ -22,6 +145,34 @@ function workspaceRuntime(
     openWeb: async () => new URL('http://127.0.0.1'),
   });
 }
+
+it('preserves a staged receipt and explains how to unblock a disabled registration', async () => {
+  const store = openStore(':memory:');
+  const staged = store.reserveRegistration(workspaceSession, 'disabled', true);
+  await store.credentials.set(staged, { token: 'private' });
+  const runtime = createRuntime({
+    store,
+    credentials: store.credentials,
+    agent: { listSessions: async () => [workspaceSession] },
+    openWeb: vi.fn(),
+  });
+  try {
+    const result = await runtime.handle({
+      command: 'startProvisioning',
+      channel: 'feishu',
+      key: workspaceSession,
+    });
+    expect(result).toMatchObject({
+      code: 'provisioning_pending',
+      message: expect.stringContaining('恢复'),
+    });
+    expect(JSON.stringify(result)).not.toContain('private');
+    expect(await store.credentials.get(staged)).toEqual({ token: 'private' });
+  } finally {
+    await runtime.stop();
+    store.close();
+  }
+});
 
 it('runs with no robots and connects the first robot without restarting', async () => {
   const store = openStore(':memory:');

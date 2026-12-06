@@ -5,6 +5,7 @@ import type {
   SessionBinding,
   ChannelAdapter,
   InboundMessage,
+  ReplyTarget,
   ProvisioningPollDiagnostic,
   RobotMessageCursor,
   RobotMessagePage,
@@ -51,6 +52,7 @@ export type DeviceTicket = {
 };
 export type ReportProvisioningPoll = (diagnostic: ProvisioningPollDiagnostic) => void;
 export interface ProvisioningProvider {
+  submitPin?(ticket: DeviceTicket, pin: string): void;
   begin(signal: AbortSignal): Promise<DeviceTicket>;
   waitForRobot(
     ticket: DeviceTicket,
@@ -59,6 +61,7 @@ export interface ProvisioningProvider {
   ): Promise<Payload>;
 }
 export interface ChannelPort {
+  qrOnly?: boolean;
   id: string;
   name: string;
   pendingName: string;
@@ -82,6 +85,7 @@ export interface CredentialVault {
   delete(id: string): Promise<void>;
 }
 export type Delivery = {
+  windowed?: boolean;
   id: number;
   message: InboundMessage;
   binding: SessionBinding;
@@ -91,6 +95,14 @@ export type Delivery = {
   result: Outcome;
 };
 export interface DeliveryRepository {
+  windowed: {
+    claim(
+      job: Delivery,
+    ): { id: number; text: string; target: ReplyTarget; deadline: number } | undefined;
+    submitted(id: number): void;
+    skipped(id: number): void;
+    settle(deliveryId: number): void;
+  };
   accept(message: InboundMessage): void;
   pendingSessions(): string[];
   pendingFor(key: string): Delivery | undefined;
@@ -110,6 +122,7 @@ export interface DeliveryRepository {
   isCurrentBinding(binding: SessionBinding | LegacyChatBinding): boolean;
 }
 export interface Repository extends DeliveryRepository {
+  cursors: { read(robotId: string): string; write(robotId: string, cursor: string): void };
   listRobots(): Robot[];
   robotAccount(id: string): unknown;
   robotByAccount(account: string, channelId: string): Robot | undefined;

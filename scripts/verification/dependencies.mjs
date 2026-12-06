@@ -57,7 +57,7 @@ for (const name of readdirSync('src', { recursive: true })) {
     if (
       ['application', 'core'].includes(group) &&
       ts.isStringLiteralLike(n) &&
-      /codex|claude|dingtalk|desktop-queue|钉钉|feishu/i.test(n.text)
+      /codex|claude|dingtalk|desktop-queue|钉钉|feishu|weixin|微信/i.test(n.text)
     )
       violations.push(file + ' platform literal');
     ts.forEachChild(n, visit);

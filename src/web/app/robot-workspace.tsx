@@ -39,7 +39,10 @@ export function RobotList({
   edit(channel: string): void;
   select(id: string): void;
 }) {
-  return ['dingtalk', 'feishu'].map(channel => {
+  const groups = ['dingtalk', 'feishu'];
+  if (channels.some(c => c.id === 'weixin') || robots?.some(r => r.channelId === 'weixin'))
+    groups.push('weixin');
+  return groups.map(channel => {
     const name = channelName(channel);
     const enabled = channels.some(item => item.id === channel);
     const matching =
@@ -63,7 +66,7 @@ export function RobotList({
               <Icon name="plus" />
             </button>
           ) : (
-            <small>尚未接入</small>
+            <small>{channel === 'weixin' ? '未启用' : '尚未接入'}</small>
           )}
         </h3>
         {matching.map(item => {
@@ -112,6 +115,7 @@ export function RobotDetail({
   unbind(binding: SessionBinding): void;
 }) {
   const boundId = binding?.session.sessionId;
+  const weixin = selected.channelId === 'weixin';
   return (
     <>
       <header className="detail-heading">
@@ -136,7 +140,7 @@ export function RobotDetail({
         <div className="robot-actions">
           <button className="text-button" disabled={!editable} onClick={() => edit(selected)}>
             <Icon name="pencil" />
-            编辑
+            {weixin ? '重新扫码授权' : '编辑'}
           </button>
 
           {binding && (
@@ -153,7 +157,10 @@ export function RobotDetail({
             <img src={channelIcon(selected.channelId)} alt={channelName(selected.channelId)} />
             <div>
               <strong>{selected.name}</strong>
-              <small>AppID · {appId === undefined ? '读取中…' : appId || '暂不可用'}</small>
+              <small>
+                {weixin ? '身份指纹' : 'AppID'} ·{' '}
+                {appId === undefined ? '读取中…' : appId || '暂不可用'}
+              </small>
             </div>
           </div>
           <div className="joint" data-bound={!!binding}>
@@ -172,6 +179,15 @@ export function RobotDetail({
           </div>
         </div>
         {selected.channelId === 'feishu' && <p className="muted">{feishuSetup}</p>}
+        {weixin && (
+          <p className="muted">
+            {!editable
+              ? '微信通道未启用，原有绑定和消息仍保留。'
+              : selected.status === 'error'
+                ? '如授权已过期，请使用原账号重新扫码授权。'
+                : '仅支持本人微信文字单聊。超过 24 小时的回复窗口后，确定未提交的分段会等本人再次发消息时补发。'}
+          </p>
+        )}
         {binding && boundId ? (
           <dl>
             <dt>{agentName(binding?.session.agent ?? 'codex')} 会话状态</dt>

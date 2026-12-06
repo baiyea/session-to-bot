@@ -7,6 +7,19 @@ import { controlPaths, startControlServer } from './control.js';
 import { requestControl } from './control-client.js';
 import { parseControlRequest } from './control-protocol.js';
 
+it('keeps reauthorization scoped and only accepts bounded numeric PINs', () => {
+  const request = { command: 'startProvisioning', channel: 'qr', key: null, robotId: 'r' };
+  expect(parseControlRequest(request)).toMatchObject(request);
+  expect(parseControlRequest({ ...request, newOnly: true })).toBeUndefined();
+  expect(
+    parseControlRequest({ ...request, key: { agent: 'codex', sessionId: 's' } }),
+  ).toBeUndefined();
+  const pin = { command: 'submitProvisioningPin', id: 'invitation', pin: '012345' };
+  expect(parseControlRequest(pin)).toEqual(pin);
+  for (const value of ['', 'x', 123456, '0'.repeat(13)])
+    expect(parseControlRequest({ ...pin, pin: value })).toBeUndefined();
+});
+
 let cleanup: (() => Promise<void>) | undefined;
 afterEach(async () => {
   await cleanup?.();

@@ -31,6 +31,7 @@ import {
   CredentialChange,
   ReceiptStorageError,
   RegistrationConflict,
+  RegistrationIdentityChanged,
   RegistrationSessionUnavailable,
   type RobotReceipt,
 } from './provisioning.js';
@@ -78,6 +79,7 @@ export function createRuntime({
           port.provisioner,
           (...args) => persistProvisionedRobot(port, ...args),
           port.publicId,
+          port.qrOnly,
         ),
       );
   const manager = (id: string) => [...managers.values()].find(p => p.status(id));
@@ -151,14 +153,14 @@ export function createRuntime({
         ? 'error'
         : channels.get(robot.id)?.connected
           ? 'connected'
-          : state === 'stopped'
+          : state === 'stopped' || !providers.has(robot.channelId)
             ? 'stopped'
             : 'disconnected') as BridgeStatus['robots'][number]['status'],
     }));
     return {
       state:
         state === 'running' &&
-        robots.length > 0 &&
+        robots.some(robot => providers.has(robot.channelId)) &&
         !robots.some(robot => robot.status === 'connected')
           ? 'error'
           : state,
@@ -320,11 +322,14 @@ export function createRuntime({
     receipt: RobotReceipt,
     confirmedPrevious?: string,
     newOnly = false,
+    expectedRobotId?: string,
   ) {
     receipt = port.validate(receipt);
     const account = port.account(receipt);
     const result = await serialize(async () => {
       const existing = store.robotByAccount(account, port.id);
+      if (expectedRobotId && existing?.id !== expectedRobotId)
+        throw new RegistrationIdentityChanged();
       if (newOnly && existing) {
         if (session && store.pendingRegistrationId(session) === id && !store.robotAccount(id)) {
           await credentials.delete(id);
@@ -356,7 +361,11 @@ export function createRuntime({
         if (fingerprint !== confirmedPrevious) throw new CredentialChange(robot.name, fingerprint);
       }
       if (!session) {
-        if (!changed) return robot.id;
+        if (!changed) {
+          if (port.qrOnly && state === 'running' && !channels.has(robot.id))
+            await connectRobot(robot);
+          return robot.id;
+        }
         const saved = await saveRobot({
           fields: receipt,
           channelId: port.id,
@@ -443,8 +452,8 @@ export function createRuntime({
       const target = await bindableSession(session);
       if (!target || target.cwd !== session.cwd)
         return errorResponse('session_changed', '会话不可用或项目目录已变更，请重新核对');
-      if (await registrationPending(session))
-        return errorResponse('provisioning_pending', '该会话正在扫码接入，请先取消扫码或完成保存');
+      const pending = await registrationPending(session);
+      if (pending) return pending;
     }
     const current = input.id && store.listRobots().find(robot => robot.id === input.id);
     if (input.id && !current) return errorResponse('not_found', '机器人已不存在');
@@ -478,15 +487,25 @@ export function createRuntime({
 
   async function registrationPending(session: SessionKey) {
     const reserved = store.pendingRegistrationId(session);
-    return (
-      [...managers.values()].some(p => p.hasWork(session)) ||
-      !!(reserved && (await credentials.get(reserved)))
+    if (
+      ![...managers.values()].some(p => p.hasWork(session)) &&
+      !(reserved && (await credentials.get(reserved)))
+    )
+      return;
+    const channel = reserved && store.registrationChannel(reserved)?.channelId;
+    return errorResponse(
+      'provisioning_pending',
+      channel && !managers.has(channel)
+        ? `该会话有待保存的授权。请恢复 ${channel} 通道配置，重启后台后在该会话完成保存或放弃本次授权。`
+        : '该会话正在扫码接入，请先取消扫码或处理待保存的授权',
     );
   }
 
   function bind(input: BindInput) {
     return serialize(async () => {
       if (!store.robotAccount(input.robotId)) return errorResponse('not_found', '请先添加机器人');
+      if (!store.listRobots().some(r => r.id === input.robotId && providers.has(r.channelId)))
+        return errorResponse('unavailable', '该机器人的通道未启用');
       const session = await bindableSession(input.session);
       if (!session) {
         return errorResponse('not_found', '会话当前无法续接，请刷新列表后选择空闲会话');
@@ -494,9 +513,8 @@ export function createRuntime({
       if (input.expectedCwd !== undefined && input.expectedCwd !== session.cwd) {
         return errorResponse('session_changed', '项目目录已变更，请刷新会话后重新核对');
       }
-      if (await registrationPending(session)) {
-        return errorResponse('provisioning_pending', '该会话正在扫码接入，请先取消扫码或完成保存');
-      }
+      const pending = await registrationPending(session);
+      if (pending) return pending;
       try {
         return okay(store.bindSession(input.robotId, session, mode(session)));
       } catch (error) {
@@ -569,6 +587,7 @@ export function createRuntime({
           return errorResponse('not_found', '机器人已不存在');
         {
           const robot = store.listRobots().find(r => r.id === request.robotId)!;
+          if (!providers.has(robot.channelId)) return okay(null);
           const secret = await credentials.get(robot.id);
           return okay(secret && provider(robot.channelId).publicId(secret));
         }
@@ -578,11 +597,22 @@ export function createRuntime({
         const provisioning = managers.get(request.channel);
         if (!provisioning) return errorResponse('unavailable', '扫码接入不可用');
         return serialize(async () => {
+          if (
+            request.robotId !== undefined &&
+            (request.key ||
+              request.newOnly ||
+              !store
+                .listRobots()
+                .some(r => r.id === request.robotId && r.channelId === request.channel))
+          )
+            return errorResponse('robot_identity_changed', '请核对重新授权的机器人');
           if (request.key === null) {
-            return provisioning.start(null, undefined, undefined, undefined, request.newOnly).then(
-              invitation => okay({ ...invitation, channelId: request.channel }),
-              () => errorResponse('provisioning_unavailable', '无法获取二维码，请重试'),
-            );
+            return provisioning
+              .start(null, undefined, undefined, undefined, request.newOnly, request.robotId)
+              .then(
+                invitation => okay({ ...invitation, channelId: request.channel }),
+                () => errorResponse('provisioning_unavailable', '无法获取二维码，请重试'),
+              );
           }
           if (store.getSessionBinding(request.key))
             return errorResponse('binding_conflict', '该会话已有绑定');
@@ -593,11 +623,8 @@ export function createRuntime({
           try {
             const reserved = store.pendingRegistrationId(request.key);
             if (reserved && store.registrationChannel(reserved)?.channelId !== request.channel) {
-              if (await registrationPending(request.key))
-                return errorResponse(
-                  'provisioning_pending',
-                  '请先取消原通道的扫码或处理待保存的授权',
-                );
+              const pending = await registrationPending(request.key);
+              if (pending) return pending;
               store.releaseRegistration(reserved);
             }
             const id = store.reserveRegistration(request.key, request.channel, !!request.newOnly);
@@ -619,6 +646,10 @@ export function createRuntime({
           }
         });
       }
+      case 'submitProvisioningPin':
+        return manager(request.id)?.submitPin(request.id, request.pin)
+          ? okay()
+          : errorResponse('pin_rejected', '验证码未提交，请核对授权状态和验证码');
       case 'retryProvisioning':
         return serialize(async () =>
           okay(
@@ -664,12 +695,17 @@ export function createRuntime({
           return okay();
         });
       case 'testRobot':
-        return serialize(() => testRobot(request.robot));
       case 'saveRobot':
-        return serialize(() => saveRobot(request.robot, request.session));
+        if (provider(request.robot.channelId ?? defaultChannel).qrOnly)
+          return errorResponse('qr_required', '此通道仅支持扫码授权');
+        return serialize(() =>
+          request.command === 'testRobot'
+            ? testRobot(request.robot)
+            : saveRobot(request.robot, request.session),
+        );
       case 'start':
         return serialize(async () => {
-          const robots = store.listRobots();
+          const robots = store.listRobots().filter(robot => providers.has(robot.channelId));
           state = 'starting';
           for (const robot of robots) void fillName(robot);
           for (const robot of robots) if (!channels.has(robot.id)) await connectRobot(robot);

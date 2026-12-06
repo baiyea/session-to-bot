@@ -21,6 +21,7 @@ const webCommands = new Set<ControlRequest['command']>([
   'getSessionWorkspace',
   'listRobotMessages',
   'startProvisioning',
+  'submitProvisioningPin',
   'provisioningStatus',
   'cancelProvisioning',
   'retryProvisioning',

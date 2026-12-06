@@ -139,16 +139,29 @@ export function parseControlRequest(payload: unknown): ControlRequest | undefine
   }
   if (command === 'startProvisioning' && nonempty(body.channel, 64)) {
     const key = sessionKey(body.key);
+    if (
+      body.robotId !== undefined &&
+      (!nonempty(body.robotId) || body.key !== null || body.newOnly)
+    )
+      return;
     if (body.expectedCwd !== undefined && (!key || typeof body.expectedCwd !== 'string')) return;
     if (key || body.key === null)
       return {
         command,
         key: key ?? null,
         channel: body.channel,
+        ...(body.robotId !== undefined && { robotId: body.robotId }),
         ...(body.newOnly === true && { newOnly: true }),
         expectedCwd: body.expectedCwd,
       };
   }
+  if (
+    command === 'submitProvisioningPin' &&
+    nonempty(body.id, 64) &&
+    typeof body.pin === 'string' &&
+    /^[0-9]{1,12}$/.test(body.pin)
+  )
+    return { command, id: body.id, pin: body.pin };
   if (command === 'retryProvisioning' && nonempty(body.id, 64)) {
     if (body.expectedCwd !== undefined && !nonempty(body.expectedCwd, 32768)) return;
     if (body.confirmation !== undefined && !nonempty(body.confirmation, 64)) return;

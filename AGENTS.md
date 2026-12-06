@@ -1,6 +1,6 @@
 # SessionToBot 开发者指南
 
-SessionToBot 在本机将钉钉、飞书机器人接入 Codex 或 Claude Code。每个机器人与一个已有会话一对一绑定。后台按绑定调用 Agent，再通过原机器人回复原聊天。安装和绑定步骤见 [README.md](README.md)。
+SessionToBot 在本机将钉钉、飞书和可选的微信机器人接入 Codex 或 Claude Code。每个机器人与一个已有会话一对一绑定。后台按绑定调用 Agent，再通过原机器人回复原聊天。安装和绑定步骤见 [README.md](README.md)。
 
 ## 技术栈
 
@@ -10,7 +10,7 @@ SessionToBot 在本机将钉钉、飞书机器人接入 Codex 或 Claude Code。
 | 桌面入口 | 单个 Node.js SEA 可执行文件供托盘、CLI、后台和管理页共用，`@trayjs/trayjs` 提供原生菜单 |
 | 管理页 | Next.js App Router、React、standalone 构建，按需监听 `127.0.0.1` |
 | CLI 和 IPC | Commander。macOS 用 Unix socket，Windows 用 named pipe，本机请求经鉴权 |
-| 消息通道 | 钉钉使用原生 WebSocket 接收 Stream 事件。飞书按需加载精简的官方 SDK 进行扫码和长连接收件。两个通道各自调用平台 HTTP API 回复。 |
+| 消息通道 | 钉钉使用原生 WebSocket 接收 Stream 事件。飞书按需加载精简的官方 SDK 进行扫码和长连接收件。微信按需加载腾讯插件模块，通过 iLink 扫码和长轮询收件。各通道各自调用平台 HTTP API 回复。 |
 | Agent | Codex App Server 使用 stdio JSON-RPC。Claude Code CLI 在原目录续接已有会话。 |
 | 存储与测试 | `node:sqlite` 存储配置、投递与凭据。专表 `robot_credentials` 使用 AES-256-GCM 加密，密钥保存在本机数据目录的 `credentials.key`。Vitest 测试。 |
 
@@ -22,12 +22,12 @@ SessionToBot 在本机将钉钉、飞书机器人接入 Codex 或 Claude Code。
 | [src/application](src/application) | runtime 管理绑定和接入，dispatcher 按 Agent 和会话 ID 串行执行任务。 |
 | [src/bootstrap](src/bootstrap) | daemon 启动后台，registry 静态装配适配器。 |
 | [src/infrastructure](src/infrastructure) | SQLite 事务与迁移、凭据加密、本机 IPC、管理页进程。 |
-| [src/channels](src/channels) | [钉钉](src/channels/dingtalk)和[飞书](src/channels/feishu)分别实现 `ChannelPort`，创建实现 `ChannelAdapter` 的连接。各通道解析事件、生成回包目标、管理连接和发送确认。 |
+| [src/channels](src/channels) | [钉钉](src/channels/dingtalk)、[飞书](src/channels/feishu)和[微信](src/channels/weixin)分别实现 `ChannelPort`，创建实现 `ChannelAdapter` 的连接。各通道解析事件、生成回包目标、管理连接和发送确认。 |
 | [src/agents](src/agents) | [Codex](src/agents/codex) 核验持锁进程，通过 App Server 提交队列并查回同轮结果。[Claude Code](src/agents/claude) 核对原目录、会话占用和 CLI 返回的会话 ID。 |
 | [src/tray](src/tray) | `launch.cts` 是打包入口，`main.ts` 处理托盘事件，`menu.ts` 生成状态菜单，`browser.ts` 调用系统默认浏览器。 |
 | [src/cli](src/cli) | `main.ts` 提供桥接控制、绑定管理、桌面共享状态查询。CLI、托盘与 Next.js 服务端共用 `requestControl`。 |
 | [src/web](src/web) | `app/page.tsx` 是管理界面，`app/api` 负责引导登录、就绪检查和转发管理命令，`admin-session.ts` 管理浏览器会话和 CSRF。后台的 `infrastructure/web/web-server.ts` 管理 Web 子进程。 |
-| [scripts](scripts) 和 [docs](docs) | `scripts/bundle-feishu.ts` 精简 SDK 并收集许可证。`scripts/package.ts` 组装 macOS DMG、Windows x64 ZIP 和安装包。`docs` 保存设计、实施计划与实机验收记录。 |
+| [scripts](scripts) 和 [docs](docs) | `scripts/bundle-feishu.ts` 和 `scripts/bundle-weixin.ts` 打包渠道所需模块及许可证。`scripts/package.ts` 组装 macOS DMG、Windows x64 ZIP 和安装包。`docs` 保存设计、实施计划与实机验收记录。 |
 
 ## 架构图
 
@@ -52,6 +52,8 @@ flowchart TD
     Channels <--> FS["飞书适配器 · 按需加载 SDK"]
     DT <-->|"Stream 收件 · HTTP 回复"| DingTalk["钉钉单聊与群聊"]
     FS <-->|"长连接收件 · HTTP 回复"| Feishu["飞书单聊与群内 @"]
+    Channels <--> WX["微信适配器 · 腾讯插件 · 默认关闭"]
+    WX <-->|"iLink 长轮询 · HTTP 回复"| Weixin["微信 ClawBot 本人单聊"]
     Core <--> Agents["会话接口 · AgentPort"]
     Agents <--> Codex["Codex 适配器"]
     Agents <--> Claude["Claude Code 适配器"]
@@ -66,14 +68,14 @@ flowchart TD
 
 ### 管理页的数据来源
 
-Next.js 提供浏览器访问的 HTTP 接口。`POST /api/control` 校验管理会话、CSRF 和命令格式，通过本机 IPC 转发给 `runtime.handle`，再将结果以 JSON 返回。CLI 是并列的管理入口。常驻后台独立处理两个通道的消息。
+Next.js 提供浏览器访问的 HTTP 接口。`POST /api/control` 校验管理会话、CSRF 和命令格式，通过本机 IPC 转发给 `runtime.handle`，再将结果以 JSON 返回。CLI 是并列的管理入口。常驻后台独立处理已装配通道的消息。
 
 | 管理页内容 | 后台数据来源 |
 | --- | --- |
 | Codex 会话列表和绑定 | 本机 Codex App Server 的 `thread/list` 与 SQLite 的 `session_bindings` |
 | Claude Code 会话列表和绑定 | 本机 Claude 会话记录、占用状态与 SQLite 的 `session_bindings` |
 | 机器人与桥接状态 | 后台已装配的通道、SQLite 的 `robots`、后台运行状态和各机器人连接状态 |
-| 机器人消息 | 按当前绑定查询 SQLite 的 `robot_messages`，保留 90 天。仅展示桥接收到的输入和平台已确认提交的回复分段。手动对话在对应 Agent 的原会话查看。 |
+| 机器人消息 | 按当前绑定查询 SQLite 的 `robot_messages`，保留 90 天。钉钉、飞书展示入站和已提交分段。微信另保留未提交段及发送状态。手动对话在对应 Agent 的原会话查看。 |
 
 ### Codex 桌面共享
 
@@ -85,9 +87,10 @@ Windows 和 macOS 都只使用 Codex 原会话队列。会话必须由运行中�
 flowchart TD
     DT["钉钉 Stream<br/>单聊或群聊文本"] --> Parse["通道筛选事件并生成 InboundMessage"]
     FS["飞书长连接<br/>真人单聊或群内 @ 本机器人"] --> Parse
+    WX["微信 iLink 长轮询<br/>本人单聊文本"] --> Parse
     Parse -->|"不支持或不匹配"| Ignore["忽略并确认事件"]
     Parse -->|"有效文本"| Save["SQLite 事务去重并记录投递和聊天信息"]
-    Save -->|"失败"| Retry["钉钉不确认 · 飞书返回失败"]
+    Save -->|"失败"| Retry["钉钉不确认 · 飞书返回失败 · 微信不推进游标"]
     Save -->|"提交成功"| Ack["向来源平台确认接收"]
     Save -->|"仅新消息且已有绑定"| Queue["按 Agent 和原会话 ID 串行调度"]
     Queue --> Ready{"连接在线且绑定有效？"}
@@ -102,6 +105,12 @@ flowchart TD
     Current -->|"失效"| Stop["停止发送"]
     Current -->|"钉钉"| DTReply["发给原单聊用户或原群"]
     Current -->|"飞书"| FSReply["按原消息 ID 回复，保留话题"]
+    Current -->|"微信"| Check{"有本人回复凭据且未超窗？"}
+    Check -->|"否"| Deferred["未尝试的段标记待补发"]
+    Deferred -->|"同绑定本人新入站"| Current
+    Check -->|"是"| WXReply["预记结果未知，再发送一段"]
+    WXReply -->|"无冲突错误且返回成功码或有效消息 ID"| Submitted["更新该段为已提交"]
+    WXReply -->|"回执不明"| Unknown["当前段不重发，后续未发段等待新消息"]
     DTReply --> Sent["平台确认提交后记录该段"]
     FSReply --> Sent
 ```
@@ -111,6 +120,8 @@ flowchart TD
 SQLite 按 `(robot_id, message_id)` 去重。重复消息不再执行，无绑定的新消息记为 `ignored`。事务提交后即可确认接收，不等待 Agent 完成。钉钉入库失败时不发 Stream 确认，飞书通过 SDK 返回失败。平台确认回复提交后，仍需在原聊天核对实际送达。
 
 后台重启后可继续处理未过期的待办。执行前保存尝试 ID 和检查点。Codex 按原关联 ID 查回，Claude 中断后标记结果未知。已存结果只回包，发送中断不重发。升级先备份数据库和密钥，参阅[迁移计划](docs/superpowers/plans/2026-12-05-channel-agent-decoupling.md)。
+
+微信将完整答复分段写入消息历史。共用调度器先处理重新就绪的答复，再执行新任务。补发失败停止当前答复，后续新消息继续执行。修改微信接入或补发前阅读并同步[微信渠道指南](src/channels/weixin/AGENTS.md)。
 
 ## 开发与验证
 

@@ -34,6 +34,36 @@ function fixture(expiresIn = 30_000) {
 
 afterEach(() => vi.useRealTimers());
 
+it('forwards a PIN only for a live challenge and never exposes it', async () => {
+  const { provider, persist, confirm } = fixture();
+  const submitPin = vi.fn();
+  const provisioning = createProvisioning(
+    {
+      ...provider,
+      submitPin,
+      waitForRobot: (ticket, signal, report) => {
+        report?.({ state: 'pin_required' });
+        return provider.waitForRobot();
+      },
+    },
+    persist,
+    r => String(r.appKey),
+  );
+  const a = await provisioning.start(null);
+  const b = await provisioning.start(null);
+  provisioning.cancel(b.id);
+  expect(provisioning.submitPin(a.id, '012345')).toBe(true);
+  expect(provisioning.submitPin(b.id, '012345')).toBe(false);
+  expect(provisioning.submitPin(a.id, '012345')).toBe(false);
+  expect(submitPin).toHaveBeenCalledExactlyOnceWith(
+    await provider.begin.mock.results[0].value,
+    '012345',
+  );
+  expect(JSON.stringify(provisioning.status(a.id))).not.toContain('012345');
+  confirm(receipt);
+  await provisioning.close();
+});
+
 it('deduplicates concurrent starts and keeps device codes private', async () => {
   const { provisioning, provider } = fixture();
   const [a, b] = await Promise.all([provisioning.start(session), provisioning.start(session)]);
@@ -57,7 +87,7 @@ it('binds the initiating session even when a different session starts onboarding
   await vi.waitFor(() =>
     expect(provisioning.status(a.id)).toMatchObject({ state: 'bound', binding: { session } }),
   );
-  expect(persist).toHaveBeenCalledWith(a.id, session, receipt, undefined, false);
+  expect(persist).toHaveBeenCalledWith(a.id, session, receipt, undefined, false, undefined);
 });
 
 it('retries local persistence with the original receipt', async () => {
@@ -74,8 +104,8 @@ it('retries local persistence with the original receipt', async () => {
   provisioning.retry(a.id, session.cwd);
   await vi.waitFor(() => expect(provisioning.status(a.id)).toMatchObject({ state: 'bound' }));
   expect(persist.mock.calls).toEqual([
-    [a.id, session, receipt, undefined, false],
-    [a.id, session, receipt, undefined, false],
+    [a.id, session, receipt, undefined, false, undefined],
+    [a.id, session, receipt, undefined, false, undefined],
   ]);
   expect(provider.begin).toHaveBeenCalledTimes(1);
 });

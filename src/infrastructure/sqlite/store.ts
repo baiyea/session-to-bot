@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync } from '../../lib/fs.js';
 import type { NativePath } from '../../lib/path.js';
 import { credentialStore } from './credentials.js';
+import { windowedReplies } from './windowed-replies.js';
 import { DatabaseSync } from 'node:sqlite';
 import { ROBOT_MESSAGE_RETENTION_MS as retentionMs } from '../../lib/identity.js';
 import type {
@@ -118,7 +119,16 @@ export function openStore(path: NativePath | ':memory:') {
 
   const credentials = credentialStore(db, path);
   try {
-    transaction(() => migrateV1(db, credentials, saveSessionBinding, getRobotBinding));
+    transaction(() => {
+      migrateV1(db, credentials, saveSessionBinding, getRobotBinding);
+      if (
+        !db
+          .prepare('PRAGMA table_info(robot_messages)')
+          .all()
+          .some(c => c.name === 'delivery_state')
+      )
+        db.exec('ALTER TABLE robot_messages ADD COLUMN delivery_state TEXT');
+    });
   } catch (error) {
     db.close();
     throw error;
@@ -177,8 +187,18 @@ export function openStore(path: NativePath | ':memory:') {
     else statement.run(Date.now(), robotId);
   }
 
+  const windowed = windowedReplies(db, credentials, transaction, isCurrentBinding, finish);
   return {
     credentials,
+    windowed,
+    cursors: {
+      read(robotId: string) {
+        return String(credentials.read('cursor:' + robotId)?.cursor ?? '');
+      },
+      write(robotId: string, cursor: string) {
+        credentials.write('cursor:' + robotId, { cursor });
+      },
+    },
     close() {
       db.close();
     },
@@ -321,7 +341,9 @@ export function openStore(path: NativePath | ':memory:') {
     },
     unbindSession(robotId: string, bindingId?: string) {
       return transaction(() => {
-        if (bindingId !== undefined && getRobotBinding(robotId)?.id !== bindingId) return false;
+        const binding = getRobotBinding(robotId);
+        if (bindingId !== undefined && binding?.id !== bindingId) return false;
+        if (binding) windowed.cancel(binding);
         requestCancellations(robotId);
         db.prepare('DELETE FROM session_bindings WHERE robot_id = ?').run(robotId);
         db.prepare('DELETE FROM bindings WHERE robot_id = ?').run(robotId);
@@ -333,6 +355,12 @@ export function openStore(path: NativePath | ':memory:') {
       transaction(() => {
         const binding = getRobotBinding(robotId);
         const receivedAt = Date.now();
+        const window =
+          db.prepare('SELECT channel_id FROM robots WHERE id=?').get(robotId)?.channel_id ===
+          'weixin';
+        const saved = window
+          ? { ...message, replyTarget: { type: 'direct', id: chatId } }
+          : message;
         const inserted = db
           .prepare(
             `
@@ -347,12 +375,13 @@ export function openStore(path: NativePath | ':memory:') {
             binding?.session.agent ?? null,
             robotId,
             binding ? 'pending' : 'ignored',
-            binding ? JSON.stringify(message) : null,
+            binding ? JSON.stringify(saved) : null,
             binding ? JSON.stringify(binding) : null,
             receivedAt,
           );
         if (inserted.changes) {
           if (binding) {
+            if (window) windowed.activate(message, binding);
             db.prepare(
               `INSERT INTO robot_messages
               (binding_id, delivery_id, direction, part, text, speaker, chat_name, occurred_at)
@@ -383,7 +412,7 @@ export function openStore(path: NativePath | ':memory:') {
     },
     listRobotMessages(bindingId: string, before?: RobotMessageCursor): RobotMessagePage {
       const query =
-        db.prepare(`SELECT id, direction, origin, text, speaker, chat_name AS chatName, occurred_at AS occurredAt
+        db.prepare(`SELECT id, direction, origin, delivery_state AS deliveryState, text, speaker, chat_name AS chatName, occurred_at AS occurredAt
         FROM robot_messages WHERE binding_id = ? AND occurred_at > ?
         ${before ? 'AND (occurred_at, id) < (?, ?)' : ''}
         ORDER BY occurred_at DESC, id DESC LIMIT ?`);
@@ -397,6 +426,7 @@ export function openStore(path: NativePath | ':memory:') {
       let bytes = 0;
       for (const row of rows) {
         if (row.origin == null) delete row.origin;
+        if (row.deliveryState == null) delete row.deliveryState;
         bytes += Buffer.byteLength(JSON.stringify(row)) + 1;
         const last = items.at(-1);
         if (last && (bytes > historyPageBytes || items.length === historyPageSize)) {
@@ -431,7 +461,7 @@ export function openStore(path: NativePath | ':memory:') {
         db.prepare('DELETE FROM robot_messages WHERE occurred_at <= ?').run(cutoff);
         db.prepare(
           `UPDATE deliveries SET status = 'expired', message = NULL, binding = NULL, checkpoint=NULL,result=NULL, updated_at = ?
-          WHERE status IN ('pending','reply_ready') AND updated_at <= ?`,
+          WHERE status IN ('pending','reply_ready','reply_waiting') AND updated_at <= ?`,
         ).run(now, cutoff);
       });
     },
@@ -464,6 +494,7 @@ export function openStore(path: NativePath | ':memory:') {
         throw new Error('任务身份不匹配');
       return {
         id: Number(row.id),
+        ...(row.channel_id === 'weixin' ? { windowed: true } : {}),
         status: String(row.status),
         binding,
         message,
@@ -492,19 +523,29 @@ export function openStore(path: NativePath | ':memory:') {
         throw new Error('过期回执');
     },
     saveResult(id: number, result: Outcome) {
-      return (
-        db
+      return transaction(() => {
+        const now = Date.now();
+        const row = db
           .prepare(
-            "UPDATE deliveries SET status='reply_ready',result=?,updated_at=? WHERE id=? AND status IN ('pending','executing')",
+            `UPDATE deliveries SET status='reply_ready',
+          result=CASE WHEN channel_id='weixin' THEN ? ELSE ? END,updated_at=?
+          WHERE id=? AND status IN ('pending','executing') RETURNING channel_id`,
           )
-          .run(JSON.stringify(result), Date.now(), id).changes === 1
-      );
+          .get(
+            JSON.stringify({ status: result.status, text: '' }),
+            JSON.stringify(result),
+            now,
+            id,
+          );
+        if (row?.channel_id === 'weixin') windowed.save(id, result, now);
+        return !!row;
+      });
     },
     beginReply(id: number) {
       return (
         db
           .prepare(
-            "UPDATE deliveries SET status='sending',updated_at=?,binding=json_set(binding,'$.bindingId',json_extract(binding,'$.id')) WHERE id=? AND status='reply_ready'",
+            "UPDATE deliveries SET status='sending',updated_at=CASE WHEN channel_id='weixin' THEN updated_at ELSE ? END,binding=json_set(binding,'$.bindingId',json_extract(binding,'$.id')) WHERE id=? AND status='reply_ready'",
           )
           .run(Date.now(), id).changes === 1
       );
@@ -512,6 +553,7 @@ export function openStore(path: NativePath | ':memory:') {
     requestCancellations,
     finish,
     recoverInterrupted() {
+      windowed.recover();
       db.prepare(
         "UPDATE deliveries SET status='uncertain',message=NULL,binding=NULL,result=NULL,checkpoint=NULL,updated_at=? WHERE status='sending'",
       ).run(Date.now());

@@ -37,11 +37,13 @@ export type ControlRequest =
   | {
       command: 'startProvisioning';
       channel: string;
+      robotId?: string;
       newOnly?: boolean;
       key: SessionKey | null;
       expectedCwd?: string;
     }
   | { command: 'retryProvisioning'; id: string; expectedCwd?: string; confirmation?: string }
+  | { command: 'submitProvisioningPin'; id: string; pin: string }
   | { command: 'provisioningStatus' | 'cancelProvisioning' | 'discardProvisioning'; id: string };
 
 export type ControlResponse =

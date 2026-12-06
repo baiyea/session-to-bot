@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import type { BridgeStatus } from '../../core/models.ts';
 import dingTalkIcon from './robot-dingtalk.png';
 import feishuIcon from './feishu.png';
+import weixinIcon from './weixin.svg';
 import { Icon } from './icons';
 
 export const agentLabels = {
@@ -17,20 +18,28 @@ export const modeLabels: Record<string, string> = {
 export const agentName = (agent: string) =>
   agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : agent;
 export const channelName = (channel = 'dingtalk') =>
-  channel === 'feishu' ? '飞书' : channel === 'dingtalk' ? '钉钉' : channel;
+  channel === 'weixin'
+    ? '微信'
+    : channel === 'feishu'
+      ? '飞书'
+      : channel === 'dingtalk'
+        ? '钉钉'
+        : channel;
 export const channelIcon = (channel = 'dingtalk') =>
-  channel === 'feishu' ? feishuIcon.src : dingTalkIcon.src;
+  channel === 'weixin' ? weixinIcon.src : channel === 'feishu' ? feishuIcon.src : dingTalkIcon.src;
 export const legacyChannels = [{ id: 'dingtalk', setup: 'qr' as const }];
 export const feishuSetup =
   '请在飞书开放平台确认已启用机器人、通过长连接订阅接收消息，并按需完成发布或管理员审批。绑定后请在飞书验证实际收发。';
 export function permissions(agent: string, channel = 'dingtalk') {
   const scope =
-    channel === 'feishu'
-      ? '应用可用范围由飞书管理。单聊和群内 @ 机器人共享同一会话上下文和本机权限。群回复对群成员可见。'
-      : channelName(channel) +
-        (agent === 'claude'
-          ? '可用范围内的成员将共享 Claude Code 原会话。'
-          : '可用范围内的成员将共享原会话。');
+    channel === 'weixin'
+      ? '仅扫码授权的本人可通过微信文字单聊使用原会话。'
+      : channel === 'feishu'
+        ? '应用可用范围由飞书管理。单聊和群内 @ 机器人共享同一会话上下文和本机权限。群回复对群成员可见。'
+        : channelName(channel) +
+          (agent === 'claude'
+            ? '可用范围内的成员将共享 Claude Code 原会话。'
+            : '可用范围内的成员将共享原会话。');
   return (
     scope +
     (agent === 'claude'

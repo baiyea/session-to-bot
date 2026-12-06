@@ -1,0 +1,30 @@
+# 微信 ClawBot / iLink 开发指南
+
+微信默认关闭。在后台启动前显式设置 `SESSION_TO_BOT_WEIXIN=1` 才装配此通道。仅支持本人扫码和单聊文本。无需安装 OpenClaw 网关。旧环境变量 `SESSION_TO_BOT_WEIXIN_APP_ID` 不再启用渠道。腾讯插件自行设置应用身份，SessionToBot 不覆盖请求头。内部测试通过不代表平台许可公开分发。
+
+## 协议与身份
+
+锁定 [腾讯插件 2.4.10](https://www.npmjs.com/package/@tencent-weixin/openclaw-weixin/v/2.4.10)。以发布包中的 `dist/src/auth/login-qr.js`、`dist/src/api/api.js` 和 `src/api/types.ts` 为实现依据。[上游协议说明](https://github.com/Tencent/openclaw-weixin/blob/ffc7ae1686e84da944579af37f4fbef522183688/docs/protocol_zh_CN.md)对应较新代码，不能用来推断当前插件行为或平台准入。
+
+- `http.ts` 仅请求 `https://ilinkai.weixin.qq.com`，拒绝 HTTP 跳转及其他 API 地址。腾讯模块生成版本头和应用 ID，鉴权请求的 `bot_agent` 标识 SessionToBot。每次调用独立注入受限 fetch，禁止全局替换。使用每次调用的取消信号和发送前检查。
+- `provisioning.ts` 发起本人绑定，不上传已有 token。展示 `qrcode_img_content`，用独立的 `qrcode` 查状态。展示地址只接受 `weixin.qq.com`、`liteapp.weixin.qq.com`、`ilinkai.weixin.qq.com` 的 HTTPS 链接。跨域路由、已绑定但未发凭据、PIN 被锁及不完整回执均结束本次接入。二维码过期后由用户重新发起。
+- 平台要求验证码时，只接收当前扫码请求的 1 至 12 位数字，用于下一次状态查询。取消或到期后废弃。不得记录扫码链接、请求 URL、PIN、响应正文、token、游标或回复凭据。
+- `adapter.ts` 用应用 ID、机器人 ID 和扫码人 ID 三元组的 SHA-256 作为身份指纹。刷新 token 不改变身份。应用、机器人或扫码人变化后，旧授权、绑定和待补发内容不可沿用。扫码回执与凭据随原应用 ID 一起由后台加密保存。变更配置后可查看和丢弃旧回执。保存和连接都要求应用 ID 与当前配置完全一致。
+
+## 收件和回复
+
+1. `connect` 启动长轮询。收到可解析的成功响应后才显示在线。临时故障退避重试。HTTP 401/403 或业务码 `-14` 停止该连接，提示重新扫码。
+2. 只接受明确来自扫码人且发给本机器人的单条文本。忽略群、聊天室、混合媒体、删除或生成中的消息。要求有效的正 uint64 消息 ID、回复凭据和平台毫秒时间。平台时间比本机快 5 秒以内时取本机时间，避免延长回复窗口。快超过 5 秒、缺失字段或已满 90 天的消息一律拒绝。使用 Node 24 的 JSON 数字原文保留 ID 精度。
+3. 等待整批有效消息入库后再保存非空游标。失败或停止时保留旧游标，重放由 SQLite 去重。重复消息不能刷新回复窗口。
+4. 后台按最后一次有效入站的时间计算 24 小时上限。每段最多 3000 UTF-8 字节。调用 HTTP 前即时执行后台提供的绑定、连接和窗口检查。每次只发送一段，只能发给原单聊本人并携带对应的回复凭据。
+5. HTTP 成功、无冲突错误且满足下列任一条件时，只调用一次 `onSent`。条件为数值 `ret: 0`，或缺少 `ret` 但有有效的非零 uint64 `message_id`。插件无损解析大整数。非零或类型错误的业务码、明确错误信息优先于消息 ID。请求超时、缺少回执及单独的 `ret: -2` 均不能证明未提交。适配器不重试。后台只在新入站符合身份和绑定条件时补发确定未提交的段。平台确认提交后仍需在手机上核对实际送达。
+
+## 构建与升级
+
+[构建脚本](../../../scripts/bundle-weixin.ts)从锁定的 npm 包导出取码、扫码状态、收件与发送函数。账号配置、终端交互和日志由本机替代，避免读取其他账号、上传本地令牌或记录验证码。插件的 OpenClaw peer 依赖仅对此包排除。构建产物是 `dist/channels/weixin/tencent.mjs` 和 MIT 许可证。内部函数及元数据读取方式可能随升级变化，更换版本前必须复查构建脚本和离线测试。
+
+同一应用、机器人和本人身份仍使用原绑定。其他应用 ID 的旧授权不能自动转换，需解绑并重新扫码。历史已记为未知的段保持原样，不回填、不重发。
+
+## 验证
+
+改动本渠道或影响微信接入、收发、补发时同步更新本指南。离线运行 `pnpm exec vitest run src/channels/weixin src/bootstrap/weixin.test.ts src/application/windowed-replies.test.ts tests/weixin-bundle.test.ts` 并执行根目录检查。测试必须模拟 HTTP。真实扫码和收发另需明确授权，使用独立 `SESSION_TO_BOT_HOME`，核对后台 PID、程序路径及原会话，按 [Issue #4](https://github.com/baiyea/session-to-bot/issues/4) 验收。

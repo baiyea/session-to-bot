@@ -1,11 +1,7 @@
-import {ROBOT_MESSAGE_RETENTION_MS} from '../../lib/identity'
+import { ROBOT_MESSAGE_RETENTION_MS } from '../../lib/identity';
 import { expect, it } from 'vitest';
-import {
-
-  type RobotMessage,
-  type SessionWorkspace,
-} from '../../core/models';
-import { applyLatest, applyOlder, type DetailView } from './session-history';
+import { type RobotMessage, type SessionWorkspace } from '../../core/models';
+import { applyLatest, applyOlder, refreshSegments, type DetailView } from './session-history';
 
 const now = Date.now();
 const msg = (id: number, occurredAt = now): RobotMessage => ({
@@ -87,4 +83,16 @@ it('drops expired records and never blends pages from different bindings', () =>
   ).toBeUndefined();
   const stale = { ...current.history!, bindingId: 'previous' };
   expect(applyOlder(current, stale, older)).toBe(current);
+});
+
+it('also refreshes loaded segments outside the latest page without changing the oldest cursor', async () => {
+  const segment: RobotMessage = { ...msg(2), direction: 'out', deliveryState: 'waiting' };
+  const old = { ...current, history: { ...current.history!, items: [msg(3), segment] } };
+  const latest = { bindingId: 'old', items: [msg(4), msg(3)], nextCursor: msg(3) };
+  const next = await refreshSegments(old, latest, 0, async before => {
+    expect(before).toEqual({ id: 3, occurredAt: now });
+    return { bindingId: 'old', items: [{ ...segment, deliveryState: 'submitted' }, msg(1)] };
+  });
+  expect(next?.items.at(-1)).toMatchObject({ id: 2, deliveryState: 'submitted' });
+  expect(applyLatest(old, detail, next)?.history?.nextCursor).toEqual(cursor);
 });

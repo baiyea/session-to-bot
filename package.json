@@ -25,7 +25,7 @@
     "format": "prettier --write",
     "format:check": "prettier --check",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.paths.json",
-    "build:node": "tsc && node scripts/bundle-feishu.ts && node --input-type=module -e \"import { cpSync } from 'node:fs'; cpSync('src/tray/assets', 'dist/tray/assets', { recursive: true })\"",
+    "build:node": "tsc && node scripts/bundle-feishu.ts && node scripts/bundle-weixin.ts && node --input-type=module -e \"import { cpSync } from 'node:fs'; cpSync('src/tray/assets', 'dist/tray/assets', { recursive: true })\"",
     "build:web": "next build src/web && node --input-type=module -e \"import { cpSync, existsSync } from 'node:fs'; const root = 'src/web/'; const target = root + '.next/standalone/src/web/'; cpSync(root + '.next/static', target + '.next/static', { recursive: true }); if (existsSync(root + 'public')) cpSync(root + 'public', target + 'public', { recursive: true });\"",
     "dev:web": "next dev src/web -H 127.0.0.1",
     "tray": "node dist/tray/main.js",
@@ -48,6 +48,7 @@
   },
   "devDependencies": {
     "@larksuiteoapi/node-sdk": "1.77.0",
+    "@tencent-weixin/openclaw-weixin": "2.4.10",
     "@types/node": "^24.0.0",
     "@types/qrcode": "1.5.6",
     "@types/react": "^19.2.0",
@@ -64,6 +65,11 @@
     "react-dom": "^19.2.0",
     "typescript": "~5.9.3",
     "vitest": "^4.1.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "@tencent-weixin/openclaw-weixin>openclaw": "-"
+    }
   },
   "packageManager": "pnpm@10.31.0"
 }

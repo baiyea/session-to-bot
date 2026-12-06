@@ -50,6 +50,7 @@ const deliveryLabel: Record<string, string> = {
   uncertain: '执行结果不确定',
   binding_changed: '绑定已变更',
   reply_failed: '回复失败',
+  reply_waiting: '回复待补发',
   expired: '已过期',
 };
 
@@ -143,6 +144,7 @@ export default function Page() {
   const channels = status?.channels ?? legacyChannels;
   const setup = (channel = 'dingtalk') => channels.find(item => item.id === channel)?.setup;
   const formChannel = robot.channelId ?? 'dingtalk';
+  const weixin = formChannel === 'weixin';
   const formName = channelName(formChannel);
   const appLabel = formChannel === 'feishu' ? 'App ID' : 'App Key';
   const byRobot = new Map(bindings.map(binding => [binding.robotId, binding]));
@@ -323,11 +325,12 @@ export default function Page() {
   const savingReceipt = registration?.state === 'pending' && registration.saving;
   const retryReceipt = registration?.state === 'failed' && registration.retryable;
 
-  function startRegistration(channel: string, target?: SessionSummary) {
+  function startRegistration(channel: string, target?: SessionSummary, robotId?: string) {
     void run('qr', async () => {
       const next = await call<ProvisioningInvitation>({
         command: 'startProvisioning',
         newOnly: !!target || channel === 'feishu',
+        robotId,
         channel,
         key: target ? { agent: target.agent, sessionId: target.sessionId } : null,
         expectedCwd: target?.cwd,
@@ -346,7 +349,8 @@ export default function Page() {
   function edit(channel: string, target?: SessionSummary, item?: Robot) {
     show({ type: 'form', preferred: target });
     setRobot({ ...emptyRobot, channelId: channel, id: item?.id, name: item?.name ?? '' });
-    if (!item && setup(channel) === 'qr') startRegistration(channel, target);
+    if ((!item || channel === 'weixin') && setup(channel) === 'qr')
+      startRegistration(channel, target, item?.id);
   }
 
   useEffect(() => {
@@ -572,7 +576,7 @@ export default function Page() {
   );
   const targetBlocked =
     !!preferred && (blocked || session?.cwd !== preferred.cwd || preferred.sessionId !== sessionId);
-  const manualForm = panel?.type === 'form' && (
+  const manualForm = panel?.type === 'form' && !weixin && (
     <form onSubmit={submitRobot}>
       <p className="muted">
         {robot.id
@@ -645,11 +649,14 @@ export default function Page() {
   );
   const modalTitles = {
     bridge: '桥接服务',
-    form: robot.id
-      ? `编辑${formName}机器人`
-      : retryReceipt
-        ? `确认${formName}授权`
-        : `创建${formName}机器人`,
+    form:
+      robot.id && weixin
+        ? '重新授权微信机器人'
+        : robot.id
+          ? `编辑${formName}机器人`
+          : retryReceipt
+            ? `确认${formName}授权`
+            : `创建${formName}机器人`,
     assign: '绑定机器人',
     unbind: '解除绑定？',
   };
@@ -823,7 +830,7 @@ export default function Page() {
             </>
           )}
           {panel.type === 'form' &&
-            (robot.id ? (
+            (robot.id && !weixin ? (
               manualForm
             ) : (
               <>
@@ -838,6 +845,8 @@ export default function Page() {
                     </small>
                     <p className="muted">{permissions(preferred.agent, formChannel)}</p>
                   </>
+                ) : robot.id && weixin ? (
+                  <p>请使用「{robot.name}」的原微信账号扫码。确认更新后，绑定和历史保持不变。</p>
                 ) : retryReceipt && registration.update ? (
                   <p>更新密钥后，机器人名称和会话绑定保持不变。</p>
                 ) : (
@@ -855,27 +864,69 @@ export default function Page() {
                       {busy === 'qr' ? (
                         <p role="status">正在获取{formName}授权…</p>
                       ) : savingReceipt ? (
-                        <p role="status">创建已确认，正在保存…</p>
+                        <p role="status">{weixin ? '授权' : '创建'}已确认，正在保存…</p>
                       ) : registration?.state === 'pending' && !invitation?.qrCode ? (
                         <p role="status">正在读取已有授权…</p>
+                      ) : registration?.state === 'pending' &&
+                        invitation &&
+                        registration.diagnostic?.state === 'pin_required' ? (
+                        <form
+                          key={invitation.id}
+                          onSubmit={event => {
+                            event.preventDefault();
+                            const form = event.currentTarget;
+                            const pin = String(new FormData(form).get('pin'));
+                            form.reset();
+                            void run('pin', async () => {
+                              await call({
+                                command: 'submitProvisioningPin',
+                                id: invitation.id,
+                                pin,
+                              });
+                              setRegistration({ state: 'pending' });
+                            });
+                          }}
+                        >
+                          <label>
+                            输入手机{formName}显示的验证码
+                            <input
+                              name="pin"
+                              type="password"
+                              inputMode="numeric"
+                              autoComplete="off"
+                              pattern="[0-9]{1,12}"
+                              maxLength={12}
+                              required
+                              disabled={!!busy}
+                            />
+                          </label>
+                          <button disabled={!!busy}>提交验证码</button>
+                        </form>
                       ) : registration?.state === 'pending' && invitation?.qrCode ? (
                         <>
                           <img
                             src={invitation.qrCode}
-                            alt={`${formName}扫码创建机器人的二维码`}
+                            alt={weixin ? '微信授权二维码' : `${formName}扫码创建机器人的二维码`}
                             width={220}
                             height={220}
                           />
-                          <p role="status">
-                            等待手机{formName} APP 扫码，在{formName}中确认创建后，这里会自动更新。
-                          </p>
-                          <a
-                            href={invitation.verificationUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            打开{formName}授权页
-                          </a>
+                          {weixin ? (
+                            <p role="status">请用本人微信扫码，在手机上确认授权。</p>
+                          ) : (
+                            <p role="status">
+                              等待手机{formName} APP 扫码，在{formName}
+                              中确认创建后，这里会自动更新。
+                            </p>
+                          )}
+                          {!weixin && (
+                            <a
+                              href={invitation.verificationUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              打开{formName}授权页
+                            </a>
+                          )}
                         </>
                       ) : (
                         <>
@@ -889,7 +940,9 @@ export default function Page() {
                           {retryReceipt && (
                             <>
                               {registration.update && <strong>{registration.update.name}</strong>}
-                              <small>AppID · {registration.appKey}</small>
+                              <small>
+                                {weixin ? '身份指纹' : 'AppID'} · {registration.appKey}
+                              </small>
                               {preferred && (
                                 <>
                                   <small>原目录 · {registration.originalCwd ?? '未记录'}</small>
@@ -903,7 +956,7 @@ export default function Page() {
                             onClick={
                               retryReceipt
                                 ? retryRegistration
-                                : () => startRegistration(formChannel, preferred)
+                                : () => startRegistration(formChannel, preferred, robot.id)
                             }
                           >
                             {!retryReceipt
@@ -932,16 +985,18 @@ export default function Page() {
                         </>
                       )}
                     </section>
-                    <details
-                      hidden={retryReceipt}
-                      onToggle={event => {
-                        if (event.currentTarget.open)
-                          event.currentTarget.scrollIntoView({ block: 'nearest' });
-                      }}
-                    >
-                      <summary>手动填写 {appLabel}</summary>
-                      {manualForm}
-                    </details>
+                    {!weixin && (
+                      <details
+                        hidden={retryReceipt}
+                        onToggle={event => {
+                          if (event.currentTarget.open)
+                            event.currentTarget.scrollIntoView({ block: 'nearest' });
+                        }}
+                      >
+                        <summary>手动填写 {appLabel}</summary>
+                        {manualForm}
+                      </details>
+                    )}
                   </>
                 ) : (
                   manualForm
