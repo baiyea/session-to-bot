@@ -1,5 +1,9 @@
 name: Package desktop apps
-on: [pull_request, workflow_dispatch]
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
 permissions:
   contents: read
 
@@ -10,6 +14,9 @@ concurrency:
 jobs:
   scope:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       build: ${{ steps.scope.outputs.build }}
     steps:
@@ -17,6 +24,11 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Check release source and main CI before packaging
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/verification/release.mjs source
       - id: scope
         run: node scripts/verification/package-check.mjs scope
 
@@ -125,6 +137,8 @@ jobs:
         with:
           name: session-to-bot
           path: release
+      - name: Validate all six release assets without publishing
+        run: node scripts/verification/release.mjs assets
       - name: Launch and test the app from the DMG
         shell: bash
         run: |
@@ -177,3 +191,30 @@ jobs:
       - run: node scripts/verification/package-check.mjs verify
         env:
           NEEDS: ${{ toJSON(needs) }}
+
+  draft:
+    needs: [scope, verification]
+    if: >-
+      github.event_name == 'push' && github.ref_type == 'tag' &&
+      github.event.created && needs.scope.outputs.build == 'true' &&
+      needs.verification.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: session-to-bot
+          path: release
+      - name: Create and verify draft without publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/verification/release.mjs draft

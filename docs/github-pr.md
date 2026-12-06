@@ -6,7 +6,7 @@
 
 ## 当前流程
 
-第 1–5 节说明日常操作。PR 按改动范围自动验证安装包。正式发版时，维护者从已验证的主分支提交手动打包并创建发布草稿。第 6 节区分工作流和远端保护规则。
+第 1–5 节说明日常操作。PR 按改动范围自动验证安装包。维护者推送版本标签后，Actions 自动生成 Release 草稿。实机验收通过后由维护者公开。第 6 节区分工作流和远端保护规则。
 
 ```mermaid
 flowchart TD
@@ -24,8 +24,8 @@ flowchart TD
     H -->|失败| I["修复或撤回，暂停发布"]
     H -->|通过| M["将合并提交和运行链接补回 Issue"]
     M --> N["清理失效跟踪引用，快进 main，报告保留项"]
-    N -->|准备发版| J["手动打包，核对提交和校验和"]
-    J --> K["创建 Release 草稿，验收同一批安装包"]
+    N -->|准备发版| J["推送版本标签，CI 复核 main 并打包"]
+    J --> K["双平台验收通过后 CI 创建草稿，维护者实机复验"]
     K -->|通过| L["维护者确认发布"]
     K -->|失败| I
 ```
@@ -173,13 +173,30 @@ git merge --ff-only --no-overwrite-ignore origin/main
 
 ## 5. 按版本发布
 
-[Package desktop apps](../.github/workflows/dist.yml) 支持 PR 和手动触发。手动运行始终生成 DMG、Windows x64 ZIP 和 Setup.exe，校验后上传，再分别验证打包应用启动和覆盖升级。**成功上传文件后仍须等待 `Package verification` 成功。** 工作流不会创建标签或发布 Release。
+[Package desktop apps](../.github/workflows/dist.yml) 只在推送新的稳定版本标签时自动生成 **Release 草稿**。PR 按范围验证，手动运行始终打包，两者都只保留 Actions 产物。合并到 `main` 不发版。公开发布始终由维护者确认。
 
 1. **选定提交。** 建议单开一个发版 PR，同时更新 `package.json` 和 `docs/releases/vX.Y.Z.md`。根据上次发版以来的 PR 和关键改动写明用户可见变化、升级步骤和已知限制。合并后确认版本号与计划使用的标签一致，记录已通过主分支检查的完整 SHA。
-2. **生成候选包。** 在 **Actions → Package desktop apps → Run workflow** 选择 `main`。核对运行 SHA 与选定提交一致。若不同，停止发版，重新选定并验证提交。
-3. **准备草稿。** 汇总成功后，下载该次主分支运行的 `session-to-bot` 产物。不要发布测试用的 `previous-setup` 或 PR 产物。为已验证的 SHA 创建版本标签，核对标签指向，再创建 Release 草稿。附上安装包、各自的 `.sha256`、更新说明和已知限制。
+2. **推送标签。** 从下方命令读取选定提交的版本，不依赖当前工作区。确认该版本尚未使用。只推送一个新标签，不推送所有标签。仓库的 [Protect version tags](https://github.com/baiyea/session-to-bot/settings/rules/28867006) 允许有写权限的人创建 `v*`，禁止更新和删除，未配置绕过者。请只把写权限授予可信维护者，标签触发的工作流取自标签所指提交。
+
+   ```powershell
+   $ErrorActionPreference = 'Stop'
+   $PSNativeCommandUseErrorActionPreference = $true
+   git fetch origin main
+   $sha = Read-Host '已通过 main 双平台检查的完整 SHA'
+   if ($sha -notmatch '^[0-9a-f]{40}$') { throw '需要完整 SHA' }
+   git merge-base --is-ancestor $sha origin/main
+   $version = (git show "${sha}:package.json" | Out-String | ConvertFrom-Json).version
+   if ($version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw '需要稳定版本' }
+   $tag = "v$version"
+   git tag -a $tag $sha -m "SessionToBot $tag"
+   git push origin "refs/tags/$tag"
+   ```
+
+3. **等待草稿校验完成。** [发布脚本](../scripts/verification/release.mjs) 在打包前和写入前核对标签保护、版本、标签所指提交、`main` 历史及该 SHA 最近一次 `check.yml` 主分支推送的两个平台结果。只有本次完整的 `Package verification` 成功，`draft` 任务才用内置令牌的 `contents: write` 权限创建草稿。它只取本次的 `session-to-bot`，附上 macOS arm64 DMG、Windows x64 ZIP 和 Setup.exe 及各自的 SHA-256，逐项复核远端大小与摘要。运行摘要提供草稿链接，草稿含提交 SHA、两次运行链接和 GitHub 自动生成的变更记录。请补充发版 PR 中的升级步骤和已知限制。
 4. **验收候选包。** 核对文件哈希、目标架构及签名状态。在对应系统验证安装、启动、托盘和管理页。升级要验证绑定和历史数据保留。把平台、SHA、Actions 运行链接、实测结果和未测项记入[验收记录](verification/)。
 5. **确认发布。** 维护者确认标签、安装包和验收记录一致后发布草稿。验收后不重新打包。若文件有变，重新校验并验收。发布后发现严重问题，标明受影响版本，修复后发新版本，不覆盖旧标签或安装包。
+
+**失败恢复。** 主分支检查未完成时，等同 SHA 检查成功再重跑失败任务。附件过期则重跑整个标签工作流，重新验收。已有同标签草稿或正式版时脚本停止，不覆盖附件。上传中断或远端校验失败时不要发布，先检查草稿和运行日志。确认是本次的不完整草稿后，仅删除草稿，保留标签，再重跑。若标签、版本或代码有误，通过新 PR 修正并使用新版本号。手动 Run workflow 不能补发草稿。
 
 ### Windows 覆盖升级
 
@@ -207,7 +224,7 @@ pwsh -NoProfile -File ./scripts/verification/windows-setup.ps1 -PreviousSetup $p
 | macOS 安装包   | [package.py](../scripts/verification/package.py) 验证候选 DMG 内应用的签名完整性、托盘、CLI、后台和管理页     | Apple 公证和真实桌面共享另验                       |
 | Windows 安装包 | [dist.yml](../.github/workflows/dist.yml) 验证 ZIP 和从可信旧包覆盖升级                                       | 使用生产数据的迁移与恢复另验                       |
 | 安装包汇总     | `Package verification` 报告全量验证或纯文档跳过                                                               | 调整范围规则后复验跳过与失败场景                   |
-| 版本发布       | 可手动生成安装包和 SHA-256                                                                                    | 发版 PR 可立即采用。标签触发和自动创建草稿另行配置 |
+| 版本发布 | 受保护的稳定版本标签触发双平台打包、验收和 Release 草稿 | 首次标签运行需核实草稿与六个附件，实机验收后人工公开 |
 
 2026-12-06 核对的 `main` 规则要求通过 PR 合并，必需审批数为 0。三项必需检查 `check (windows-latest)`、`check (macos-15)` 和 `Package verification` 均限定来源为 GitHub Actions。规则对管理员生效，禁止强推和删除，未强制 PR 分支与最新 `main` 同步。单平台失败及恢复结果见[验证 PR #3](https://github.com/baiyea/session-to-bot/pull/3)。调整矩阵或任务名称时，同步更新仓库中的必需检查。
 
@@ -228,7 +245,7 @@ flowchart TD
     G -->|否| A
     G -->|是| H["获准后 Squash 合并，自动检查 main"]
     H -->|通过| J["按第 4 节记录结果并清理任务分支"]
-    J -->|准备发版| I["按第 5 节手动打包、验收和发布"]
+    J -->|准备发版| I["按第 5 节推送标签、验收草稿和发布"]
 ```
 
 ### PR 1 · 自动验证主分支并强制执行常规检查
@@ -280,7 +297,7 @@ PR #8 已合入，仓库已将 `Package verification` 设为必需。以后调�
 
 ### 两个 PR 之外的后续配置
 
-- **发布草稿自动化。** 用受保护的 `v*` 标签触发。确认版本、已合入 `main` 的提交 SHA、该 SHA 的检查结果和候选包哈希一致。只给创建草稿的任务写权限，不复用未受信任的 PR 产物。验收后由维护者发布同一批文件。
+- **首次发版验收。** 按第 5 节验证真实标签触发、草稿可见性和远端附件摘要。PR 只演练附件校验，无法验证创建草稿的写权限。
 - **依赖维护。** 参考 [Dependabot 配置][cam-deps]，按周分组更新 GitHub Actions 和 pnpm 依赖，走同一套 PR 检查。镜像同步、Homebrew 和 WinGet 暂不纳入。
 
 ## GitHub 官方依据
