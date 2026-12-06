@@ -15,7 +15,17 @@ import codexIcon from './robot-codex.png';
 import { RobotDetail, RobotList } from './robot-workspace';
 import SessionDetail from './session-workspace';
 import { SessionList, sessionTitle } from './session-list';
-import { permissions, duplicates, Modal, Search } from './workspace-ui';
+import {
+  CreateButtons,
+  bridgeStartLabel,
+  channelName,
+  legacyChannels,
+  feishuSetup,
+  permissions,
+  duplicates,
+  Modal,
+  Search,
+} from './workspace-ui';
 import { Icon } from './icons';
 import claudeIcon from './claude.png';
 import './robot-management.css';
@@ -68,7 +78,7 @@ type Robot = BridgeStatus['robots'][number];
 type Panel =
   | { type: 'bridge' }
   | { type: 'form'; preferred?: SessionSummary }
-  | { type: 'assign'; session: SessionSummary }
+  | { type: 'assign'; session: SessionSummary; pending?: string }
   | { type: 'unbind'; robot: Robot; binding: SessionBinding };
 
 const headings: Record<string, string> = {
@@ -130,6 +140,11 @@ export default function Page() {
   const locate = useRef(false);
   const directory = useRef<HTMLDivElement>(null);
   const robots = status?.robots ?? [];
+  const channels = status?.channels ?? legacyChannels;
+  const setup = (channel = 'dingtalk') => channels.find(item => item.id === channel)?.setup;
+  const formChannel = robot.channelId ?? 'dingtalk';
+  const formName = channelName(formChannel);
+  const appLabel = formChannel === 'feishu' ? 'App ID' : 'App Key';
   const byRobot = new Map(bindings.map(binding => [binding.robotId, binding]));
   const names = new Map(robots.map(item => [item.id, item.name]));
   const platform = tab === 'robots' ? (byRobot.get(robotId)?.session.agent ?? 'codex') : tab;
@@ -308,24 +323,30 @@ export default function Page() {
   const savingReceipt = registration?.state === 'pending' && registration.saving;
   const retryReceipt = registration?.state === 'failed' && registration.retryable;
 
-  function startRegistration(target?: SessionSummary) {
+  function startRegistration(channel: string, target?: SessionSummary) {
     void run('qr', async () => {
       const next = await call<ProvisioningInvitation>({
         command: 'startProvisioning',
-        newOnly: !!target,
-        channel: 'dingtalk',
+        newOnly: !!target || channel === 'feishu',
+        channel,
         key: target ? { agent: target.agent, sessionId: target.sessionId } : null,
         expectedCwd: target?.cwd,
       });
+      const actual = next.channelId ?? 'dingtalk';
+      if (actual !== channel) {
+        setRobot({ ...emptyRobot, channelId: actual });
+        setTestedRobot(undefined);
+        setNotice({ kind: 'error', text: `已有${channelName(actual)}授权，请先取消或完成保存。` });
+      }
       setInvitation(next);
       setRegistration({ state: 'pending' });
     });
   }
 
-  function edit(item?: Robot, target = panel?.type === 'assign' ? panel.session : undefined) {
+  function edit(channel: string, target?: SessionSummary, item?: Robot) {
     show({ type: 'form', preferred: target });
-    setRobot(item ? { ...emptyRobot, id: item.id, name: item.name } : emptyRobot);
-    if (!item) startRegistration(target);
+    setRobot({ ...emptyRobot, channelId: channel, id: item?.id, name: item?.name ?? '' });
+    if (!item && setup(channel) === 'qr') startRegistration(channel, target);
   }
 
   useEffect(() => {
@@ -426,9 +447,9 @@ export default function Page() {
     });
   }
 
-  function assign(session: SessionSummary) {
+  function assign(session: SessionSummary, pending?: string) {
     setTarget('');
-    show({ type: 'assign', session });
+    show({ type: 'assign', session, pending });
   }
 
   function changeBinding(command: Extract<ControlRequest, { command: 'bind' | 'unbind' }>) {
@@ -496,6 +517,7 @@ export default function Page() {
           <RobotList
             repeatedNames={repeatedNames}
             robots={status?.robots}
+            channels={channels}
             statusError={statusError}
             query={query}
             robotId={robotId}
@@ -526,6 +548,7 @@ export default function Page() {
   );
   const changed = panel?.type === 'unbind' && binding?.id !== panel.binding.id;
   const blocked =
+    !status ||
     !!statusError ||
     !!sessionError ||
     !session ||
@@ -534,7 +557,8 @@ export default function Page() {
     owners.has(sessionId) ||
     session.availability === 'busy' ||
     session.availability === 'unavailable';
-  const invalidRobot = !!target && (!names.has(target) || byRobot.has(target));
+  const chosen = robots.find(item => item.id === target);
+  const invalidRobot = !!target && (!chosen || !setup(chosen.channelId) || byRobot.has(target));
   const cancel = (
     <button
       className="secondary"
@@ -553,7 +577,9 @@ export default function Page() {
       <p className="muted">
         {robot.id
           ? '请重新填写应用凭据，并测试连接。'
-          : '请先在钉钉开放平台启用机器人与 Stream 模式。'}
+          : formChannel === 'feishu'
+            ? '请填写飞书自建应用的凭据。'
+            : '请先在钉钉开放平台启用机器人与 Stream 模式。'}
       </p>
       <label>
         机器人名称
@@ -567,7 +593,7 @@ export default function Page() {
         />
       </label>
       <label>
-        App Key
+        {appLabel}
         <input
           autoComplete="off"
           required
@@ -601,7 +627,7 @@ export default function Page() {
                 await call({ command: 'testRobot', robot });
                 setTestedRobot(robot);
               },
-              '钉钉连接测试通过',
+              `${formName}连接测试通过`,
             )
           }
         >
@@ -619,8 +645,12 @@ export default function Page() {
   );
   const modalTitles = {
     bridge: '桥接服务',
-    form: robot.id ? '编辑机器人' : retryReceipt ? '确认钉钉授权' : '创建钉钉机器人',
-    assign: '绑定钉钉机器人',
+    form: robot.id
+      ? `编辑${formName}机器人`
+      : retryReceipt
+        ? `确认${formName}授权`
+        : `创建${formName}机器人`,
+    assign: '绑定机器人',
     unbind: '解除绑定？',
   };
 
@@ -692,7 +722,8 @@ export default function Page() {
                   appId={identity?.robotId === selected.id ? identity.appId : undefined}
                   binding={binding}
                   session={boundId ? byId.get(boundId) : undefined}
-                  edit={edit}
+                  editable={!!setup(selected.channelId)}
+                  edit={item => edit(item.channelId ?? 'dingtalk', undefined, item)}
                   open={id => navigate(platform, id)}
                   unbind={link => show({ type: 'unbind', robot: selected, binding: link })}
                 />
@@ -707,7 +738,11 @@ export default function Page() {
                       ? '请重新选择机器人'
                       : '还未添加机器人'}
                 </h1>
-                {status && !robots.length && <button onClick={() => edit()}>添加钉钉机器人</button>}
+                {status && !robots.length && (
+                  <div className="session-channels">
+                    <CreateButtons channels={channels} create={edit} disabled={!!statusError} />
+                  </div>
+                )}
               </div>
             ))}
           {tab !== 'robots' &&
@@ -720,8 +755,8 @@ export default function Page() {
                 }
                 session={session}
                 call={call}
-                onManualSetup={() => assign(session)}
-                onCreate={() => edit(undefined, session)}
+                onManualSetup={pending => assign(session, pending)}
+                onCreate={channel => edit(channel, session)}
                 fromList={fromList}
                 blocked={blocked}
                 onRobot={id => navigate('robots', id)}
@@ -761,11 +796,13 @@ export default function Page() {
               <div className="actions">
                 {cancel}
                 {(['start', 'stop'] as const).map(action => {
-                  if (
-                    status?.state !== 'error' &&
-                    status?.state !== (action === 'start' ? 'stopped' : 'running')
-                  )
-                    return null;
+                  const label =
+                    action === 'start'
+                      ? bridgeStartLabel(status)
+                      : status?.state === 'running' || status?.state === 'error'
+                        ? '停止桥接'
+                        : undefined;
+                  if (!label) return null;
                   return (
                     <button
                       key={action}
@@ -778,7 +815,7 @@ export default function Page() {
                         })
                       }
                     >
-                      {busy === action ? '处理中…' : action === 'start' ? '启动桥接' : '停止桥接'}
+                      {busy === action ? '处理中…' : label}
                     </button>
                   );
                 })}
@@ -799,7 +836,7 @@ export default function Page() {
                     <small>
                       {preferred.cwd} · {preferred.sessionId}
                     </small>
-                    <p className="muted">{permissions(preferred.agent)}</p>
+                    <p className="muted">{permissions(preferred.agent, formChannel)}</p>
                   </>
                 ) : retryReceipt && registration.update ? (
                   <p>更新密钥后，机器人名称和会话绑定保持不变。</p>
@@ -811,106 +848,120 @@ export default function Page() {
                     会话已绑定、目录已变更或当前不可用，请重新核对。
                   </p>
                 )}
-                <section className="registration-qr" aria-label="钉钉授权">
-                  {busy === 'qr' ? (
-                    <p role="status">正在获取钉钉授权…</p>
-                  ) : savingReceipt ? (
-                    <p role="status">创建已确认，正在保存…</p>
-                  ) : registration?.state === 'pending' && !invitation?.qrCode ? (
-                    <p role="status">正在读取已有授权…</p>
-                  ) : registration?.state === 'pending' && invitation?.qrCode ? (
-                    <>
-                      <img
-                        src={invitation.qrCode}
-                        alt="钉钉扫码创建机器人的二维码"
-                        width={220}
-                        height={220}
-                      />
-                      <p role="status">
-                        等待手机钉钉 APP 扫码，在钉钉中确认创建后，这里会自动更新。
-                      </p>
-                      <a
-                        href={invitation.verificationUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        打开钉钉授权页
-                      </a>
-                    </>
-                  ) : (
-                    <>
-                      {registration?.state === 'expired' && <p>二维码已过期，请重新获取。</p>}
-                      {registration?.state === 'cancelled' && <p>扫码已取消。</p>}
-                      {registration?.state === 'failed' && (
-                        <p className="inline-error" role="alert">
-                          {registration.message}
-                        </p>
-                      )}
-                      {retryReceipt && (
+                {formChannel === 'feishu' && <p className="muted">{feishuSetup}</p>}
+                {setup(formChannel) === 'qr' ? (
+                  <>
+                    <section className="registration-qr" aria-label={`${formName}授权`}>
+                      {busy === 'qr' ? (
+                        <p role="status">正在获取{formName}授权…</p>
+                      ) : savingReceipt ? (
+                        <p role="status">创建已确认，正在保存…</p>
+                      ) : registration?.state === 'pending' && !invitation?.qrCode ? (
+                        <p role="status">正在读取已有授权…</p>
+                      ) : registration?.state === 'pending' && invitation?.qrCode ? (
                         <>
-                          {registration.update && <strong>{registration.update.name}</strong>}
-                          <small>AppID · {registration.appKey}</small>
-                          {preferred && (
+                          <img
+                            src={invitation.qrCode}
+                            alt={`${formName}扫码创建机器人的二维码`}
+                            width={220}
+                            height={220}
+                          />
+                          <p role="status">
+                            等待手机{formName} APP 扫码，在{formName}中确认创建后，这里会自动更新。
+                          </p>
+                          <a
+                            href={invitation.verificationUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            打开{formName}授权页
+                          </a>
+                        </>
+                      ) : (
+                        <>
+                          {registration?.state === 'expired' && <p>二维码已过期，请重新获取。</p>}
+                          {registration?.state === 'cancelled' && <p>扫码已取消。</p>}
+                          {registration?.state === 'failed' && (
+                            <p className="inline-error" role="alert">
+                              {registration.message}
+                            </p>
+                          )}
+                          {retryReceipt && (
                             <>
-                              <small>原目录 · {registration.originalCwd ?? '未记录'}</small>
-                              <strong>目标目录 · {preferred.cwd}</strong>
+                              {registration.update && <strong>{registration.update.name}</strong>}
+                              <small>AppID · {registration.appKey}</small>
+                              {preferred && (
+                                <>
+                                  <small>原目录 · {registration.originalCwd ?? '未记录'}</small>
+                                  <strong>目标目录 · {preferred.cwd}</strong>
+                                </>
+                              )}
                             </>
+                          )}
+                          <button
+                            disabled={!!busy || targetBlocked}
+                            onClick={
+                              retryReceipt
+                                ? retryRegistration
+                                : () => startRegistration(formChannel, preferred)
+                            }
+                          >
+                            {!retryReceipt
+                              ? `获取${formName}二维码`
+                              : registration.update
+                                ? preferred
+                                  ? '确认更新密钥并绑定'
+                                  : '确认更新密钥'
+                                : preferred
+                                  ? '确认绑定到此目录'
+                                  : '重试保存'}
+                          </button>
+                          {retryReceipt && preferred && (
+                            <button
+                              className="text-button"
+                              disabled={!!busy}
+                              onClick={() =>
+                                void run('discard', async () => {
+                                  if (await cancelRegistration(true)) show();
+                                })
+                              }
+                            >
+                              放弃本次授权
+                            </button>
                           )}
                         </>
                       )}
-                      <button
-                        disabled={!!busy || targetBlocked}
-                        onClick={
-                          retryReceipt ? retryRegistration : () => startRegistration(preferred)
-                        }
-                      >
-                        {!retryReceipt
-                          ? '获取钉钉二维码'
-                          : registration.update
-                            ? preferred
-                              ? '确认更新密钥并绑定'
-                              : '确认更新密钥'
-                            : preferred
-                              ? '确认绑定到此目录'
-                              : '重试保存'}
-                      </button>
-                      {retryReceipt && preferred && (
-                        <button
-                          className="text-button"
-                          disabled={!!busy}
-                          onClick={() =>
-                            void run('discard', async () => {
-                              if (await cancelRegistration(true)) show();
-                            })
-                          }
-                        >
-                          放弃本次授权
-                        </button>
-                      )}
-                    </>
-                  )}
-                </section>
-                <details
-                  hidden={retryReceipt}
-                  onToggle={event => {
-                    if (event.currentTarget.open)
-                      event.currentTarget.scrollIntoView({ block: 'nearest' });
-                  }}
-                >
-                  <summary>手动填写 App Key</summary>
-                  {manualForm}
-                </details>
+                    </section>
+                    <details
+                      hidden={retryReceipt}
+                      onToggle={event => {
+                        if (event.currentTarget.open)
+                          event.currentTarget.scrollIntoView({ block: 'nearest' });
+                      }}
+                    >
+                      <summary>手动填写 {appLabel}</summary>
+                      {manualForm}
+                    </details>
+                  </>
+                ) : (
+                  manualForm
+                )}
                 {!savingReceipt && <div className="actions">{cancel}</div>}
               </>
             ))}
           {panel.type === 'assign' && (
             <>
               <strong>{sessionTitle(panel.session)}</strong>
-              <p>{permissions(panel.session.agent)}</p>
+              <p>
+                {permissions(
+                  panel.session.agent,
+                  chosen ? chosen.channelId : channels.length === 1 ? channels[0].id : '机器人平台',
+                )}
+              </p>
               <p className="muted">
                 {panel.session.cwd} · {panel.session.sessionId}
               </p>
-              <fieldset className="options" disabled={!!busy || blocked} aria-label="钉钉机器人">
+              <fieldset className="options" disabled={!!busy || blocked} aria-label="机器人">
                 {robots.map(item => {
                   const link = byRobot.get(item.id);
                   return (
@@ -918,7 +969,7 @@ export default function Page() {
                       <input
                         type="radio"
                         name="robot"
-                        disabled={!!link}
+                        disabled={!!link || !setup(item.channelId)}
                         checked={target === item.id && !link}
                         onChange={() => setTarget(item.id)}
                       />
@@ -926,6 +977,7 @@ export default function Page() {
                         {item.name}
                         {repeatedNames.has(item.name) && <small>{item.id}</small>}
                         <small>
+                          {channelName(item.channelId)} ·{' '}
                           {link
                             ? '已绑定 / ' + title(link.session.sessionId, link.session.agent)
                             : '未绑定'}
@@ -935,13 +987,21 @@ export default function Page() {
                   );
                 })}
               </fieldset>
-              {!robots.some(item => !byRobot.has(item.id)) && (
+              {!robots.some(item => setup(item.channelId) && !byRobot.has(item.id)) && (
                 <p className="muted">暂无空闲机器人</p>
               )}
-              <button className="text-button" disabled={!!busy || blocked} onClick={() => edit()}>
-                <Icon name="plus" />
-                创建机器人
-              </button>
+              <CreateButtons
+                channels={channels}
+                pending={panel.pending}
+                disabled={!!busy || blocked}
+                compact
+                create={channel => edit(channel, panel.session)}
+              />
+              {panel.pending && (
+                <small>
+                  已有{channelName(panel.pending)}授权申请。更换渠道前请先取消或放弃本次授权。
+                </small>
+              )}
               {!busy && blocked && (
                 <p role="alert" className="inline-error">
                   会话已绑定、目录已变更或当前不可用，请关闭后重新核对。

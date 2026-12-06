@@ -1,16 +1,24 @@
 import claudeIcon from './claude.png';
 import type { BridgeStatus, SessionBinding, WorkspaceSession } from '../../core/models.ts';
-import { agentName, agentLabels, DirectoryRow, RobotConnection } from './workspace-ui';
+import {
+  channelName,
+  channelIcon,
+  legacyChannels,
+  feishuSetup,
+  agentName,
+  agentLabels,
+  DirectoryRow,
+  RobotConnection,
+} from './workspace-ui';
 import { sessionTitle } from './session-list';
 import { Icon } from './icons';
-import dingTalkIcon from './robot-dingtalk.png';
-import feishuIcon from './feishu.png';
 import codexIcon from './robot-codex.png';
 
 type Robot = BridgeStatus['robots'][number];
 
 export function RobotList({
   robots,
+  channels = legacyChannels,
   repeatedNames,
   statusError,
   query,
@@ -21,30 +29,42 @@ export function RobotList({
   select,
 }: {
   robots?: Robot[];
+  channels?: BridgeStatus['channels'];
   repeatedNames: Set<string>;
   statusError: string;
   query: string;
   robotId: string;
   byRobot: Map<string, SessionBinding>;
   title(id: string, agent: string): string;
-  edit(): void;
+  edit(channel: string): void;
   select(id: string): void;
 }) {
-  const matching = robots?.filter(item => item.name.toLowerCase().includes(query)) ?? [];
-  return (
-    <>
-      <section aria-label="钉钉">
+  return ['dingtalk', 'feishu'].map(channel => {
+    const name = channelName(channel);
+    const enabled = channels.some(item => item.id === channel);
+    const matching =
+      robots?.filter(
+        item =>
+          (item.channelId ?? 'dingtalk') === channel && item.name.toLowerCase().includes(query),
+      ) ?? [];
+    return (
+      <section key={channel} aria-label={name}>
         <h3 className="group muted">
-          <img src={dingTalkIcon.src} alt="" />
-          钉钉
-          <button
-            className="icon text-button"
-            aria-label="添加钉钉机器人"
-            title="添加钉钉机器人"
-            onClick={() => edit()}
-          >
-            <Icon name="plus" />
-          </button>
+          <img src={channelIcon(channel)} className={channel} alt="" />
+          {name}
+          {enabled ? (
+            <button
+              className="icon text-button"
+              aria-label={`添加${name}机器人`}
+              title={`添加${name}机器人`}
+              disabled={!robots || !!statusError}
+              onClick={() => edit(channel)}
+            >
+              <Icon name="plus" />
+            </button>
+          ) : (
+            <small>尚未接入</small>
+          )}
         </h3>
         {matching.map(item => {
           const link = byRobot.get(item.id);
@@ -60,24 +80,19 @@ export function RobotList({
             />
           );
         })}
-        {!matching.length && (
+        {enabled && !matching.length && (
           <p className="empty">
             {!robots ? statusError || '正在读取机器人…' : query ? '没有匹配的机器人' : '暂无机器人'}
           </p>
         )}
       </section>
-      <section aria-label="飞书">
-        <h3 className="group muted">
-          <img src={feishuIcon.src} className="feishu" alt="" />
-          飞书<small>尚未接入</small>
-        </h3>
-      </section>
-    </>
-  );
+    );
+  });
 }
 
 export function RobotDetail({
   selected,
+  editable = true,
   retryName,
   appId,
   binding,
@@ -87,6 +102,7 @@ export function RobotDetail({
   unbind,
 }: {
   selected: Robot;
+  editable?: boolean;
   retryName(): void;
   appId?: string | null;
   binding?: SessionBinding;
@@ -116,9 +132,9 @@ export function RobotDetail({
             查看会话
           </button>
         )}
-        <RobotConnection status={selected.status} />
+        <RobotConnection channel={selected.channelId} status={selected.status} />
         <div className="robot-actions">
-          <button className="text-button" onClick={() => edit(selected)}>
+          <button className="text-button" disabled={!editable} onClick={() => edit(selected)}>
             <Icon name="pencil" />
             编辑
           </button>
@@ -134,7 +150,7 @@ export function RobotDetail({
         <h3 id="binding-title">绑定详情</h3>
         <div className="pair" aria-live="polite">
           <div className="endpoint">
-            <img src={dingTalkIcon.src} alt="" />
+            <img src={channelIcon(selected.channelId)} alt={channelName(selected.channelId)} />
             <div>
               <strong>{selected.name}</strong>
               <small>AppID · {appId === undefined ? '读取中…' : appId || '暂不可用'}</small>
@@ -155,6 +171,7 @@ export function RobotDetail({
             </div>
           </div>
         </div>
+        {selected.channelId === 'feishu' && <p className="muted">{feishuSetup}</p>}
         {binding && boundId ? (
           <dl>
             <dt>{agentName(binding?.session.agent ?? 'codex')} 会话状态</dt>

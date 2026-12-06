@@ -248,6 +248,12 @@ export function openStore(path: NativePath | ':memory:') {
       return transaction(() => saveSessionBinding(robotId, session, mode));
     },
     pendingRegistrationId,
+    registrationChannel(id: string) {
+      const row = db
+        .prepare('SELECT channel_id,new_only FROM pending_registrations WHERE id=?')
+        .get(id);
+      return row && { channelId: String(row.channel_id), newOnly: !!row.new_only };
+    },
     releaseRegistration(id: string) {
       db.prepare('DELETE FROM pending_registrations WHERE id = ?').run(id);
     },

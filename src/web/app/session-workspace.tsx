@@ -12,10 +12,18 @@ import type {
 import type { ControlRequest } from '../../infrastructure/ipc/control-protocol.ts';
 
 import { Icon } from './icons';
-import { permissions, agentName, RobotConnection, agentLabels, modeLabels } from './workspace-ui';
+import {
+  channelIcon,
+  channelName,
+  CreateButtons,
+  permissions,
+  agentName,
+  RobotConnection,
+  agentLabels,
+  modeLabels,
+} from './workspace-ui';
 import { sessionTitle } from './session-list';
 import codexIcon from './robot-codex.png';
-import dingTalkIcon from './robot-dingtalk.png';
 
 type Call = <T>(command: ControlRequest) => Promise<T>;
 type Props = {
@@ -24,8 +32,8 @@ type Props = {
   call: Call;
   session: WorkspaceSession;
   onRobot(id: string): void;
-  onManualSetup(): void;
-  onCreate(): void;
+  onManualSetup(pending?: string): void;
+  onCreate(channel: string): void;
 };
 
 const sourceLabels = { desktop: '桌面端', cli: 'Codex CLI', unknown: '来源未确认' } as const;
@@ -154,6 +162,7 @@ export default function SessionDetail({
 
   const detail = view?.detail;
   const binding = detail?.binding;
+  const pending = detail?.provisioning && (detail.provisioning.channelId ?? 'dingtalk');
   const cannotBind = blocked || !!error || detail?.agentStatus !== 'available';
   const history = view?.history;
   const latestId = history?.items[0]?.id;
@@ -237,7 +246,7 @@ export default function SessionDetail({
                   <dd>{binding.robotName}</dd>
                   <dt>连接状态</dt>
                   <dd>
-                    <RobotConnection status={binding.status} />
+                    <RobotConnection channel={binding.channel} status={binding.status} />
                   </dd>
                   <dt>执行方式</dt>
                   <dd>{modeLabels[binding.executionMode]}</dd>
@@ -254,7 +263,7 @@ export default function SessionDetail({
                     ? desktopLabels[detail.readiness]
                     : agentLabels[detail.agentStatus]}
                 </p>
-                <p>{permissions(agent)}</p>
+                <p>{permissions(agent, binding.channel)}</p>
               </section>
             )}
           </section>
@@ -288,7 +297,7 @@ export default function SessionDetail({
                   <Icon name="link-2" />
                   已绑定 {binding.robotName}
                 </button>
-                <RobotConnection status={binding.status} />
+                <RobotConnection channel={binding.channel} status={binding.status} />
               </>
             )}
             {detail.agentStatus !== 'available' && <span>{agentLabels[detail.agentStatus]}</span>}
@@ -305,18 +314,21 @@ export default function SessionDetail({
               <div className="empty-view">
                 <p className="muted">暂无消息</p>
                 <div className="session-channels">
-                  <button disabled={!fromList || cannotBind} onClick={onManualSetup}>
+                  <button disabled={!fromList || cannotBind} onClick={() => onManualSetup(pending)}>
                     绑定机器人
                   </button>
-                  <button
+                  <CreateButtons
+                    channels={detail.channels}
                     disabled={!fromList || cannotBind}
-                    className="secondary"
-                    onClick={onCreate}
-                  >
-                    创建机器人
-                  </button>
+                    pending={pending}
+                    create={onCreate}
+                  />
                 </div>
-                {detail.provisioning && <small>已有授权申请，点击「创建机器人」继续查看。</small>}
+                {pending && (
+                  <small>
+                    已有{channelName(pending)}授权申请。更换渠道前请先取消或放弃本次授权。
+                  </small>
+                )}
               </div>
             )}
             {binding && historyError && (
@@ -364,6 +376,7 @@ export default function SessionDetail({
                       key={message.id}
                       message={message}
                       robotName={binding.robotName}
+                      channel={binding.channel}
                     />
                   ))}
                 </ol>
@@ -380,10 +393,12 @@ function Message({
   platform,
   message,
   robotName,
+  channel,
 }: {
   platform: string;
   message: RobotMessage;
   robotName: string;
+  channel: string;
 }) {
   const time = (
     <time dateTime={new Date(message.occurredAt).toISOString()}>
@@ -399,7 +414,7 @@ function Message({
           </small>
           {time}
           <strong>{robotName}</strong>
-          <img src={dingTalkIcon.src} alt="钉钉" />
+          <img src={channelIcon(channel)} alt={channelName(channel)} />
         </div>
         <p>{message.text}</p>
       </li>
@@ -408,7 +423,9 @@ function Message({
   return (
     <li className="outgoing">
       <img
-        src={agent ? (platform === 'claude' ? claudeIcon.src : codexIcon.src) : dingTalkIcon.src}
+        src={
+          agent ? (platform === 'claude' ? claudeIcon.src : codexIcon.src) : channelIcon(channel)
+        }
         alt=""
       />
       <div>

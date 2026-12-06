@@ -18,7 +18,10 @@ export function createProgram({
   write = console.log,
 }: CliOptions = {}) {
   const program = new Command('session-to-bot');
-  program.description('本机钉钉与 Codex / Claude Code 会话桥接').version(version).exitOverride();
+  program
+    .description('本机钉钉、飞书与 Codex / Claude Code 会话桥接')
+    .version(version)
+    .exitOverride();
 
   async function result(response: ControlResponse, json = false) {
     if (!response.ok) throw new Error(response.message);

@@ -132,6 +132,12 @@ export function createRuntime({
 
   for (const robot of store.listRobots()) void fillName(robot);
 
+  const supportedChannels: NonNullable<BridgeStatus['channels']> = [...providers.values()].map(
+    p => ({
+      id: p.id,
+      setup: p.provisioner ? 'qr' : 'manual',
+    }),
+  );
   function status(): BridgeStatus {
     const robots = store.listRobots().map(robot => ({
       ...robot,
@@ -157,6 +163,7 @@ export function createRuntime({
           ? 'error'
           : state,
       pid: process.pid,
+      channels: supportedChannels,
       robots,
       lastDelivery: store.lastDelivery(),
     };
@@ -259,6 +266,33 @@ export function createRuntime({
     };
   }
 
+  async function pendingInvitation(key: SessionKey, listed?: SessionRef) {
+    for (const [channelId, p] of managers) {
+      const invitation = p.invitation(key);
+      if (invitation) return { ...invitation, channelId };
+    }
+    if (!listed || !store.pendingRegistrationId(key)) return;
+    return serialize(async () => {
+      const id = store.pendingRegistrationId(key);
+      if (!id) return;
+      const registration = store.registrationChannel(id);
+      const p = registration && managers.get(registration.channelId);
+      if (!p || !registration) return;
+      const current = p.invitation(key);
+      if (current) return { ...current, channelId: registration.channelId };
+      const retained = await credentials.get(id);
+      if (!retained) return;
+      const invitation = await p.start(
+        listed,
+        id,
+        retained,
+        store.registrationCwd(id),
+        registration.newOnly,
+      );
+      return { ...invitation, channelId: registration.channelId };
+    });
+  }
+
   async function getSessionWorkspace(key: SessionKey): Promise<SessionWorkspace> {
     const sessions = await readWorkspaceSessions(key.agent);
     const binding = store.getSessionBinding(key);
@@ -275,13 +309,8 @@ export function createRuntime({
               .catch(() => 'unsupported')
           : undefined,
       binding: binding && workspaceBinding(binding, status().robots),
-      channels: [...providers.values()].map(p => ({
-        id: p.id,
-        setup: p.provisioner ? 'qr' : 'manual',
-      })),
-      provisioning: binding
-        ? undefined
-        : [...managers.values()].map(p => p.invitation(key)).find(Boolean),
+      channels: supportedChannels,
+      provisioning: binding ? undefined : await pendingInvitation(key, listed),
     };
   }
   async function persistProvisionedRobot(
@@ -361,14 +390,19 @@ export function createRuntime({
       if (!secret) throw new Error('凭证不可用');
       const port = provider(robot.channelId);
       if (port.account(secret) !== store.robotAccount(robot.id)) throw new Error('凭据身份不匹配');
-      const adapter = port.connection(robot.id, secret, bridge.wake);
+      const adapter = port.connection(robot.id, secret, bridge.wake, () => {
+        if (channels.get(robot.id) === adapter) {
+          channels.delete(robot.id);
+          failures.add(robot.id);
+        }
+      });
       channels.set(robot.id, adapter);
+      failures.delete(robot.id);
       await adapter.connect(async message => {
         if (channels.get(robot.id) !== adapter || message.chat.robotId !== robot.id)
           throw new Error('消息来源不匹配');
         await bridge.accept(message);
       });
-      failures.delete(robot.id);
     } catch {
       channels.delete(robot.id);
       failures.add(robot.id);
@@ -378,13 +412,17 @@ export function createRuntime({
   async function testRobot(robot: RobotInput) {
     const port = provider(robot.channelId ?? defaultChannel);
     const secret = port.validate(robot.fields ?? robot);
-    if (
-      robot.id &&
-      channels.get(robot.id)?.connected &&
-      store.robotByAccount(port.account(secret), port.id)?.id === robot.id &&
-      JSON.stringify(await credentials.get(robot.id)) === JSON.stringify(secret)
-    )
-      return okay();
+    const existing = store.robotByAccount(port.account(secret), port.id);
+    if (robot.id && existing?.id !== robot.id)
+      return errorResponse('robot_identity_changed', '更换应用请添加新的机器人');
+    if (existing && channels.has(existing.id)) {
+      if (
+        channels.get(existing.id)?.connected &&
+        JSON.stringify(await credentials.get(existing.id)) === JSON.stringify(secret)
+      )
+        return okay();
+      return errorResponse('channel_in_use', '此应用正在连接，测试其他凭据前请先停止桥接');
+    }
     const adapter = port.connection(robot.id ?? randomUUID(), secret);
     try {
       await adapter.connect(async () => {
@@ -541,11 +579,10 @@ export function createRuntime({
         if (!provisioning) return errorResponse('unavailable', '扫码接入不可用');
         return serialize(async () => {
           if (request.key === null) {
-            return provisioning
-              .start(null, undefined, undefined, undefined, request.newOnly)
-              .then(okay, () =>
-                errorResponse('provisioning_unavailable', '无法获取二维码，请重试'),
-              );
+            return provisioning.start(null, undefined, undefined, undefined, request.newOnly).then(
+              invitation => okay({ ...invitation, channelId: request.channel }),
+              () => errorResponse('provisioning_unavailable', '无法获取二维码，请重试'),
+            );
           }
           if (store.getSessionBinding(request.key))
             return errorResponse('binding_conflict', '该会话已有绑定');
@@ -554,18 +591,26 @@ export function createRuntime({
           if (request.expectedCwd !== undefined && request.expectedCwd !== session.cwd)
             return errorResponse('session_changed', '项目目录已变更，请重新核对');
           try {
+            const reserved = store.pendingRegistrationId(request.key);
+            if (reserved && store.registrationChannel(reserved)?.channelId !== request.channel) {
+              if (await registrationPending(request.key))
+                return errorResponse(
+                  'provisioning_pending',
+                  '请先取消原通道的扫码或处理待保存的授权',
+                );
+              store.releaseRegistration(reserved);
+            }
             const id = store.reserveRegistration(request.key, request.channel, !!request.newOnly);
             const retained = await credentials.get(id);
             if (!retained) store.setRegistrationCwd(id, session.cwd);
-            return okay(
-              await provisioning.start(
-                session,
-                id,
-                retained ?? undefined,
-                store.registrationCwd(id),
-                request.newOnly,
-              ),
+            const invitation = await provisioning.start(
+              session,
+              id,
+              retained ?? undefined,
+              store.registrationCwd(id),
+              request.newOnly,
             );
+            return okay({ ...invitation, channelId: request.channel });
           } catch {
             return errorResponse(
               'provisioning_unavailable',

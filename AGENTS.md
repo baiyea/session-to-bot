@@ -1,6 +1,6 @@
 # SessionToBot 开发者指南
 
-SessionToBot 在本机桥接钉钉与 Codex 或 Claude Code。机器人与已有会话一对一绑定。后台按绑定调用 Agent，再把回复发回消息来源。安装和绑定步骤见 [README.md](README.md)。
+SessionToBot 在本机将钉钉、飞书机器人接入 Codex 或 Claude Code。每个机器人与一个已有会话一对一绑定。后台按绑定调用 Agent，再通过原机器人回复原聊天。安装和绑定步骤见 [README.md](README.md)。
 
 ## 技术栈
 
@@ -10,7 +10,8 @@ SessionToBot 在本机桥接钉钉与 Codex 或 Claude Code。机器人与已有
 | 桌面入口 | 单个 Node.js SEA 可执行文件供托盘、CLI、后台和管理页共用，`@trayjs/trayjs` 提供原生菜单 |
 | 管理页 | Next.js App Router、React、standalone 构建，按需监听 `127.0.0.1` |
 | CLI 和 IPC | Commander。macOS 用 Unix socket，Windows 用 named pipe，本机请求经鉴权 |
-| 消息和 Agent | 钉钉 Stream WebSocket 入站、钉钉机器人 HTTP API 回包、Codex App Server 的 stdio JSON-RPC |
+| 消息通道 | 钉钉使用原生 WebSocket 接收 Stream 事件。飞书按需加载精简的官方 SDK 进行扫码和长连接收件。两个通道各自调用平台 HTTP API 回复。 |
+| Agent | Codex App Server 使用 stdio JSON-RPC。Claude Code CLI 在原目录续接已有会话。 |
 | 存储与测试 | `node:sqlite` 存储配置、投递与凭据。专表 `robot_credentials` 使用 AES-256-GCM 加密，密钥保存在本机数据目录的 `credentials.key`。Vitest 测试。 |
 
 ## 目录与模块边界
@@ -21,12 +22,12 @@ SessionToBot 在本机桥接钉钉与 Codex 或 Claude Code。机器人与已有
 | [src/application](src/application) | runtime 管理绑定和接入，dispatcher 按 Agent 和会话 ID 串行执行任务。 |
 | [src/bootstrap](src/bootstrap) | daemon 启动后台，registry 静态装配适配器。 |
 | [src/infrastructure](src/infrastructure) | SQLite 事务与迁移、凭据加密、本机 IPC、管理页进程。 |
-| [src/channels](src/channels) | `dingtalk/stream.ts` 建立 Stream 连接，`event.ts` 将钉钉事件转为通用消息，`channel.ts` 管理确认、重连和回复。渠道通过 `ChannelAdapter` 接入后台。 |
-| [src/agents](src/agents) | agent.ts 列出会话，desktop-readiness.ts 和 windows-desktop.ts 定位持锁进程，desktop-queue.ts 通过 app-server.ts 提交队列并查回同轮结果。 |
+| [src/channels](src/channels) | [钉钉](src/channels/dingtalk)和[飞书](src/channels/feishu)分别实现 `ChannelPort`，创建实现 `ChannelAdapter` 的连接。各通道解析事件、生成回包目标、管理连接和发送确认。 |
+| [src/agents](src/agents) | [Codex](src/agents/codex) 核验持锁进程，通过 App Server 提交队列并查回同轮结果。[Claude Code](src/agents/claude) 核对原目录、会话占用和 CLI 返回的会话 ID。 |
 | [src/tray](src/tray) | `launch.cts` 是打包入口，`main.ts` 处理托盘事件，`menu.ts` 生成状态菜单，`browser.ts` 调用系统默认浏览器。 |
 | [src/cli](src/cli) | `main.ts` 提供桥接控制、绑定管理、桌面共享状态查询。CLI、托盘与 Next.js 服务端共用 `requestControl`。 |
 | [src/web](src/web) | `app/page.tsx` 是管理界面，`app/api` 负责引导登录、就绪检查和转发管理命令，`admin-session.ts` 管理浏览器会话和 CSRF。后台的 `infrastructure/web/web-server.ts` 管理 Web 子进程。 |
-| [scripts](scripts) 和 [docs](docs) | `scripts/package.ts` 组装 macOS DMG 和 Windows x64 ZIP。`docs` 保存设计、实施计划与实机验收记录。 |
+| [scripts](scripts) 和 [docs](docs) | `scripts/bundle-feishu.ts` 精简 SDK 并收集许可证。`scripts/package.ts` 组装 macOS DMG、Windows x64 ZIP 和安装包。`docs` 保存设计、实施计划与实机验收记录。 |
 
 ## 架构图
 
@@ -36,14 +37,8 @@ flowchart TD
     CLI["session-to-bot CLI"]
     Browser["默认浏览器"]
     Web["Next.js 管理服务"]
-    Core["Node.js 后台 · application / dispatcher"]
-    DB[("SQLite")]
-    Channel["钉钉渠道适配器"]
-    DingTalk["钉钉单聊 / 群聊"]
-    Agent["Codex Agent 适配器"]
-    Codex["应用启动的 Codex App Server"]
-    Original["绑定的原会话"]
-    Desktop["Desktop 持锁后台"]
+    Core["Node.js 后台 · runtime 与 dispatcher"]
+    DB[("SQLite · 绑定、凭据、投递和历史")]
 
     Tray -->|"启动与控制 IPC"| Core
     CLI -->|"控制 IPC"| Core
@@ -52,61 +47,76 @@ flowchart TD
     Web -->|"鉴权后转发控制 IPC"| Core
     Core -->|"按需启动与关闭"| Web
     Core <--> DB
-    Core <--> Channel
-    Channel <-->|"Stream 入站 / HTTP 回包"| DingTalk
-    Core <--> Claude["Claude Code CLI · 原目录续接"]
-    Core <--> Agent
-    Agent <-->|"stdio JSON-RPC"| Codex
-    Codex -->|"desktop-queue · 原会话队列"| Desktop
-    Desktop -->|"执行队列消息"| Original
+    Core <--> Channels["通道接口 · ChannelPort"]
+    Channels <--> DT["钉钉适配器"]
+    Channels <--> FS["飞书适配器 · 按需加载 SDK"]
+    DT <-->|"Stream 收件 · HTTP 回复"| DingTalk["钉钉单聊与群聊"]
+    FS <-->|"长连接收件 · HTTP 回复"| Feishu["飞书单聊与群内 @"]
+    Core <--> Agents["会话接口 · AgentPort"]
+    Agents <--> Codex["Codex 适配器"]
+    Agents <--> Claude["Claude Code 适配器"]
+    Codex <-->|"stdio JSON-RPC"| Server["Codex App Server"]
+    Server -->|"原会话队列"| Desktop["Desktop 持锁后台"]
+    Desktop --> Original["Codex 原会话"]
+    Claude <-->|"原目录续接"| ClaudeCLI["Claude Code CLI"]
+    ClaudeCLI --> ClaudeSession["Claude 原会话"]
 ```
 
 托盘和 CLI 的 `start` 命令通过 `ensureDaemon` 按需启动或复用后台。打开管理页时，后台确认 Web 子进程就绪后发出一次性登录口令，浏览器通过 `POST /api/bootstrap` 换取管理会话。托盘退出会等待在途的后台启动，然后通知后台关闭桥接、控制入口和 Web 子进程。
 
 ### 管理页的数据来源
 
-Next.js 提供浏览器访问的 HTTP 接口。`POST /api/control` 校验管理会话、CSRF 和命令格式，通过本机 IPC 转发给 `runtime.handle`，再将结果以 JSON 返回。CLI 是并列的管理入口。钉钉收发由常驻后台独立处理。
+Next.js 提供浏览器访问的 HTTP 接口。`POST /api/control` 校验管理会话、CSRF 和命令格式，通过本机 IPC 转发给 `runtime.handle`，再将结果以 JSON 返回。CLI 是并列的管理入口。常驻后台独立处理两个通道的消息。
 
 | 管理页内容 | 后台数据来源 |
 | --- | --- |
 | Codex 会话列表和绑定 | 本机 Codex App Server 的 `thread/list` 与 SQLite 的 `session_bindings` |
-| 机器人与桥接状态 | SQLite 的 `robots`、后台运行状态和钉钉 Stream 连接状态 |
-| 机器人消息 | 按当前绑定查询 SQLite 的 `robot_messages`，保留 90 天。仅展示桥接收到的输入和已提交给钉钉的回复分段，Desktop 手动聊天另存于 Codex。 |
+| Claude Code 会话列表和绑定 | 本机 Claude 会话记录、占用状态与 SQLite 的 `session_bindings` |
+| 机器人与桥接状态 | 后台已装配的通道、SQLite 的 `robots`、后台运行状态和各机器人连接状态 |
+| 机器人消息 | 按当前绑定查询 SQLite 的 `robot_messages`，保留 90 天。仅展示桥接收到的输入和平台已确认提交的回复分段。手动对话在对应 Agent 的原会话查看。 |
 
 ### Codex 桌面共享
 
-两个平台都只使用原会话队列。会话必须由运行中的官方 Desktop 后台加载并持锁。Windows 按锁文件定位进程并核对包身份，macOS 核对进程路径与签名。入队前复核持锁者和绑定。后台不调用 thread/resume、turn/start 或 thread/fork。发送人范围由钉钉管理，任务继承 Desktop 当前权限。
+Windows 和 macOS 都只使用 Codex 原会话队列。会话必须由运行中的官方 Desktop 后台加载并持锁。Windows 按锁文件定位进程并核对包身份，macOS 核对进程路径与签名。入队前复核持锁者和绑定。后台不调用 `thread/resume`、`turn/start` 或 `thread/fork`。任务继承 Desktop 当前权限。
 
 ## 消息处理流程图
 
 ```mermaid
 flowchart TD
-    Incoming["钉钉 Stream 文本事件"] --> Parse["渠道转换为 InboundMessage"]
-    Parse --> Save["SQLite 事务记录消息及聊天发现信息"]
-    Save --> Ack["事务成功后确认 Stream 事件"]
-    Save --> Eligible{"新消息且机器人存在有效绑定？"}
-    Eligible -->|"否"| Skip["跳过重复消息或记录已忽略"]
-    Eligible -->|"是"| Queue["按绑定的原会话 ID 串行取任务"]
-    Queue --> Ready{"机器人已连接且绑定版本匹配？"}
+    DT["钉钉 Stream<br/>单聊或群聊文本"] --> Parse["通道筛选事件并生成 InboundMessage"]
+    FS["飞书长连接<br/>真人单聊或群内 @ 本机器人"] --> Parse
+    Parse -->|"不支持或不匹配"| Ignore["忽略并确认事件"]
+    Parse -->|"有效文本"| Save["SQLite 事务去重并记录投递和聊天信息"]
+    Save -->|"失败"| Retry["钉钉不确认 · 飞书返回失败"]
+    Save -->|"提交成功"| Ack["向来源平台确认接收"]
+    Save -->|"仅新消息且已有绑定"| Queue["按 Agent 和原会话 ID 串行调度"]
+    Queue --> Ready{"连接在线且绑定有效？"}
     Ready -->|"离线"| Wait["等待连接恢复"]
     Wait --> Queue
     Ready -->|"绑定已变更"| Superseded["记录绑定已变更"]
-    Ready -->|"Claude Code"| Resume["核对原目录、占用和返回 ID"]
-    Resume --> Current
-    Ready -->|"Codex"| Check{"桌面共享就绪？"}
-    Check -->|"是"| Shared["提交原会话队列，按关联 ID 查回轮次并复核共享状态"]
-    Check -->|"否"| Error["生成状态提示"]
-    Shared --> Current{"回包前绑定仍有效？"}
-    Error --> Current
-    Current -->|"否"| Superseded
-    Current -->|"是"| Reply["发回原钉钉聊天并记录结果"]
+    Ready -->|"就绪 · Claude Code"| Resume["核对占用并在原目录续接<br/>核对返回的会话 ID"]
+    Ready -->|"就绪 · Codex"| Shared["核验 Desktop 持锁后入队<br/>按关联 ID 查回同轮结果"]
+    Resume --> Result["保存答复或状态提示"]
+    Shared --> Result
+    Result --> Current{"逐段复核绑定和连接"}
+    Current -->|"失效"| Stop["停止发送"]
+    Current -->|"钉钉"| DTReply["发给原单聊用户或原群"]
+    Current -->|"飞书"| FSReply["按原消息 ID 回复，保留话题"]
+    DTReply --> Sent["平台确认提交后记录该段"]
+    FSReply --> Sent
 ```
 
-单聊和群聊沿用机器人在钉钉侧的可用范围。SQLite 按机器人和钉钉消息 ID 去重，在 `deliveries` 中跟踪任务。Stream 确认表示事件已接收。回复按原消息的回包地址分段发送，每段经钉钉 API 确认提交后才记入消息历史。
+应用可用范围和群成员由各平台管理。同一机器人的单聊和群聊共享原会话上下文，群回复对群成员可见。飞书群消息必须通过结构化 @ 匹配本机器人。
+
+SQLite 按 `(robot_id, message_id)` 去重。重复消息不再执行，无绑定的新消息记为 `ignored`。事务提交后即可确认接收，不等待 Agent 完成。钉钉入库失败时不发 Stream 确认，飞书通过 SDK 返回失败。平台确认回复提交后，仍需在原聊天核对实际送达。
 
 后台重启后可继续处理未过期的待办。执行前保存尝试 ID 和检查点。Codex 按原关联 ID 查回，Claude 中断后标记结果未知。已存结果只回包，发送中断不重发。升级先备份数据库和密钥，参阅[迁移计划](docs/superpowers/plans/2026-12-05-channel-agent-decoupling.md)。
 
 ## 开发与验证
+
+修改 `src/channels/feishu/` 的实现或测试，或在其他目录改动飞书接入、绑定、收发或验收时，必须先阅读[飞书渠道开发指南](src/channels/feishu/AGENTS.md)，并在同一次改动中同步更新该指南。共用逻辑影响两个通道时，两份指南都要更新。
+
+修改 `src/channels/dingtalk/` 的实现或测试，或在其他目录修改影响钉钉接入、绑定、收发或验收的行为时，先阅读[钉钉渠道开发指南](src/channels/dingtalk/AGENTS.md)，并在同一次改动中同步更新该文档。
 
 修改管理页原型或实现正式管理页需求时，先阅读[原型与开发清单规则](docs/design/AGENTS.md)，按规则更新对应的[每日清单](docs/design/Plan/)。
 

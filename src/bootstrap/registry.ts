@@ -3,6 +3,8 @@ import { createRuntime } from '../application/runtime.js';
 import { codexPort } from '../agents/codex/adapter.js';
 import { claudePort } from '../agents/claude/adapter.js';
 import { dingTalkPort } from '../channels/dingtalk/adapter.js';
+import { feishuPort } from '../channels/feishu/adapter.js';
+import { createFeishuProvisioner } from '../channels/feishu/provisioning.js';
 
 type Inputs = Pick<Parameters<typeof createRuntime>[0], 'store' | 'credentials' | 'openWeb'> & {
   agent: Parameters<typeof codexPort>[0];
@@ -22,7 +24,7 @@ export function assemble(o: Inputs) {
     defaultAgent: primary.id,
     defaultChannel: channel.id,
     agents: indexPorts([primary, ...(o.claude ? [claudePort(o.claude)] : [])]),
-    providers: indexPorts([channel]),
+    providers: indexPorts([channel, feishuPort(createFeishuProvisioner())]),
   });
   return runtime;
 }

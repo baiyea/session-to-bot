@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import type { BridgeStatus } from '../../core/models.ts';
+import dingTalkIcon from './robot-dingtalk.png';
+import feishuIcon from './feishu.png';
 import { Icon } from './icons';
 
 export const agentLabels = {
@@ -14,12 +16,70 @@ export const modeLabels: Record<string, string> = {
 };
 export const agentName = (agent: string) =>
   agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : agent;
-export const permissions = (agent: string) =>
-  agent === 'claude'
-    ? '钉钉可用范围内的成员将共享 Claude Code 原会话。仅按本机已授权规则执行，需要额外授权的操作须在本机处理。请先退出占用该会话的终端。'
-    : agent === 'codex'
-      ? '钉钉可用范围内的成员将共享原会话，任务按 Desktop 当前权限执行，包括完全访问。'
-      : '钉钉可用范围内的成员将共享原会话，请核对 Agent 权限。';
+export const channelName = (channel = 'dingtalk') =>
+  channel === 'feishu' ? '飞书' : channel === 'dingtalk' ? '钉钉' : channel;
+export const channelIcon = (channel = 'dingtalk') =>
+  channel === 'feishu' ? feishuIcon.src : dingTalkIcon.src;
+export const legacyChannels = [{ id: 'dingtalk', setup: 'qr' as const }];
+export const feishuSetup =
+  '请在飞书开放平台确认已启用机器人、通过长连接订阅接收消息，并按需完成发布或管理员审批。绑定后请在飞书验证实际收发。';
+export function permissions(agent: string, channel = 'dingtalk') {
+  const scope =
+    channel === 'feishu'
+      ? '应用可用范围由飞书管理。单聊和群内 @ 机器人共享同一会话上下文和本机权限。群回复对群成员可见。'
+      : channelName(channel) +
+        (agent === 'claude'
+          ? '可用范围内的成员将共享 Claude Code 原会话。'
+          : '可用范围内的成员将共享原会话。');
+  return (
+    scope +
+    (agent === 'claude'
+      ? '仅按本机已授权规则执行，需要额外授权的操作须在本机处理。请先退出占用该会话的终端。'
+      : agent === 'codex'
+        ? '任务按 Desktop 当前权限执行，包括完全访问。'
+        : '请核对 Agent 权限。')
+  );
+}
+
+export function CreateButtons({
+  channels,
+  pending,
+  disabled,
+  create,
+  compact,
+}: {
+  channels: { id: string; setup: string }[];
+  pending?: string;
+  disabled?: boolean;
+  create(channel: string): void;
+  compact?: boolean;
+}) {
+  const available = channels.filter(item => item.setup !== 'unavailable');
+  return available
+    .filter(item => !pending || item.id === pending)
+    .map(({ id }) => (
+      <button
+        key={id}
+        disabled={disabled}
+        className={compact ? 'text-button' : 'secondary'}
+        onClick={() => create(id)}
+      >
+        {compact && <Icon name="plus" />}
+        {available.length === 1 && id === 'dingtalk'
+          ? '创建机器人'
+          : pending
+            ? `继续${channelName(id)}授权`
+            : `创建${channelName(id)}机器人`}
+      </button>
+    ));
+}
+
+export function bridgeStartLabel(status?: Pick<BridgeStatus, 'state' | 'robots'>) {
+  if (status?.state === 'running' && status.robots.some(robot => robot.status === 'error'))
+    return '重试失败的连接';
+  if (status?.state === 'stopped' || status?.state === 'error') return '启动桥接';
+}
+
 const connectionLabels = {
   connected: '已连接',
   disconnected: '正在重连',
@@ -27,10 +87,17 @@ const connectionLabels = {
   error: '连接失败',
 };
 
-export function RobotConnection({ status }: { status: BridgeStatus['robots'][number]['status'] }) {
+export function RobotConnection({
+  status,
+  channel,
+}: {
+  channel?: string;
+  status: BridgeStatus['robots'][number]['status'];
+}) {
   return (
     <span className="status" data-state={status}>
-      钉钉{connectionLabels[status]}
+      {channelName(channel)}
+      {connectionLabels[status]}
     </span>
   );
 }

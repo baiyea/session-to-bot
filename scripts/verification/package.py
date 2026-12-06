@@ -61,6 +61,10 @@ def mac(bundle):
                "PATH": home + ":/usr/bin:/bin"}
         env.pop("NODE_PATH", None)
         env.pop("NODE_OPTIONS", None)
+        verifier = Path(__file__).resolve().with_name("feishu-sdk.mjs")
+        output = sp.check_output([root / "MacOS/SessionToBot", verifier], env=env, cwd=home, text=True, timeout=30)
+        print(output, end="")
+        assert "Offline Feishu SDK OK" in output, "Installed SDK check did not run"
         tray = sp.Popen([root / "MacOS/SessionToBot"], env=env, cwd=home, start_new_session=True)
         try:
             for _ in range(100):

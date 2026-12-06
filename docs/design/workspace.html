@@ -288,7 +288,19 @@ function preview(root){
   const demoKey=i=>'demo-app-'+String(i+1).padStart(3,'0')
   const appIds=robots.map((_,i)=>snapshot?snapshot.robots[i].appId:demoKey(i))
   const robotId=i=>escapeText(snapshot?.robots[i]?.id||'demo-robot-'+(i+1))
+  const channels=['dingtalk','feishu']
+  const robotChannels=robots.map((_,i)=>snapshot?.robots[i]?.channelId==='feishu'?'feishu':'dingtalk')
+  const channelName=channel=>channel==='feishu'?'飞书':'钉钉'
+  const feishuSetup='<p class="sub">请在飞书开放平台确认已启用机器人、通过长连接订阅接收消息，并按需完成发布或管理员审批。绑定后请在飞书验证实际收发。</p>'
+  let formChannel
   const pending=new Map()
+  const pendingNote=()=>pending.has(s)?'<small>已有'+channelName(pending.get(s).channel)+'授权申请。更换渠道前请先取消或放弃本次授权。</small>':''
+  function createButtons(compact=false,disabled=''){
+    const existing=isSession()&&pending.get(s)
+    return (existing?[existing.channel]:channels).map(channel=>button('add:'+channel,
+      (compact?icon('plus'):'')+(existing?'继续'+channelName(channel)+'授权':'创建'+channelName(channel)+'机器人'),
+      compact?'':'outline',disabled)).join('')
+  }
   const newAppId=()=>{
     let i=robots.length
     const reserved=Array.from(pending.values(),receipt=>receipt.appId)
@@ -296,8 +308,10 @@ function preview(root){
     return demoKey(i)
   }
   let historyLimit=50
-  const permission='钉钉可用范围内的成员将共享原会话，任务按 Desktop 当前权限执行，包括完全访问。'
-  const target=title=>`<div class="target"><strong>${title}</strong><p class="sub">${cwd(s)} · ${sessionId(s)}</p><p>${permission}</p></div>`
+  const permission=channel=>(channel==='feishu'
+    ?'应用可用范围由飞书管理。单聊和群内 @ 机器人共享同一会话上下文和本机权限。群回复对群成员可见。'
+    :(channel?'钉钉':'机器人平台')+'可用范围内的成员将共享原会话。')+'任务按 Desktop 当前权限执行，包括完全访问。'
+  const target=title=>`<div class="target"><strong>${title}</strong><p class="sub">${cwd(s)} · ${sessionId(s)}</p><p>${permission(formChannel)}</p></div>`
   const availability=i=>snapshot?snapshot.sessions[i]?.availability:i===7?'busy':'available'
   const canBind=()=>s>=0&&!bound.includes(s)&&!['busy','unavailable'].includes(availability(s))&&
     (snapshot?.sessions[s]?.detailStatus||availability(s))==='available'
@@ -306,10 +320,11 @@ function preview(root){
   const button=(action,label,style='',attr='')=>`<button type="button" class="${style}" data-action="${action}" ${attr}>${label}</button>`
   const dot=(text,state='')=>`<span class="status"><i class="dot ${state}"></i>${text}</span>`
   function connected(i){
+    const name=channelName(robotChannels[i])
     const state=snapshot?.robots[i]?.status??(!snapshot&&i===1?'disconnected':'connected')
-    if(!running||state==='stopped')return dot('钉钉连接已停止','off')
-    if(state==='disconnected')return dot('钉钉正在重连','retry')
-    return state==='connected'?dot('钉钉已连接'):dot('钉钉连接失败','off')
+    if(!running||state==='stopped')return dot(name+'连接已停止','off')
+    if(state==='disconnected')return dot(name+'正在重连','retry')
+    return state==='connected'?dot(name+'已连接'):dot(name+'连接失败','off')
   }
   const isSession=()=>view==='session'
   const queries={robot:'',codex:''}
@@ -330,9 +345,10 @@ function preview(root){
     const items=Array.from(area.querySelectorAll('.item'))
     items.forEach(item=>item.hidden=!(item.querySelector('.name').textContent+' '+(item.dataset.context||'')).toLowerCase().includes(q))
     area.querySelectorAll('.session-project').forEach(group=>group.hidden=!group.querySelector('.item:not([hidden])'))
-    const note=area.querySelector('.no-match')
-    note.textContent=isSession()?(q?'没有匹配的会话':'暂无可选会话'):(q?'没有匹配的机器人':'暂无机器人')
-    note.hidden=items.some(item=>!item.hidden)
+    area.querySelectorAll('.no-match').forEach(note=>{
+      note.textContent=isSession()?(q?'没有匹配的会话':'暂无可选会话'):(q?'没有匹配的机器人':'暂无机器人')
+      note.hidden=!!note.parentElement.querySelector('.item:not([hidden])')
+    })
   }
   function initializeSearch(area){
     const field=area.querySelector('input')
@@ -357,15 +373,16 @@ function preview(root){
   }
   function list(){
     const empty='<p class="sub entrynote no-match" role="status" hidden>没有匹配项</p>'
-    if(!isSession()){
+    if(!isSession())return channels.map(channel=>{
       const entries=robots.map((name,i)=>{
+        if(robotChannels[i]!==channel)return ''
         const id=robots.indexOf(name)!==robots.lastIndexOf(name)?robotId(i):''
         return listItem('robot:'+i,name,i===r,sessions[bound[i]],{id})
       }).join('')
-      const add=button('add',icon('plus'),'icon','aria-label="添加钉钉机器人" title="添加钉钉机器人"')
-      return listGroup('channel',image('dingtalk'),'钉钉',entries+empty,add)+
-        listGroup('channel',`<img alt="" class="feishu" src="${images.feishu}">`,'飞书','','<small>尚未接入</small>')
-    }
+      const label='添加'+channelName(channel)+'机器人'
+      const add=button('add:'+channel,icon('plus'),'icon',`aria-label="${label}" title="${label}"`)
+      return listGroup('channel',`<img alt="" class="${channel}" src="${images[channel]}">`,channelName(channel),entries+empty,add)
+    }).join('')
     return projects.map(path=>{
       const rows=sessions.map((title,i)=>{
         if(project(i)!==path)return ''
@@ -380,7 +397,7 @@ function preview(root){
     const end=(logo,name,subtitle)=>`<div class="endpoint">${image(logo)}<div><strong>${name}</strong><small>${subtitle}</small></div></div>`
     const appId=escapeText(appIds[r]||'暂不可用')
     return `<div class="pair">
-      ${end('dingtalk',robots[r],'AppID · '+appId)}
+      ${end(robotChannels[r],robots[r],'AppID · '+appId)}
       <div class="joint" data-bound="${has}">${icon(has?'link-2':'unlink')}<small>${has?'已绑定':'未绑定'}</small></div>
       ${end('codex',sessions[bound[r]]||'暂无会话','Codex 会话')}
     </div>`
@@ -401,11 +418,11 @@ function preview(root){
     const readiness={ready:'就绪',busy:'会话忙碌',not_loaded:'请在桌面打开会话',unsupported:'当前平台或版本暂不支持'}
     const sharing=isSession()&&r>=0?`<section class="sharing"><h2>桌面共享</h2>
       <p class="sub">${item?(readiness[item.readiness]??'快照未记录共享状态'):'就绪'}</p>
-      <p>钉钉可用范围内的成员共享原会话历史，任务按 Desktop 当前权限执行，包括完全访问。</p></section>`:''
+      <p>${permission(robotChannels[r])}</p></section>`:''
     return '<dl>'+fields.map(([k,v])=>'<dt>'+k+'</dt><dd>'+v+'</dd>').join('')+'</dl>'+sharing
   }
   function robot(){
-    if(!robots.length)return `<section class="paper"><div class="emptyview">还未添加机器人${button('add','添加钉钉机器人','primary')}</div></section>`
+    if(!robots.length)return `<section class="paper"><div class="emptyview">还未添加机器人${actions(createButtons())}</div></section>`
     const has=bound[r]>=0
     return `<section class="paper">
       <div class="detail-heading"><h1 aria-live="polite">${robots[r]}</h1></div>
@@ -415,6 +432,7 @@ function preview(root){
         <div class="robot-actions">${button('edit',icon('pencil')+'编辑')}${has?button('remove','解除绑定','warn'):''}</div>
       </div>
       <section class="messages"><h2>绑定详情</h2>${pair(has)}
+        ${robotChannels[r]==='feishu'?feishuSetup:''}
         ${has?info():'<p class="sub" style="margin-top:16px">请在左栏打开 Codex，从中栏选中会话后绑定机器人。</p>'}
       </section>
       <p class="result sub" role="status"></p></section>`
@@ -422,7 +440,7 @@ function preview(root){
   function exchange(time,question,answer){
     return `<div class="exchange">
       <div class="inbox">
-        <div class="row"><small>林夏发自研发群　${time}</small><b>${robots[r]}</b>${image('dingtalk')}</div>
+        <div class="row"><small>林夏发自研发群　${time}</small><b>${robots[r]}</b>${image(robotChannels[r])}</div>
         <p>${question}</p>
       </div>
       <div class="reply">${image('codex')}<div>
@@ -440,8 +458,8 @@ function preview(root){
       const caption=!m.incoming&&m.meta.startsWith(via)?'经'+robots[r]+'回复'+escapeText(m.meta.slice(via.length)):escapeText(m.meta)
       const meta=`<small>${caption}　${escapeText(m.time)}</small>`
       const content=`<p>${escapeText(m.text)}</p>`
-      if(m.incoming)return `<div class="inbox"><div class="row">${meta}<b>${robots[r]}</b>${image('dingtalk')}</div>${content}</div>`
-      return `<div class="reply">${image(m.who==='Codex'?'codex':'dingtalk')}<div><div class="row"><b>${escapeText(m.who)}</b>${meta}</div>${content}</div></div>`
+      if(m.incoming)return `<div class="inbox"><div class="row">${meta}<b>${robots[r]}</b>${image(robotChannels[r])}</div>${content}</div>`
+      return `<div class="reply">${image(m.who==='Codex'?'codex':robotChannels[r])}<div><div class="row"><b>${escapeText(m.who)}</b>${meta}</div>${content}</div></div>`
     }).join('')+'</div>'
   }
   function session(){
@@ -462,8 +480,8 @@ function preview(root){
       ''
     const disabled=canBind()?'':'disabled'
     const empty=`<div class="empty"><p class="sub">暂无消息${r>=0?'。消息经机器人收发后会显示在这里。':''}</p>
-        ${r<0?actions(button('setup','绑定机器人','primary',disabled)+button('add','创建机器人','outline',disabled)):''}
-        ${pending.has(s)?'<small>已有授权申请，点击「创建机器人」继续查看。</small>':''}</div>`
+        ${r<0?actions(button('setup','绑定机器人','primary',disabled)+createButtons(false,disabled)):''}
+        ${pendingNote()}</div>`
     return `<section class="paper">${title}
       <p class="result sub" role="status"></p>
       ${r<0&&disabled?'<p role="status">会话暂时无法绑定，请刷新后重试。</p>':''}
@@ -526,15 +544,19 @@ function preview(root){
     const dialog=currentDialog()
     dialog.close()
     dialog.replaceChildren()
+    if(isSession()&&pending.has(s))render()
   }
   function receiptForm(receipt){
+    formChannel=receipt.channel
+    const name=channelName(formChannel)
     receipt.target=isSession()?cwd(s):''
     const {existing,appId,original}=receipt
     const update=existing>=0
     const confirm=update?(isSession()?'确认更新密钥并绑定':'确认更新密钥'):(isSession()?'确认绑定到此目录':'重试保存')
-    modal('确认钉钉授权',`
+    modal('确认'+name+'授权',`
       ${isSession()?target('待确认绑定到「'+sessions[s]+'」'):update?'<p>更新密钥后，机器人名称和会话绑定保持不变。</p>':'<p>创建后仅保存机器人，可稍后绑定会话。</p>'}
-      <section class="authorization" aria-label="钉钉授权">
+      ${formChannel==='feishu'?feishuSetup:''}
+      <section class="authorization" aria-label="${name}授权">
         <p class="warn" role="alert">${update?'已有机器人的密钥发生变化，请确认更新。':isSession()?'项目目录已变更，请重新核对。':'机器人暂未保存，请重试。'}</p>
         ${update?'<strong>'+robots[existing]+'</strong>':''}
         <small>AppID · ${escapeText(appId)}</small>
@@ -544,24 +566,29 @@ function preview(root){
         ${isSession()?button('discard','放弃本次授权'):''}
       </section>${actions(cancel)}`)
   }
-  function robotForm(edit){
+  function robotForm(edit,channel){
+    formChannel=edit?robotChannels[r]:channel
+    const name=channelName(formChannel)
+    const feishu=formChannel==='feishu'
+    const appLabel=feishu?'App ID':'App Key'
     if(!edit&&pending.has(scope()))return receiptForm(pending.get(scope()))
-    const existing=appIds.findIndex((id,i)=>id&&(!isSession()||bound[i]<0))
+    const existing=appIds.findIndex((id,i)=>id&&robotChannels[i]===formChannel&&(!isSession()||bound[i]<0))
     const fields=`<div class="credentials">
-      <p>${edit?'请重新填写应用凭据，并测试连接。':'请先在钉钉开放平台启用机器人与 Stream 模式。'}</p>
-      <p class="sub">仅模拟连接测试。请勿填写真实密钥。${edit&&appIds[r]?'本次演示的 App Key 与详情中的 AppID 相同。':''}</p>
+      <p>${edit?'请重新填写应用凭据，并测试连接。':feishu?'请填写飞书自建应用的凭据。':'请先在钉钉开放平台启用机器人与 Stream 模式。'}</p>
+      <p class="sub">仅模拟连接测试。请勿填写真实密钥。${edit&&appIds[r]?'本次演示的 '+appLabel+' 与详情中的 AppID 相同。':''}</p>
       <label>机器人名称<input class="robot-name" value="${edit?robots[r]:''}" maxlength="80" required ${edit?'autofocus':''}></label>
-      <label>App Key<input class="app-key" value="${edit?'':newAppId()}" required autocomplete="off"></label>
+      <label>${appLabel}<input class="app-key" value="${edit?'':newAppId()}" required autocomplete="off"></label>
       <label>App Secret<input type="password" value="${edit?'':'preview'}" required autocomplete="new-password"></label>
       <p class="sub feedback" role="status">保存前请先测试连接。</p>
       ${actions((edit?button('close','取消','outline'):'')+button('test','测试连接','outline','disabled')+button(edit?'update':'create',isSession()?'保存并绑定':'保存机器人','primary','disabled'))}
     </div>`
-    modal(edit?'编辑机器人':'创建钉钉机器人',edit?fields:`
+    modal((edit?'编辑':'创建')+name+'机器人',edit?fields:`
       ${isSession()?target('创建后自动绑定到「'+sessions[s]+'」'):'<p>创建后仅保存机器人，可稍后绑定会话。</p>'}
-      <section class="authorization" aria-label="钉钉授权">
+      ${formChannel==='feishu'?feishuSetup:''}
+      <section class="authorization" aria-label="${name}授权">
         <img alt="模拟二维码" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALkAAAC5AQAAAABc1qPxAAABoklEQVR4nO1YQW7jMAwcxgXkm/ID5SV291kBEtiBDfRb1fYj1g+kmwK4mYIOdg9FrmWBonMgYOswJGdEExbiIS67x++B34Mf0JIiIrvylK67ItJGEWkNsxrIVyD4V7+GKuTmQSvyd2nh11Se0URtxMGSXFHOvb9hxn9YkvtpKSKjPXnDqr33MR8PgOdiSX4ReS5j0MfQUkSsyJ+0VNUcqbZAqKDtPT/LVYJT0mbBX8zJ8p7PQFfW5JiPIr2smwAW5CDJxcV8gou5uZdPcjQiz6dQOzRLhSfRk6bkCJA8KOVEzQWG5IobgNppEFXBiHynIbVvnOimPCxfxvEQZB6Izo+hdn4F+tzQ1HD45/E1uBs29c00X4EOp7AFpxlYVj5sE1WLRtgEMK08aL3gbet9BizdPied6JA/PPcie9iOV5K5Wapk1TzDVHNAJxxrrx2P91k3mm6v7wen2ys6zGitt9cptnH/slxlf+yr/fZaUc4HvW+mlW94ideBY6rwbrHeXv0Kd9mfQvuWNAO7DwvubgfUcD0nM7fL78+BzzB1+3ccfAB9kxaOOs70zgAAAABJRU5ErkJggg==">
-        <p>等待手机钉钉 APP 扫码，在钉钉中确认创建后，这里会自动更新。</p>
-        ${button('web','打开钉钉授权页','web')}
+        <p>等待手机${name} APP 扫码，在${name}中确认创建后，这里会自动更新。</p>
+        ${button('web','打开'+name+'授权页','web')}
         <p class="sub preview-note" role="status">离线演示 · 二维码和网页授权均为模拟</p>
         ${button('authorized','模拟扫码确认','outline')}
         <details><summary>模拟授权异常</summary>
@@ -570,8 +597,8 @@ function preview(root){
           ${existing<0?'':button('rotate:'+existing,'模拟密钥变更 · '+robots[existing])}
         </details>
       </section>
-      <details><summary>手动填写 App Key</summary>
-        <p>接入已在钉钉创建的机器人。</p>${fields}
+      <details><summary>手动填写 ${appLabel}</summary>
+        <p>接入已在${name}创建的机器人。</p>${fields}
       </details>${actions(button('close','取消','outline'))}`)
     const dialog=currentDialog()
     const manual=dialog.querySelector(':scope > details')
@@ -585,16 +612,17 @@ function preview(root){
   function assign(){
     proposedRobot=-1
     const rows=robots.map((name,i)=>`<label class="option"><input type="radio" name="robot" value="${i}" ${bound[i]>=0?'disabled':''}>
-      <span>${name}${robots.indexOf(name)!==robots.lastIndexOf(name)?`<small>${robotId(i)}</small>`:""}<small>${bound[i]>=0?'已绑定 / '+sessions[bound[i]]:'未绑定'}</small></span></label>`).join('')
-    modal('绑定钉钉机器人',`<strong>${sessions[s]}</strong>
-      <p>${permission}</p>
+      <span>${name}${robots.indexOf(name)!==robots.lastIndexOf(name)?`<small>${robotId(i)}</small>`:""}<small>${channelName(robotChannels[i])} · ${bound[i]>=0?'已绑定 / '+sessions[bound[i]]:'未绑定'}</small></span></label>`).join('')
+    modal('绑定机器人',`<strong>${sessions[s]}</strong>
+      <p class="permission">${permission()}</p>
       <p class="sub">${cwd(s)} · ${sessionId(s)}</p>
-      <fieldset class="options" aria-label="钉钉机器人">${rows}</fieldset>`+
+      <fieldset class="options" aria-label="机器人">${rows}</fieldset>`+
       (bound.includes(-1)?'':'<p class="sub">暂无空闲机器人</p>')+
-      button('add',icon('plus')+'创建机器人')+'<p class="warn" role="alert"></p>'+
+      createButtons(true)+pendingNote()+'<p class="warn" role="alert"></p>'+
       actions(button('close','取消','outline')+button('save','确认绑定','primary','disabled')))
     currentDialog().querySelector('.options').onchange=e=>{
       proposedRobot=Number(e.target.value)
+      currentDialog().querySelector('.permission').textContent=permission(robotChannels[proposedRobot])
       currentDialog().querySelector('.primary').disabled=false
     }
   }
@@ -620,7 +648,7 @@ function preview(root){
     if(a==='expire'){
       const qr=dialog.querySelector('.authorization')
       const initial=qr.innerHTML
-      qr.innerHTML='<p role="status">二维码已过期，请重新获取。</p>'+button('renew','获取钉钉二维码','outline')
+      qr.innerHTML='<p role="status">二维码已过期，请重新获取。</p>'+button('renew','获取'+channelName(formChannel)+'二维码','outline')
       qr.querySelector('button').onclick=event=>{
         event.stopPropagation()
         qr.innerHTML=initial
@@ -634,10 +662,9 @@ function preview(root){
     }
     if(a==='defer'||a==='rotate'){
       const existing=a==='rotate'?Number(index):-1
-      const receipt={existing,appId:appIds[existing]||newAppId(),
+      const receipt={existing,channel:formChannel,appId:appIds[existing]||newAppId(),
         original:isSession()?cwd(s)+(existing<0?'-old':''):''}
       pending.set(scope(),receipt)
-      if(isSession())root.querySelector('.empty').insertAdjacentHTML('beforeend','<small>已有授权申请，点击「创建机器人」继续查看。</small>')
       return receiptForm(receipt)
     }
     if(a==='web'){
@@ -647,13 +674,15 @@ function preview(root){
     }
     if(a==='details')return setDetails(true)
     if(a==='bridge'){
+      const retry=running&&snapshot?.robots.some(item=>item.status==='error')
+        ?button('reconnect','重试失败的连接','primary'):''
       const last=snapshot?.lastDelivery
       const labels={pending:'排队中',running:'处理中',completed:'已回复',approval_required:'需要本机审批',session_in_use:'会话写入被占用',session_unavailable:'会话不可用',interrupted:'已中断',failed:'处理失败',uncertain:'执行结果不确定',binding_changed:'绑定已变更',reply_failed:'回复失败',expired:'已过期'}
       const recent=last?(labels[last.status]??escapeText(last.status))+'　'+new Date(last.updatedAt).toLocaleString('zh-CN'):snapshot?'':'已回复　10:21（示例）'
-      return modal('桥接服务','<p>启动或停止桥接会影响全部机器人。绑定关系会保留。</p>'+(recent?'<p class="sub">最近处理 '+recent+'</p>':'')+actions(cancel+button('flip',running?'停止桥接':'启动桥接','primary')))
+      return modal('桥接服务','<p>启动或停止桥接会影响全部机器人。绑定关系会保留。</p>'+(recent?'<p class="sub">最近处理 '+recent+'</p>':'')+actions(cancel+retry+button('flip',running?'停止桥接':'启动桥接','primary')))
     }
     if(a==='remove')return modal('解除绑定？','<p><b>'+robots[r]+' / '+sessions[bound[r]]+'</b></p><small>'+sessionId(bound[r])+'</small><p>解绑后，该机器人的消息将停止转入此会话。</p>'+actions(cancel+button('confirm','确认解绑','danger')))
-    if(a==='add'||a==='edit')return robotForm(a==='edit')
+    if(a==='add'||a==='edit')return robotForm(a==='edit',index)
     if(a==='test'){
       dialog.querySelector('.primary').disabled=false
       dialog.querySelector('.feedback').textContent='示例连接测试通过'
@@ -684,17 +713,22 @@ function preview(root){
       const fail=message=>{dialog.querySelector('[role=alert],.feedback').textContent=message}
       if(isSession()&&(!canBind()||(receipt&&cwd(s)!==receipt.target)))return fail('会话已绑定、目录已变更或当前不可用，请重新核对。')
       if(isSession()&&existing>=0&&bound[existing]>=0)return fail('所选机器人已被占用，请重新选择。')
-      if(existing>=0&&appIds[existing]&&appIds[existing]!==appId)return fail('更换钉钉应用请添加新的机器人，已有绑定会保留在原机器人')
-      if(appIds.includes(appId)&&appIds.indexOf(appId)!==existing)return fail('此钉钉应用已经添加')
+      if(existing>=0&&appIds[existing]&&appIds[existing]!==appId)return fail('更换'+channelName(formChannel)+'应用请添加新的机器人，已有绑定会保留在原机器人')
+      if(appIds.some((id,i)=>id===appId&&i!==existing&&robotChannels[i]===formChannel))return fail('此'+channelName(formChannel)+'应用已经添加')
       const name=dialog.querySelector('.robot-name')
       r=existing>=0?existing:robots.length
       if(a==='update'||a==='create')robots[r]=escapeText(name.value.trim())
-      else if(existing<0)robots[r]='钉钉助手 '+(r+1)
+      else if(existing<0)robots[r]=channelName(formChannel)+'助手 '+(r+1)
+      robotChannels[r]=formChannel
       appIds[r]=appId
       if(isSession()&&snapshot?.robots[r])snapshot.robots[r].messages=[]
       if(existing<0||isSession())bound[r]=scope()
       pending.delete(scope())
       result=isSession()?'机器人已绑定':'机器人已保存'
+    }
+    if(a==='reconnect'){
+      snapshot.robots.forEach(item=>{if(item.status==='error')item.status='connected'})
+      result='已模拟重试失败的连接'
     }
     if(a==='flip')running=!running
     if(a==='setup')return assign()
