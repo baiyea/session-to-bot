@@ -18,4 +18,4 @@
 - [x] 在共用扫码流程增加可选 submitPin(ticket, pin)，在 src/web 展示微信入口、授权和逐段状态。回归已绑定账号重新授权及原渠道。同步每日清单。
 - [x] 更新渠道指南及两张流程图。按 docs/github-pr.md 执行本机检查，区分离线结果和待授权的实测。飞书尚未合入 main，提交 PR 前先对齐基线，避免夹带飞书开发历史。
 
-详见[离线验收记录](../../verification/weixin-offline.md)。真实测试仍待授权。
+以上是开发时的计划。实现已随 [PR #22](https://github.com/baiyea/session-to-bot/pull/22) 合入。Windows 正式适配器已复用已有授权完成 Codex 单聊实测。后续验收见[微信验收记录](../../verification/weixin-offline.md)。
