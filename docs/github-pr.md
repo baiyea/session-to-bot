@@ -17,11 +17,12 @@ flowchart TD
     D --> F{"同一提交通过审查和检查？"}
     E --> F
     F -->|否| B
-    F -->|是| G["获准后按已审查的 SHA 执行 Squash"]
+    F -->|是| R["获准清理时，登记 PR 编号、分支和审查 SHA"]
+    R --> G["另获合并授权后 Squash，GitHub 删除远端分支"]
     G --> H["核对 main 自动运行的 SHA 和双平台结果"]
     H -->|失败| I["修复或撤回，暂停发布"]
     H -->|通过| M["将合并提交和运行链接补回 Issue"]
-    M --> N["同步 main，清理本任务的分支和工作区，报告保留项"]
+    M --> N["快进 main，钩子核验并清理已登记分支，报告保留项"]
     N -->|准备发版| J["手动打包，核对提交和校验和"]
     J --> K["创建 Release 草稿，验收同一批安装包"]
     K -->|通过| L["维护者确认发布"]
@@ -121,6 +122,36 @@ Squash 会生成新的 SHA。进入 **Actions → Check desktop platforms**，�
 ### 任务收尾
 
 仓库已开启 [合并后自动删除远端 PR 分支](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-the-automatic-deletion-of-branches)。GitHub 在合并时清理远端分支，本地分支和工作区由任务负责人在验收后处理。**只清理本任务获准删除的内容，有疑问就保留。**
+
+#### 自动清理本地任务分支
+
+**登记只授权本地清理，合并仍需单独授权。** 在主工作区安装开发依赖，确认 `git config --get core.hooksPath` 为 `.husky/_`。完成审查后，将下面的占位符替换为 PR 编号、对应任务分支和已审查的 40 位 SHA。分支中的数字是 Issue 编号。
+
+```text
+node scripts/pr-cleanup.mjs register <PR编号> codex/<Issue编号>-<简短主题> <已审查SHA>
+```
+
+登记保存在本仓库的本地 Git 引用 `refs/session-to-bot/cleanup/` 中。若追加了提交，撤销原登记，重新审查并登记。需要长期保存原始提交时，先按下节备份历史。完成合并与复验后，在干净、空闲的主工作区执行以下命令。任一步失败都应停止。
+
+```sh
+git fetch --prune origin
+git switch --no-overwrite-ignore main
+git merge --ff-only --no-overwrite-ignore origin/main
+```
+
+[post-merge 钩子](../.husky/post-merge)在快进后调用[本地清理脚本](../scripts/pr-cleanup.mjs)。无登记时不访问网络。对每条登记，脚本核实同仓 PR 已合入 `main`、远端分支已消失、合并提交可达且文件树与登记版本完全一致，还会核实该 SHA 的 `push` 运行和双平台任务均成功。脚本复查主工作区、分支占用、依赖和 SHA，以同一 Git 事务删除对应的本地分支和登记。它不会推送、合并、删除远端分支、移除工作区或改动安装包。清理期间不要并行切换分支或修改工作区。
+
+| 操作                                          | 在主工作区运行                                |
+| --------------------------------------------- | --------------------------------------------- |
+| 预览所有登记的核验结果，不删除                | `node scripts/pr-cleanup.mjs preview`         |
+| 拒绝继续清理该 PR，保留分支                   | `node scripts/pr-cleanup.mjs cancel <PR编号>` |
+| CI 稍后完成、未安装钩子或主分支已是最新时重试 | `node scripts/pr-cleanup.mjs retry`           |
+
+无后台轮询。遇到未通过的检查、离线、API 限流、分支变化或工作区占用时，脚本报告原因并保留分支及登记，已完成的快进不受影响。公开仓库可匿名读取 GitHub API，也可临时提供只读的 `GH_TOKEN` 或 `GITHUB_TOKEN`。需要代理时为当前终端设置 `HTTPS_PROXY` 与 `NODE_USE_ENV_PROXY=1`。不要把令牌写入仓库。解除阻碍后重试，已清理的授权不会重复执行。
+
+如需恢复，用 `git branch <原分支名> <已审查SHA>` 重建本地分支。若本地已回收该对象，可从备份恢复，或运行 `git fetch origin refs/pull/<PR编号>/head`，核对 `FETCH_HEAD` 的 SHA 后再重建。恢复分支不会重新授权清理。
+
+#### 手动核对与例外
 
 1. **核对提交。** 确认 PR 已合入 `main`，记下合并前的 PR 分支 SHA 和合并 SHA。运行 `git fetch --prune origin`，确认合并提交在 `origin/main` 历史中，本地分支仍指向 PR 最后提交。Squash 后不能只凭 `git branch --merged` 判断。对比 PR 末端与合并提交的文件差异，不能解释的差异、额外提交或其他任务的依赖都先保留。
 2. **保护文件。** 在目标工作区检查 `git status --short --untracked-files=all` 和 `git status --short --ignored`。有未提交、未跟踪或用途不明的文件就暂停。将需保留的安装包及校验文件复制到工作区之外，核对 SHA-256。需要保留提交历史时用 `git bundle create` 归档指定分支，再用 `git bundle verify` 验证。备份留在本地。
