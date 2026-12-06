@@ -1,0 +1,4 @@
+#!/bin/sh
+if [ "$1" = 0 ] && [ "$(git symbolic-ref -q HEAD)" = refs/heads/main ]; then
+  node scripts/pr-cleanup.mjs hook || echo '本地分支清理未完成，可查看提示后重试。' >&2
+fi
