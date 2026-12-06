@@ -158,6 +158,9 @@ jobs:
           path: previous
       - name: Verify Windows upgrade and reinstall
         run: |
+          # Use the runner's full path. Shell shortcuts expand 8.3 aliases in TMP.
+          Write-Host "Using $env:RUNNER_TEMP instead of $([IO.Path]::GetTempPath())"
+          $env:TEMP = $env:TMP = $env:RUNNER_TEMP
           $old = @(Get-ChildItem previous/*-Setup.exe)
           if ($old.Count -ne 1) { throw 'Expected exactly one previous installer' }
           ./scripts/verification/windows-setup.ps1 -PreviousSetup $old[0].FullName

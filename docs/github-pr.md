@@ -6,13 +6,13 @@
 
 ## 当前流程
 
-第 1–5 节说明日常操作。打包和创建发布草稿仍由维护者发起。第 6 节记录已完成的常规检查和待实施的安装包检查。
+第 1–5 节说明日常操作。PR 按改动范围自动验证安装包。正式发版时，维护者从已验证的主分支提交手动打包并创建发布草稿。第 6 节区分工作流和远端保护规则。
 
 ```mermaid
 flowchart TD
     A["明确验收标准，从 main 开分支"] --> B["开发、补测试并本机验证"]
     B --> C["推送分支，提交或更新 PR"]
-    C --> D["Actions 检查 Windows 和 macOS"]
+    C --> D["双平台常规检查，按范围验证安装包"]
     C --> E["维护者审查差异并记录 PR 最新 SHA"]
     D --> F{"同一提交通过审查和检查？"}
     E --> F
@@ -92,6 +92,7 @@ pnpm run build:web
 
 - [ ] PR 已退出草稿状态，改动符合验收标准，没有无关文件或敏感信息。
 - [ ] 最新提交对应的两个平台检查均成功。若失败，打开 **Checks → Details** 找到失败步骤，修复后推送并等待新结果。缺失、跳过或取消的检查需查明原因。
+- [ ] `Package verification` 成功。只有已识别为纯文档的 PR 可以跳过安装包任务。若汇总检查尚未设为必需，维护者仍须核对该项。
 - [ ] 审查意见已处理。若有新提交，复核新增差异和受影响的功能，等待新检查通过，再记录新的 SHA。若 `main` 的新改动影响本 PR，更新分支并重新验证。
 - [ ] 高风险改动有验证证据和恢复办法，未测项目已明确列出。
 
@@ -115,37 +116,40 @@ Squash 会生成新的 SHA。进入 **Actions → Check desktop platforms**，�
 
 ## 5. 按版本发布
 
-当前 [Package desktop apps](../.github/workflows/dist.yml) 仅支持手动触发。它在 macOS 上生成 DMG、Windows x64 ZIP 和 Setup.exe，校验后上传 Actions 构建产物，再在 Windows 上运行安装验证。**上传产物后仍须等待 `verify-installer` 成功。** 工作流不会创建标签或发布 Release。
+[Package desktop apps](../.github/workflows/dist.yml) 支持 PR 和手动触发。手动运行始终生成 DMG、Windows x64 ZIP 和 Setup.exe，校验后上传，再分别验证打包应用启动和覆盖升级。**成功上传文件后仍须等待 `Package verification` 成功。** 工作流不会创建标签或发布 Release。
 
 1. **选定提交。** 建议单开一个发版 PR，同时更新 `package.json` 和 `docs/releases/vX.Y.Z.md`。根据上次发版以来的 PR 和关键改动写明用户可见变化、升级步骤和已知限制。合并后确认版本号与计划使用的标签一致，记录已通过主分支检查的完整 SHA。
 2. **生成候选包。** 在 **Actions → Package desktop apps → Run workflow** 选择 `main`。核对运行 SHA 与选定提交一致。若不同，停止发版，重新选定并验证提交。
-3. **准备草稿。** 两个任务都成功后，下载该次运行的 `session-to-bot` 产物。为已验证的 SHA 创建版本标签，核对标签指向，再创建 Release 草稿。附上安装包、各自的 `.sha256`、更新说明和已知限制。
+3. **准备草稿。** 汇总成功后，下载该次主分支运行的 `session-to-bot` 产物。不要发布测试用的 `previous-setup` 或 PR 产物。为已验证的 SHA 创建版本标签，核对标签指向，再创建 Release 草稿。附上安装包、各自的 `.sha256`、更新说明和已知限制。
 4. **验收候选包。** 核对文件哈希、目标架构及签名状态。在对应系统验证安装、启动、托盘和管理页。升级要验证绑定和历史数据保留。把平台、SHA、Actions 运行链接、实测结果和未测项记入[验收记录](verification/)。
 5. **确认发布。** 维护者确认标签、安装包和验收记录一致后发布草稿。验收后不重新打包。若文件有变，重新校验并验收。发布后发现严重问题，标明受影响版本，修复后发新版本，不覆盖旧标签或安装包。
 
 ### Windows 覆盖升级
 
-当前 Actions 没有给 [Windows 安装验证脚本](../scripts/verification/windows-setup.ps1) 传入 `-PreviousSetup`。验证从旧版升级时，在干净的 Windows 测试账号或虚拟机中检出候选提交，把候选 Setup.exe、ZIP 和两份校验文件放入仓库根目录的 `release/`。旧版 Setup.exe 和同名 `.sha256` 放在另一目录。
+Actions 为 [Windows 安装验证脚本](../scripts/verification/windows-setup.ps1) 传入 `-PreviousSetup`。基准来自本仓库最新稳定 Release 的 `vX.Y.Z` 标签和配套 Setup.exe、`.sha256`。没有稳定 Release 时，从已验证的 [主分支提交 `37dca31`](https://github.com/baiyea/session-to-bot/actions/runs/47615592568) 在独立运行器构建基准包，只报告“两构建升级”。若正式版已发布但附件缺失或校验失败，停止验收。
+
+本机复验时，在干净的 Windows 测试账号或虚拟机中检出候选提交，把候选 Setup.exe、ZIP 和两份校验文件放入仓库根目录的 `release/`。旧版 Setup.exe 和同名 `.sha256` 放在另一目录。
 
 ```powershell
 $previousSetup = Read-Host '上一正式版 Setup.exe 的完整路径'
 pwsh -NoProfile -File ./scripts/verification/windows-setup.ps1 -PreviousSetup $previousSetup
 ```
 
-脚本要求两个不同的 Web 构建，检查旧资源清理、用户文件保留、卸载和原目录重装。它使用隔离数据，发现已有安装登记或快捷方式时会拒绝覆盖。真实绑定和历史数据保留需单独验证。首次发布没有旧版时，记录升级测试不适用。
+脚本要求两个不同的 Web 构建。先用旧包初始化隔离数据库，升级后启动新版后台前核对数据库哈希，再检查旧资源清理、用户文件保留、卸载和原目录重装。发现已有安装登记或快捷方式时会拒绝覆盖。真实绑定和历史数据保留需单独验证。
 
 ## 6. 分两个 PR 完善 GitHub Actions
 
 ### 实现状态
 
-以下的 PR 1、PR 2 是实施顺序。PR 1 对应 [Issue #1](https://github.com/baiyea/session-to-bot/issues/1) 和 [GitHub PR #2](https://github.com/baiyea/session-to-bot/pull/2)。表中“已实现”指此版本包含的配置或脚本。合并前的主分支 `0bea2d3` 只支持 PR 检查和手动运行。是否运行成功要看对应提交的日志，是否强制执行要看远端规则。
+以下的 PR 1、PR 2 是实施顺序。PR 1 对应 [Issue #1](https://github.com/baiyea/session-to-bot/issues/1) 和 [GitHub PR #2](https://github.com/baiyea/session-to-bot/pull/2)。PR 2 对应 [Issue #7](https://github.com/baiyea/session-to-bot/issues/7) 和 [GitHub PR #8](https://github.com/baiyea/session-to-bot/pull/8)。表中“已实现”指此版本包含的配置或脚本。PR #8 合入前，主分支仅支持手动打包。运行结果见相应提交的日志。
 
 | 能力           | 已实现                                                                                                        | 待办                                               |
 | -------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | 双平台常规检查 | [check.yml](../.github/workflows/check.yml) 支持 PR、主分支推送和手动运行，包含模块边界检查和 PR 过时运行取消 | 每次合并后核对主分支运行                           |
 | 主分支保护     | 已启用经典分支保护，两个平台均为必需检查                                                                      | 规则变更后重验单平台失败场景                       |
-| macOS 安装包   | 手动打包校验 DMG 完整性。[package.py](../scripts/verification/package.py) 有 `.app` 验证分支                  | PR 2 从候选 DMG 取出应用，实际启动并测试           |
-| Windows 安装包 | [dist.yml](../.github/workflows/dist.yml) 已验证 ZIP 并运行安装脚本，脚本支持旧包参数                         | PR 2 对接可信旧构建，自动验证覆盖升级              |
+| macOS 安装包   | [package.py](../scripts/verification/package.py) 验证候选 DMG 内应用的签名完整性、托盘、CLI、后台和管理页     | Apple 公证和真实桌面共享另验                       |
+| Windows 安装包 | [dist.yml](../.github/workflows/dist.yml) 验证 ZIP 和从可信旧包覆盖升级                                       | 使用生产数据的迁移与恢复另验                       |
+| 安装包汇总     | `Package verification` 报告全量验证或纯文档跳过                                                               | 合入后评估设为必需                                 |
 | 版本发布       | 可手动生成安装包和 SHA-256                                                                                    | 发版 PR 可立即采用。标签触发和自动创建草稿另行配置 |
 
 2026-12-06 核对的 `main` 规则要求通过 PR 合并，必需审批数为 0。两项必需检查 `check (windows-latest)` 和 `check (macos-15)` 均限定来源为 GitHub Actions。规则对管理员生效，禁止强推和删除，未强制 PR 分支与最新 `main` 同步。单平台失败及恢复结果见[验证 PR #3](https://github.com/baiyea/session-to-bot/pull/3)。调整矩阵或任务名称时，同步更新仓库中的必需检查。
@@ -157,9 +161,9 @@ pwsh -NoProfile -File ./scripts/verification/windows-setup.ps1 -PreviousSetup $p
 ```mermaid
 flowchart TD
     A["创建或更新 PR"] --> B["PR 1 · 双平台常规检查"]
-    A --> C{"PR 2 · 改动影响安装包？"}
-    C -->|是| D["打包并验证 macOS 启动和 Windows 升级"]
-    C -->|否| E["记录无需打包的原因"]
+    A --> C{"PR 2 · 全部为已知文档？"}
+    C -->|否| D["打包并验证 macOS 启动和 Windows 升级"]
+    C -->|是| E["记录无需打包的原因"]
     D --> F["汇总安装包检查结果"]
     E --> F
     B --> G{"必需检查和人工审查通过？"}
@@ -190,7 +194,15 @@ flowchart TD
 
 ### PR 2 · 高风险 PR 自动验证桌面安装包
 
-**实施步骤**
+**触发范围与配置**
+
+[范围判断和汇总脚本](../scripts/verification/package-check.mjs)只将根目录的 `README.md`、`AGENTS.md`、PR 模板和 `docs/` 下的 Markdown 视为文档。测试样例目录和管理页原型 `docs/design/workspace.html` 仍需打包。删除按原路径判断，重命名同时检查旧路径和新路径。手动运行、空差异和未知路径均执行全量验证。
+
+运行摘要保留候选 SHA、实际检出 SHA 和安装包散列。PR 产物保留 3 天，手动试包沿用仓库默认期限，基准安装包保留 1 天。产物过期后应重新运行完整工作流。
+
+合入后，先确认所有开放 PR 都能报告 `Package verification`，必要时更新分支并重跑。维护者再将这一个汇总任务设为必需，限定来源为 GitHub Actions，保留现有两项常规检查。不要把纯文档 PR 会跳过的单个平台任务单独列为必需。
+
+**维护清单**
 
 1. 扩展 `dist.yml`，保留手动全量运行。PR 先比较目标分支与当前改动，覆盖新增、删除和重命名。首版对 `src/**`、`scripts/**`、`.github/workflows/**`、依赖清单与锁文件、Node.js 版本及构建配置运行双平台打包。纯文档改动可跳过，测试读取的原型或样例除外。无法判断范围时执行全量验证。
 2. 增加始终报告结果的汇总任务，例如 `Package verification`。仅在明确无需打包时允许跳过平台任务。需要打包时，构建、macOS 和 Windows 验证必须全部成功。检测失败、任务缺失或意外跳过均不得报成功。验证稳定后，维护者将汇总任务设为必需。避免对整个必需工作流配置 [路径过滤][paths]，否则无关 PR 可能一直等待检查。

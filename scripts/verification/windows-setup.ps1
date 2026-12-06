@@ -80,8 +80,9 @@ try {
         if ($registration.InstallLocation -ne $app -or $registration.DisplayVersion -ne $version -or
             $registration.UninstallString -ne ('"{0}\Uninstall.exe"' -f $app)) { throw 'Invalid registration' }
         foreach ($link in $links) {
-            $target = (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath
-            if ($target -ne "$app\SessionToBot.exe") { throw "Wrong target in $link" }
+            $folder = (New-Object -ComObject Shell.Application).NameSpace((Split-Path $link))
+            $target = $folder.ParseName((Split-Path $link -Leaf)).ExtendedProperty('System.Link.TargetParsingPath')
+            if ($target -ne "$app\SessionToBot.exe") { throw "Wrong target in $link. Got '$target', expected '$app\SessionToBot.exe'" }
         }
         if ((& "$app\session-to-bot.cmd" --version) -ne $version -or $LASTEXITCODE) { throw 'Installed CLI failed' }
     }
