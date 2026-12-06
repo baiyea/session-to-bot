@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { homedir, platform, tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { joinNative, nativePath } from '../../lib/path.ts';
 import { createInterface } from 'node:readline';
@@ -22,8 +22,9 @@ export type RobotInput = {
   appSecret: string;
 };
 
-// Next.js folds process.platform at build time. Windows packages also ship a Mac-built server.
-const hostPlatform = platform();
+// Turbopack folds process.platform and os.platform() on the Mac building both packages.
+// Read the host value dynamically so the Windows named pipe survives optimization.
+const hostPlatform = Reflect.get(process, 'platform');
 
 export function controlPaths(
   directory = process.env.SESSION_TO_BOT_HOME ??
