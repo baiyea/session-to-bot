@@ -22,7 +22,8 @@ stb channel message list --robot R1
 src/
   cli/                 main.ts 注册 Commander 命令；channel/、agents/ 翻译参数和结果
   tray/                菜单、桌面错误提示、调用系统浏览器
-  web/                 app/ 页面与 HTTP；admin-session.ts 登录；server/ 管理 Next.js 子进程
+  web/client/          React 页面、图标、样式与 Vite 浏览器入口
+  web/server/          Hono 本机 HTTP 服务、登录会话、IPC 转发与子进程生命周期
   core/
     commands.ts        各入口共用的管理命令与响应
     models.ts          消息、绑定、会话、历史游标
@@ -83,21 +84,41 @@ flowchart LR
 
 若需求引入全新的产品能力，例如现有文本消息模型之外的文件传输，需要先决定相应的通用契约、持久化和展示语义，不能承诺只改适配器。实现同一能力的另一家平台继续走目录内扩展。
 
+### 管理页采用 React + Vite + Hono
+
+管理界面是本机单页应用，数据来自管理命令。React 负责交互，Vite 在构建期生成 HTML、JS、CSS 和图标，Hono 在运行时通过 `@hono/node-server` 提供同源静态资源和三个 HTTP 接口。后台通过管理页生命周期端口按需启动、复用、关闭子进程。Web 框架依赖限于 `src/web/`。
+
+| 入口 | 归属与行为 |
+|---|---|
+| `GET /` 和页面资源 | `web/client/` 产出静态文件，`web/server/main.ts` 只从构建好的前端目录提供文件。未知 API 返回 HTTP 错误。 |
+| `GET /api/ready` | `web/server/ready.ts` 校验 Host 和启动器发来的随机挑战。启动器验证响应签名后才发登录口令。 |
+| `POST /api/bootstrap` | `web/server/bootstrap.ts` 与同目录会话模块校验来源、有效期和单次使用，设置 HttpOnly、SameSite=Strict、Path=/api 的 Cookie，返回 CSRF 令牌。 |
+| `POST /api/control` | `web/server/control.ts` 校验 Host、Origin、会话、CSRF、请求格式与命令白名单，通过现有 IPC 客户端转发并返回结构化结果。 |
+
+Hono 仅监听 `127.0.0.1`，为页面和接口保留 `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`，登录和控制响应使用 `Cache-Control: no-store`。React 客户端通过同源相对路径发请求，渠道和 Agent 的公开信息仍来自 `capabilities`。
+
+开发及打包都验证同一套 Hono 路由。目标产物为 `dist/web/client/`（Vite 静态资源）和 `dist/web/server/main.js`（可独立启动、含所需运行依赖的 Node 服务入口）。安装版从自身所在路径定位这两项产物。替换 Next.js 后实际节省的空间和启动时间以安装包测量为准。
+
 ### 托盘打开管理页
 
 ```mermaid
 sequenceDiagram
   participant T as tray
-  participant B as core/backend 与 ipc
-  participant W as web/server
-  participant H as web/app 与 admin-session
+  participant B as core/backend 与 IPC
+  participant L as web/server 启动器
+  participant H as Hono 本机子进程
+  participant R as 浏览器与 React 页面
   T->>B: 确保后台在线，提交 openWeb
-  B->>W: open()
-  W->>H: 首次启动或恢复时探测 /api/ready
-  W-->>B: 本机 URL 和新的一次性口令
+  B->>L: open()
+  L->>H: 按需启动，首次就绪时核验 GET /api/ready 签名
+  L-->>B: 本机 URL，片段携带新的一次性口令
   B-->>T: 返回 URL
-  T->>H: 校验本机地址，打开默认浏览器
-  H->>H: 清除 URL 片段，POST /api/bootstrap 换取 Cookie 和 CSRF
+  T->>R: 校验本机地址，打开默认浏览器
+  R->>H: GET / 并加载静态资源
+  R->>R: 读取口令并清除 URL 片段
+  R->>H: POST /api/bootstrap 换取 Cookie 和 CSRF
+  R->>H: POST /api/control 查询状态
+  H->>B: 通过 IPC 转发 status 并返回结果
 ```
 
 ### CLI 与 Web 绑定机器人
@@ -105,7 +126,7 @@ sequenceDiagram
 ```mermaid
 flowchart TD
   C["cli/channel · 解析 bind 参数"] --> Q["core/commands · bind"]
-  W["web/app · 确认机器人、会话和项目目录"] --> H["web/app/api/control · 鉴权、CSRF、解析请求"]
+  W["web/client · 确认机器人、会话和项目目录"] --> H["web/server/control · Hono 鉴权、CSRF、解析请求"]
   H --> Q
   Q --> I["core/backend/ipc · 提交同一结构化命令"]
   I --> B["core/backend · 串行校验机器人、通道、原会话及待处理授权"]
