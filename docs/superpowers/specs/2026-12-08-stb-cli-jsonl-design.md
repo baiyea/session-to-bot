@@ -2,7 +2,7 @@
 
 2026-12-08 · 待评审 · 基线 `c579f7a`。[配套实施计划](../plans/2026-12-08-stb-cli-jsonl.md)
 
-## 使用者看到的变化
+## 首版使用方式
 
 `stb` 是正式 CLI，沿用 Commander.js。第一段 `channel` 管消息平台、机器人、接入和绑定，`agents` 管 AI Agent 及其原会话。托盘、管理 HTTP 和终端把输入翻译为同一种结构化命令，常驻后台执行一次。示例：
 
@@ -31,10 +31,18 @@ src/
     backend/           启动、装配、绑定和接入管理；ipc/ 本机控制；storage/ JSON 与 JSONL
   channels/            dingtalk/、feishu/、weixin/ 实现平台收件、回包与确认
   agents/              codex/、claude/ 实现原会话查询、执行及可证明的恢复
-  lib/                 路径、分段等通用工具；version.ts 继续位于 src 根目录
+  version.ts           构建版本，供入口显示
 ```
 
-`core` 顶层契约只含类型。通用消息代码只依赖契约和通用工具。后台启动入口显式装配平台与文件存储；CLI、托盘、Web 的进程入口装配本机控制客户端。入口的业务代码面向控制契约。文件归属与进程归属可以不同：Web 子进程控制器由 `web/server/` 实现，由后台持有其生命周期。
+跨模块共用的是消息、命令与端口契约。进程入口装配具体实现，业务模块按接口协作。Web 服务控制器放在 `web/server/`，后台持有其生命周期。
+
+**工具归调用它的模块。** 两个模块今天恰好用同一种算法，可以各留一份小实现和测试。源码不设顶层 `lib/`，也不把这些函数集中搬进 `core/utils` 或 `shared/`。
+
+| 目前集中的内容 | 首版归属 |
+|---|---|
+| 路径与文件读写（path、path-rules、fs） | Codex、Claude 各自处理原会话路径；钉钉处理名称查询所需的本地文件；IPC、配置存储和 Web 服务各自负责本机路径。优先直接用 Node 标准库。确实需要区分本机与 POSIX 路径的模块，保留私有类型和边界测试。 |
+| 回复文本分段（fragments） | 飞书和微信各自实现本平台字节限制。微信在发送前需要固定分段：由适配器按端口返回实际段文本，后台原样持久化并恢复这些段。分段函数不会成为存储层依赖。 |
+| 会话键、业务错误和保留期（identity） | 跨模块传结构化会话键和明确的结果码（如 `binding_conflict`、`expired`）；Map 的字符串键仅在使用它的模块内生成。90 天消息历史由存储执行，Web 读过滤后的结果；微信按自身收件协议校验消息年龄。 |
 
 ```mermaid
 flowchart LR
@@ -79,7 +87,7 @@ flowchart TD
   B -->|"校验失败"| O
 ```
 
-相同绑定重复提交返回原 ID；机器人或会话已绑定其他对象时返回冲突。提交了 `expectedCwd` 就复核目录；提交了解绑的 `bindingId` 就复核绑定代次。Web 继续要求解绑带 ID。CLI 保留按机器人解绑的旧行为，提供显式 ID 供脚本防止误解绑。
+相同绑定重复提交返回原 ID；机器人或会话已绑定其他对象时返回冲突。提交了 `expectedCwd` 就复核目录；提交了解绑的 `bindingId` 就复核绑定代次。Web 继续要求解绑带 ID。CLI 可按机器人解绑，脚本可显式提供绑定 ID 防止误解绑。
 
 ## 管理命令表
 
@@ -96,9 +104,8 @@ flowchart TD
 | `channel bind / unbind / binding list` | bind、unbind、listBindings | 迁入现有 bind、unbind，补列表；HTTP 已有 |
 | `agents session list / show` | listWorkspaceSessions、getSessionWorkspace | 补按 Agent/会话直接查询；HTTP 已有 |
 | `channel message list --robot …` | 按机器人读取消息历史的新请求；已有 listRobotMessages 接收会话键 | 后台在同一次读取中核验 robotId、bindingId 并分页；保留已有 HTTP 按会话查询 |
-| 旧 `execution-mode --robot …` | listBindings、getSessionWorkspace | 建议保留为兼容命令；旧顶层 bind、unbind 及旧启动脚本作为兼容别名 |
 
-`quiesce` 属于升级维护；`listChats`、默认 Agent 的 `listSessions` 保留原内部语义。浏览器登录和就绪探测仍用专有 HTTP 路由。终端可查询注册渠道与 Agent 的公开能力；机器人列表、状态、错误和命令输出只返回公开字段。
+首次启动时，后台在空数据根创建配置，第一条渠道事件到达时创建对应聊天日志。浏览器登录和就绪探测仍用专有 HTTP 路由。终端可查询注册渠道与 Agent 的公开能力；机器人列表、状态、错误和命令输出只返回公开字段。
 
 ## 落盘格式
 
@@ -106,7 +113,6 @@ flowchart TD
 ~/.session-to-bot/
   .session-to-bot.config.json
   channel/<平台>/<机器人键>/chats/<聊天键>.jsonl
-  channel/<平台>/<机器人键>/legacy.jsonl        仅转换旧库时，保存无法还原聊天 ID 的历史和去重键
 ```
 
 `SESSION_TO_BOT_HOME` 继续支持隔离运行。机器人键与聊天键建议分别用原 ID 的 UTF-8 SHA-256 小写十六进制，以统一处理大小写、斜杠、Windows 保留名和超长 ID。记录保留原 ID；平台目录来自已验证的注册标识。运行时可创建锁、鉴权及原子替换用的临时文件。产品运行路径使用 JSON/JSONL，无 SQLite、AES 凭据文件或 Agent 历史副本。
@@ -123,8 +129,6 @@ flowchart TD
 }
 ```
 
-对于旧库中无法定位原聊天的历史，legacy.jsonl 保存原绑定、历史 ID、聊天显示名、方向、时间、发送状态及可证明的投递关联，标明聊天身份未知。查询可按已证实的绑定合并这些记录；按聊天过滤时单列未归属记录。历史或去重键不触发外发，缺少身份的在途任务须冻结。
-
 配置保存身份与账户唯一性、绑定、已持久化的扫码预留及回执、每机器人游标和按绑定隔离的限时回复上下文。仅存内存的一次性 PIN 和临时登录口令继续按生命周期失效。既有 Agent 发现机制和微信启用开关沿用当前行为。配置的明文字段可供当前用户读取；公开响应、日志、验收报告使用脱敏视图。配置临时文件与主文件使用同样的用户访问范围。
 
 下面六行展示一条普通渠道投递。示例使用虚构且缩短的长回复与分段，末行之后进程退出，只能确认第一段已提交。`seq` 是数据根内单调的事件序号，`deliveryId` 在接收时分配，此后保持稳定。时间为 Unix 毫秒，分段从 0 开始。
@@ -138,7 +142,7 @@ flowchart TD
 {"v":1,"seq":6,"at":1800000000420,"kind":"submitted","deliveryId":1,"part":0,"text":"第一段。"}
 ```
 
-普通渠道在整次发送前持久化 replyStarted，平台确认回调记录真实分段。微信在结果保存时确定分段，每段发送前另写 sendStarted。示例表达持久化边界，普通渠道的历史只展示入站和已提交段，微信继续展示待发及未知状态。为保留现有分页 API，历史条目有稳定的数值 ID，按 `(occurredAt,id)` 排序；已迁移条目保留旧 ID。历史查询增加 `listRobotHistory({robotId, expectedBindingId?, before?})`。后台在同一个快照中选定绑定、校验绑定并查询，返回 bindingId。后续页必须携带第一页的 bindingId，换绑返回 binding_changed；旧 Web 的按会话查询兼容原请求，也允许携带 expectedBindingId，Web 翻页采用该字段。
+普通渠道在整次发送前持久化 replyStarted，平台确认回调记录真实分段。微信在结果保存时确定分段，每段发送前另写 sendStarted。示例表达持久化边界，普通渠道的历史只展示入站和已提交段，微信继续展示待发及未知状态。历史条目使用稳定的数值 ID，按 `(occurredAt,id)` 排序。历史查询增加 `listRobotHistory({robotId, expectedBindingId?, before?})`。后台在同一个快照中选定绑定、校验绑定并查询，返回 bindingId。后续页必须携带第一页的 bindingId，换绑返回 binding_changed；Web 按会话翻页时同样提交 expectedBindingId。
 
 ## 持久化与故障恢复
 
@@ -148,15 +152,11 @@ flowchart TD
 - **外部发送。** 钉钉和飞书用整次 replyStarted 防止重发，成功回调才写 submitted，中断后结束该次回复并标 uncertain。微信使用逐段 sendStarted 防止重发，微信仅在同绑定本人新消息重新激活窗口后补确定未尝试的后续段，未知段不重发。发送前仍复核绑定、连接和回复目标。
 - **清理与查询。** 继续保留 90 天可见消息，压缩按聊天写临时文件并原子替换；未决任务和维持去重所需的最小标记单独保留。跨聊天重建时维持去重键、稳定历史游标及序号高水位；高水位可写入配置并预留号码段，允许空号。配置变更与日志追加共用写入顺序，已记录的任务始终使用其绑定快照。
 
-## 升级和选择依据
+## 首版验收
 
-旧版 Windows 默认根为 `%LOCALAPPDATA%/SessionToBot`，macOS 已使用目标根；旧 DB 为 `bridge.sqlite`，解密旧凭据需匹配的 `credentials.key`。建议在切换前使用独立离线转换工具读取停机快照并在目标根写入主配置作为最后的启用标记；SQLite 读取和旧凭据解密只存在于转换工具，工具与旧格式样本排除在新产品包以外。转换产物先写暂存区，校验通过再启用；旧库与密钥备份作为回滚依据。详细映射和切换条件见[实施计划](../plans/2026-12-08-stb-cli-jsonl.md)。
+1. 在空的隔离目录分别从托盘和 CLI 启动，确认只有一个写者，默认配置可读；打开管理页并读取状态。
+2. 创建机器人、选择 Agent 原会话并绑定。CLI 和 Web 获取相同的绑定 ID 与冲突结果；公开响应中仅包含公开字段。
+3. 用一条入站消息及两段回复核对渠道 JSONL。终止并重新启动同一版本，验证去重、已保存结果和发送回执仍然有效。
+4. 构建产物、测试及运行配置中消除对全局工具目录的引用。更改飞书的分段策略，只需运行和修改飞书实现及其测试；微信的策略与已记录分段保持独立。
 
-| 已讨论的方案 | 取舍与选择 |
-|---|---|
-| HTTP 调 CLI 子进程；各入口调用结构化命令 | 选后者。命令语义一致，各入口保留自身的认证与表现，常驻后台复用同一份校验 |
-| 顶层分 application、bootstrap、infrastructure；通用逻辑集中到 core | 选后者。目录直接表达接收、执行、回包，具体平台行为留在 agents 和 channels |
-| SQLite 与加密凭据；明文 JSON 配置和分渠道 JSONL | 用户选文件方案。相应承担锁、刷盘、去重、恢复、索引与升级校验 |
-| 本地再建 agent 会话 JSONL；读取原生会话 | 选原生会话。渠道日志仅保存桥接执行与投递所需的关联、结果及状态 |
-
-兼容别名、路径键编码、事件字段和离线转换工具是本设计给出的实现选择。发布验收需要验证 Windows/macOS 安装版、旧数据转换和隔离运行；真实平台收发按仓库既有授权边界单独记录。
+路径键编码和事件字段属于本设计的实现选择。验收分别记录 Windows/macOS 安装版与实际运行的平台。详见[实施计划](../plans/2026-12-08-stb-cli-jsonl.md)。
