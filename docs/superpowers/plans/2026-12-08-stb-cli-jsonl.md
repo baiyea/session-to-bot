@@ -14,6 +14,8 @@
 - [ ] 拆分 `src/lib/identity.ts`。调度器、注册表和仓储按需各自实现本地查找键；接口传 `SessionKey`。将跨模块的 `RegistrationExpired`、`BindingConflictError` 判断改成端口声明的稳定结果码。存储负责历史保留期，微信负责入站时间，Web 从后台分页结果决定展示。逐个核对生产实现与测试中的 `instanceof`、常量和导入引用。
 - [ ] 清除 `src/lib/` 及其导入。更新 `eslint.config.mjs`、`tsconfig.paths.json`、`scripts/verification/dependencies.mjs`、渠道指南及路径测试。边界检查覆盖跨模块私有路径、重导出与动态导入，允许装配入口导入适配器；用一个违规样例和两份合法的同名私有函数验证规则。执行 `pnpm run check:boundaries`、`pnpm run lint`、`pnpm run typecheck`。
 
+- [ ] 增加通用模块发现构建步骤，以 `src/channels/*/module.ts`、`src/agents/*/module.ts` 为唯一发现入口；生成输出内的静态清单、校验同类 ID 唯一，按需加载。把现有三渠道和两个 Agent 的工厂、启用条件、依赖和可选打包步骤移入各自目录；替换 `src/bootstrap/{registry,daemon}.ts` 中的具名装配以及根构建脚本逐个点名 SDK 的做法。核验模块私有资源和许可证进入 Windows/macOS 产物。
+
 ## 2. 从空目录创建主配置
 
 - [ ] 实现 `core/backend/storage/home.ts` 和 `config.ts`。Windows/macOS 默认根均为 `~/.session-to-bot/`，`SESSION_TO_BOT_HOME` 可覆盖。数据根不存在时创建目录，取得独占写权后初始化 `.session-to-bot.config.json`。默认机器人、绑定、接入预留为空；已有的有效配置在正常重启时重新读取。
@@ -41,10 +43,14 @@
 - [ ] `web/server/` 启停 Next.js、探测就绪并签发登录口令；`tray/` 接收菜单动作并打开系统浏览器，后台持有管理页生命周期。Node 构建纳入 Web 服务控制器，Next standalone 纳入页面与路由。在干净输出目录测试“托盘 → 管理页 → 登录 → 读取状态”。
 - [ ] 更新 `package.json` 的 bin、Windows `stb.cmd`、macOS `bin/stb`、README 和开发指南。用独立 CLI 进程确认命令发现方式与退出状态；覆盖 `channel robot`、`channel provision`、`channel message list` 及 `agents session show` 各分支。运行 `pnpm exec vitest run src/cli src/tray src/web/app/api`。
 
+- [ ] CLI 从 capabilities 读取可用 ID；Web 从同一响应生成选项、配置字段和操作。消除固定 Agent choices、硬编码平台分组，以及 IPC 解码、存储和调度中以厂商名选择行为的分支。用未知名称但能力已知的模块验证默认图标、字段、错误与回包。
+
 ## 6. 全新安装验收
 
 - [ ] 将 `scripts/verification/`、包检查及 CI 的输入改为新建隔离根或本版生成的合成文件。同步清理指向已删除脚本、全局工具文件和 SQLite 夹具的配置。检查产物依赖及入口名称，正式安装包只携带本版运行所需文件。
 - [ ] 干净检出依次执行 `pnpm install --frozen-lockfile`、`pnpm run check:boundaries`、`pnpm run lint`、`pnpm test`、`pnpm run typecheck`、`pnpm run build:node`、`pnpm run build:web`。检查 `src/lib` 目录不存在，应用导入和构建产物无全局工具或 SQLite 依赖。
 - [ ] Windows x64 执行 `pnpm run dist:win:setup`，macOS 执行 `pnpm run dist:mac`。各自全新安装并运行 `stb --version`、`stb agents session list --agent codex`。记录实际后台 PID、程序路径和数据根。用模拟机器人验收绑定、收发分段与同一版本重启；安装版结果和真实平台结果分别记录。
 
-**完成条件**　从空目录可启动、绑定、处理消息并查看历史；同一版本中断重启可恢复且不重复执行或发送；模块可独立修改自己的工具。设计、命令帮助和实际安装产物一致。
+- [ ] 在临时源码副本做两次独立的目录扩展验收。第一次只添加 `src/channels/demo/module.ts` 及其同目录测试和资源，用原有 Agent 完成收件回包；第二次只添加 `src/agents/demo/module.ts` 和同目录文件，用原有渠道完成列表、绑定与执行。每次均重新构建，核对 CLI 能力列表、Web 表单或会话选择、离线产物发现及投递次数。比较源文件清单与内容，断言模块目录以外零手改；另测重复 ID 构建失败、未启用模块 SDK 不初始化。钉钉 ACK、飞书群 @ 与原消息回复、微信窗口和未知段各有独立回归。
+
+**完成条件**　从空目录可启动、绑定、处理消息并查看历史；同一版本中断重启可恢复且不重复执行或发送。符合现有契约的新渠道或 Agent 仅需提交其目录中的文件。设计、命令帮助和实际安装产物一致。
