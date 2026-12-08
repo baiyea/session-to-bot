@@ -32,8 +32,9 @@ src/
     backend/           启动、装配、绑定和接入管理；ipc/ 本机控制；storage/ JSON 与 JSONL
   channels/            dingtalk/、feishu/、weixin/ 实现平台收件、回包与确认
   agents/              codex/、claude/ 实现原会话查询、执行及可证明的恢复
-  version.ts           构建版本，供入口显示
 ```
+
+应用版本号统一从仓库根目录的 `package.json` 的 `version` 字段读取。
 
 跨模块共用的是消息、命令与端口契约。进程入口装配具体实现，业务模块按接口协作。Web 服务控制器放在 `web/server/`，后台持有其生命周期。
 
