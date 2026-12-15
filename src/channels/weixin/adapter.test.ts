@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { RegistrationExpired } from '../../lib/identity.js';
+import { RegistrationExpired } from '../protocol.js';
 import { weixinPort } from './adapter.js';
 
 const baseUrl = 'https://ilinkai.weixin.qq.com';

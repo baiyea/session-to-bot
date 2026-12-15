@@ -1,5 +1,6 @@
-import type { MessageSent, ReplyTarget } from '../../core/models.js';
-import { fragments } from '../../lib/fragments.js';
+import type { MessageSent } from '../protocol.js';
+import type { ReplyTarget } from '../../core/models.js';
+import { fragments } from './fragments.js';
 import type { WSClient } from './sdk.js';
 import { messageId, openId } from './event.js';
 

@@ -1,12 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { ChannelPort, Payload } from '../../core/ports.js';
+import type { ChannelPort, Payload } from '../protocol.js';
 import type { InboundMessage } from '../../core/models.js';
-import { ROBOT_MESSAGE_RETENTION_MS } from '../../lib/identity.js';
+const MAX_EVENT_AGE_MS = 90 * 86400000;
 import { AuthExpired, NotSent, nonempty, request, validate } from './http.js';
 import { provisioner } from './provisioning.js';
 
-type Cursors = { read(robotId: string): string; write(robotId: string, cursor: string): void };
+type Cursors = {
+  read(robotId: string): string;
+  write(robotId: string, cursor: string): void | Promise<void>;
+};
 type Secret = ReturnType<typeof validate>;
 
 function validMessageId(id: unknown): id is string {
@@ -48,7 +51,7 @@ function inbound(
     typeof receivedAt !== 'number' ||
     !Number.isSafeInteger(receivedAt) ||
     receivedAt > now + 5000 ||
-    now - receivedAt >= ROBOT_MESSAGE_RETENTION_MS ||
+    now - receivedAt >= MAX_EVENT_AGE_MS ||
     !Array.isArray(item_list) ||
     item_list.length !== 1 ||
     item_list[0]?.type !== 1
@@ -137,7 +140,7 @@ export function weixinPort(cursors: Cursors): ChannelPort {
             }
             if (signal.aborted) return;
             const next = result.get_updates_buf;
-            if (nonempty(next) && next !== cursor) cursors.write(robotId, next);
+            if (nonempty(next) && next !== cursor) await cursors.write(robotId, next);
             const timeout = result.longpolling_timeout_ms;
             if (typeof timeout === 'number' && Number.isSafeInteger(timeout) && timeout > 0)
               timeoutMs = Math.min(timeout, 60000) + 5000;

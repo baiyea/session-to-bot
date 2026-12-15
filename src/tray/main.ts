@@ -1,13 +1,13 @@
 import { fileURLToPath } from 'node:url';
 import { Tray } from '@trayjs/trayjs';
 import { openAdminBrowser, showStartError } from './browser.js';
-import { requestControl } from '../infrastructure/ipc/control-client.js';
-import { ensureDaemon } from '../infrastructure/ipc/daemon-client.js';
-import type { BridgeState, BridgeStatus } from '../core/models.js';
+import { requestControl } from '../core/backend/ipc/client.js';
+
+import type { BridgeState } from '../core/models.js';
 import { trayMenu } from './menu.js';
 
 let quitting = false;
-let starting: ReturnType<typeof ensureDaemon> | undefined;
+const pending = new Set<Promise<unknown>>();
 const windows = process.platform === 'win32';
 let menuState: BridgeState | undefined;
 let startError: string | undefined;
@@ -15,7 +15,9 @@ let startError: string | undefined;
 async function readState(): Promise<BridgeState> {
   const result = await requestControl({ command: 'status' });
   return result.ok
-    ? (result.data as BridgeStatus).state
+    ? (result.data as { running: boolean }).running
+      ? 'running'
+      : 'stopped'
     : result.code === 'unavailable'
       ? 'stopped'
       : 'error';
@@ -56,21 +58,16 @@ async function click(id: string) {
   if (quitting) return;
   if (id === 'quit') {
     quitting = true;
-    await starting?.catch(() => {});
-    await requestControl({ command: 'shutdown' });
+    await Promise.allSettled(pending);
+    await requestControl({ command: 'daemon.shutdown' });
     tray.quit();
     return;
   }
   if (id !== 'web' && id !== 'start' && id !== 'stop') return;
   startError = undefined;
-  if (id !== 'stop') {
-    const started = await (starting ??= ensureDaemon().finally(() => {
-      starting = undefined;
-    }));
-    if (quitting) return;
-    if (!started.ok) return reportFailure(id, started.message, started.code);
-  }
-  const response = await requestControl({ command: id === 'web' ? 'openWeb' : id });
+  const action = requestControl({ command: id === 'web' ? 'web.open' : id });
+  pending.add(action);
+  const response = await action.finally(() => pending.delete(action));
   if (quitting) return;
   if (!response.ok) return reportFailure(id, response.message, response.code);
   if (id === 'web') {

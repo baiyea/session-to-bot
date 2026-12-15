@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 import type { SessionRef } from '../../core/models.js';
-import { joinNative, nativePath } from '../../lib/path.js';
+import { joinNative, nativePath } from './path.js';
 
 const exec = promisify(execFile);
 export type DesktopWriter = { executable: string; identity: string } | 'not_loaded' | 'unsupported';

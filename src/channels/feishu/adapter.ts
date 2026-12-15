@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ChannelPort, Payload, ProvisioningProvider } from '../../core/ports.js';
+import type { ChannelPort, Payload, ProvisioningProvider } from '../protocol.js';
 import type { WSClient } from './sdk.js';
 import { parseText } from './event.js';
 import { feishuHttp } from './http.js';

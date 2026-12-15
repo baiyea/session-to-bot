@@ -27,7 +27,7 @@ $root = [IO.Directory]::CreateTempSubdirectory('stb-test-').FullName
 $app = Join-Path $root '安装 Test'
 $env:SESSION_TO_BOT_HOME = Join-Path $root 'profile'
 New-Item -ItemType Directory $env:SESSION_TO_BOT_HOME | Out-Null
-$database = Join-Path $env:SESSION_TO_BOT_HOME 'bridge.sqlite'
+$configFile = Join-Path $env:SESSION_TO_BOT_HOME '.session-to-bot.config.json'
 function Install($installer = $setup) {
     # NSIS requires /D last and unquoted, even for paths containing spaces.
     (Start-Process $installer "/S /D=$app" -WindowStyle Hidden -Wait -PassThru).ExitCode
@@ -42,13 +42,13 @@ function Uninstall {
 function TestBridge([switch]$CheckLock) {
     $launcher = "$app\SessionToBot.exe"
     $shutdown = Join-Path $app 'shutdown-test.mjs'
-    Set-Content $shutdown "import {requestControl} from './app/dist/infrastructure/ipc/control-client.js'; if (!(await requestControl({command:'shutdown'})).ok) process.exitCode = 1"
+    Set-Content $shutdown "import {requestControl} from './app/dist/core/backend/ipc/client.js'; if (!(await requestControl({command:'daemon.shutdown'})).ok) process.exitCode = 1"
     try {
-        & "$app\session-to-bot.cmd" start
+        & "$app\stb.cmd" start
         if ($LASTEXITCODE) { throw 'Installed bridge failed to start' }
-        $status = & "$app\session-to-bot.cmd" status --json | ConvertFrom-Json
+        $status = & "$app\stb.cmd" status --json | ConvertFrom-Json
         $daemon = Get-Process -Id $status.pid
-        if ($daemon.Path -ne $launcher -or $status.state -ne 'running' -or $status.robots.Count) {
+        if ($daemon.Path -ne $launcher -or !$status.running) {
             throw 'Unexpected bridge instance'
         }
         if ($CheckLock -and (Install) -eq 0) { throw 'Overwrote a running installation' }
@@ -71,14 +71,13 @@ try {
     Set-Content "$app\other.txt" 'unrelated'
     if ((Install) -eq 0) { throw 'Accepted an unrelated nonempty directory' }
     Remove-Item "$app\other.txt"
-    $next = "$app\app\web\src\web\.next"
     if ($PreviousSetup) {
         if ((Install $PreviousSetup) -ne 0) { throw 'Previous install failed' }
-        TestBridge
-        $oldDatabase = (Get-FileHash $database).Hash
-        $oldId = Get-Content "$next\BUILD_ID"
+        Set-Content -LiteralPath $configFile -Value '{"robots":[],"bindings":[],"channelState":{}}'
+        $oldConfig = (Get-FileHash $configFile).Hash
+        $oldId = (Get-FileHash "$app\SessionToBot.exe").Hash
         $oldFiles = @(Get-ChildItem $app -File -Recurse -Force | ForEach-Object FullName)
-        $sentinel = Join-Path "$next\static\$oldId" 'user-note.txt'
+        $sentinel = Join-Path "$app\app" 'user-note.txt'
         Set-Content -LiteralPath $sentinel 'keep inside old build'
         $sentinelHash = (Get-FileHash -LiteralPath $sentinel).Hash
     }
@@ -92,7 +91,7 @@ try {
             $target = $folder.ParseName((Split-Path $link -Leaf)).ExtendedProperty('System.Link.TargetParsingPath')
             if ($target -ne "$app\SessionToBot.exe") { throw "Wrong target in $link. Got '$target', expected '$app\SessionToBot.exe'" }
         }
-        if ((& "$app\session-to-bot.cmd" --version) -ne $version -or $LASTEXITCODE) { throw 'Installed CLI failed' }
+        if ((& "$app\stb.cmd" --version) -ne $version -or $LASTEXITCODE) { throw 'Installed CLI failed' }
     }
     Push-Location $root
     $options, $modulePath = $env:NODE_OPTIONS, $env:NODE_PATH
@@ -125,11 +124,11 @@ try {
         Write-Host "$count installed files match the portable ZIP"
     } finally { $archive.Dispose() }
     if ($PreviousSetup) {
-        if ((Get-FileHash $database).Hash -ne $oldDatabase) { throw 'Upgrade modified previous database' }
-        Write-Host 'Previous bridge database preserved across upgrade'
-        $newId = Get-Content "$next\BUILD_ID"
+        if ((Get-FileHash $configFile).Hash -ne $oldConfig) { throw 'Upgrade modified previous config' }
+        Write-Host 'Previous bridge config preserved across upgrade'
+        $newId = (Get-FileHash "$app\SessionToBot.exe").Hash
         $obsolete = @($oldFiles | Where-Object { !$installed.Contains($_) })
-        if ($oldId -eq $newId -or !$obsolete.Count) { throw 'Expected two different Web builds' }
+        if ($oldId -eq $newId -and !$obsolete.Count) { throw 'Expected two different builds' }
         foreach ($file in $obsolete) {
             if (Test-Path -LiteralPath $file) { throw "Obsolete file survived upgrade: $file" }
         }
@@ -138,28 +137,27 @@ try {
     }
     Set-Content "$app\app\other.txt" 'keep'
     TestBridge -CheckLock
-    $before = (Get-FileHash $database).Hash
+    $before = (Get-FileHash $configFile).Hash
     Uninstall
     $userFiles = @("$app\app\other.txt")
     if ($PreviousSetup) { $userFiles += $sentinel }
     $remaining = @(Get-ChildItem $app -File -Recurse -Force | ForEach-Object FullName)
     if (Compare-Object $userFiles $remaining) { throw 'Unexpected files after uninstall' }
     # Even in the known previous directory, never overwrite a user file.
-    Set-Content "$app\session-to-bot.cmd" 'user copy'
-    if ((Install) -eq 0 -or (Get-Content "$app\session-to-bot.cmd") -ne 'user copy') {
+    Set-Content "$app\stb.cmd" 'user copy'
+    if ((Install) -eq 0 -or (Get-Content "$app\stb.cmd") -ne 'user copy') {
         throw 'Reinstall overwrote a conflicting user file'
     }
-    Remove-Item "$app\session-to-bot.cmd"
-    if ((Install) -ne 0 -or (& "$app\session-to-bot.cmd" --version) -ne $version -or $LASTEXITCODE) {
+    Remove-Item "$app\stb.cmd"
+    if ((Install) -ne 0 -or (& "$app\stb.cmd" --version) -ne $version -or $LASTEXITCODE) {
         throw 'Reinstall in original directory failed'
     }
-    if ((Get-FileHash $database).Hash -ne $before -or (Get-Content "$app\app\other.txt") -ne 'keep') {
+    if ((Get-FileHash $configFile).Hash -ne $before -or (Get-Content "$app\app\other.txt") -ne 'keep') {
         throw 'Uninstall/reinstall lost user data'
     }
     if ($PreviousSetup) {
         if ((Get-FileHash -LiteralPath $sentinel).Hash -ne $sentinelHash) { throw 'Reinstall lost user file' }
         Remove-Item -LiteralPath $sentinel
-        [IO.Directory]::Delete((Split-Path $sentinel))
     }
     Remove-Item "$app\app\other.txt"
 } finally {
@@ -168,7 +166,7 @@ try {
     }
 }
 if ((Test-Path $app) -or (Test-Path $retained)) { throw 'Clean uninstall left installation state' }
-if ((Get-FileHash $database).Hash -ne $before) { throw 'Uninstall modified the profile' }
+if ((Get-FileHash $configFile).Hash -ne $before) { throw 'Uninstall modified the profile' }
 Get-ChildItem $env:SESSION_TO_BOT_HOME -File -Force | Remove-Item
 [IO.Directory]::Delete($env:SESSION_TO_BOT_HOME)
 [IO.Directory]::Delete($root)

@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { existsSync, readFile } from '../../lib/fs.js';
-import { joinNative, nativePath, type NativePath } from '../../lib/path.js';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { joinNative, nativePath, type NativePath } from './path.js';
 
 const exec = promisify(execFile);
 

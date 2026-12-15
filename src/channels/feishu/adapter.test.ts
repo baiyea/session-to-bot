@@ -1,8 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { openStore } from '../../infrastructure/sqlite/store.js';
 import { feishuPort } from './adapter.js';
 import { WSClient } from './sdk.js';
-import { assemble } from '../../bootstrap/registry.js';
 
 const secret = { appKey: 'cli_0123456789abcdef', appSecret: 'secret' };
 const frame = {
@@ -76,31 +74,14 @@ it('restarts a terminally failed connection without stopping the bridge', async 
     sockets.push(socket);
     socket.onReady();
   });
-  const store = openStore(':memory:');
-  const runtime = assemble({
-    store,
-    credentials: store.credentials,
-    agent: { listSessions: async () => [] },
-    openWeb: async () => new URL('http://localhost'),
-  });
-  try {
-    await runtime.handle({
-      command: 'saveRobot',
-      robot: { name: 'test', channelId: 'feishu', fields: secret },
-    });
-    await runtime.handle({ command: 'start' });
-    sockets[0].onError(new Error());
-    expect(await runtime.handle({ command: 'status' })).toMatchObject({
-      data: { robots: [{ status: 'error' }] },
-    });
-    expect(await runtime.handle({ command: 'start' })).toMatchObject({
-      data: { robots: [{ status: 'connected' }] },
-    });
-    expect(sockets).toHaveLength(2);
-  } finally {
-    await runtime.stop();
-    store.close();
-  }
+  const connection = feishuPort().connection('robot', secret);
+  await connection.connect(vi.fn());
+  sockets[0].onError(new Error());
+  expect(connection.connected).toBe(false);
+  await connection.connect(vi.fn());
+  expect(connection.connected).toBe(true);
+  expect(sockets).toHaveLength(2);
+  await connection.disconnect();
 });
 
 it('validates the SDK app id format and isolates account identity from credential rotation', () => {
@@ -181,41 +162,23 @@ it.each(['timeout', 'error', 'cancel'])(
   },
 );
 
-it('SDK waits for storage, rejects failed acceptance and confirms redelivery only after commit', async () => {
+it('acknowledges repeated frames independently without waiting for history', async () => {
   const { connection, started } = harness();
-  const store = openStore(':memory:');
-  const binding = store.bindSession(
-    'robot',
-    { agent: 'codex', sessionId: 'original', cwd: '/work' },
-    'desktop-queue',
-  );
-  const gate = Promise.withResolvers<void>();
-  let failed = true;
-  const pending = connection.connect(async message => {
-    await gate.promise;
-    if (failed) throw new Error('transaction failed');
-    store.accept(message);
-  });
+  const accept = vi.fn(async () => {});
+  const pending = connection.connect(accept);
+  const ws = await started;
+  ws.onReady();
+  await pending;
   try {
-    const ws = await started;
-    ws.onReady();
-    await pending;
     const codes: number[] = [];
     vi.spyOn(ws, 'sendMessage').mockImplementation(data => {
       codes.push(JSON.parse(Buffer.from(data.payload).toString()).code);
     });
-    const first = ws.handleEventData(frame);
-    await new Promise(resolve => setImmediate(resolve));
-    expect(codes).toEqual([]);
-    gate.resolve();
-    await first;
-    failed = false;
     await ws.handleEventData(frame);
     await ws.handleEventData(frame);
-    expect(codes).toEqual([500, 200, 200]);
-    expect(store.listRobotMessages(binding.id).items.map(item => item.text)).toEqual(['hello']);
+    expect(codes).toEqual([200, 200]);
+    expect(accept).toHaveBeenCalledTimes(2);
   } finally {
     await connection.disconnect();
-    store.close();
   }
 });

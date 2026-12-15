@@ -33,8 +33,8 @@ def windows(path):
         assert path.name == f"session-to-bot-{version}-win32-x64.zip"
         launcher = base + "SessionToBot.exe"
         check_files(files, launcher)
-        assert b'SessionToBot.exe' in z.read(base + "session-to-bot.cmd")
-        for name in ("session-to-bot.cmd", "app/web/src/web/server.js", "app/dist/tray/main.js",
+        assert b'SessionToBot.exe' in z.read(base + "stb.cmd")
+        for name in ("stb.cmd", "app/dist/web/server/main.js", "app/dist/web/client/index.html", "app/dist/tray/main.js",
                      "app/node_modules/@trayjs/win32-x64/bin/tray.exe"):
             assert base + name in files
         for path in files:
@@ -87,23 +87,20 @@ def mac(bundle):
         tmp = Path(home)
         (tmp / "node").symlink_to(root / "MacOS/SessionToBot")
         (tmp / "dist").symlink_to(app / "dist")
-        cli = app / "bin/session-to-bot"
+        cli = app / "bin/stb"
         version = json.loads((app / "package.json").read_text())["version"]
         plist = plistlib.loads((root / "Info.plist").read_bytes())
         assert version == plist["CFBundleShortVersionString"] == plist["CFBundleVersion"]
         assert sp.check_output([cli, "--version"], env=env, text=True).strip() == version
         print("App and CLI version", version)
-        # The bridge can run before the first robot is configured.
-        shutdown = tmp / "shutdown.mjs"
-        shutdown.write_text("import {requestControl} from './dist/infrastructure/ipc/control-client.js';"
-                            "if (!(await requestControl({command:'shutdown'})).ok) process.exitCode = 1")
+        assert not json.loads(sp.check_output([cli, "status", "--json"], env=env, text=True))["pid"]
         try:
-            sp.run([cli, "start"], env=env, check=True)
+            sp.run([cli, "agents", "session", "list", "--agent", "codex"], env=env, check=True)
             status = json.loads(sp.check_output([cli, "status", "--json"], env=env, text=True))
-            assert status["state"] == "running" and status["robots"] == []
+            assert not status["running"] and status["pid"] and status["version"] == version
         finally:
-            sp.run([tmp / "node", shutdown], env=env, check=True)
-        (tmp / "docs").symlink_to(Path("docs").resolve())
+            sp.run([cli, "daemon", "shutdown"], env=env, check=True)
+        (tmp / "node_modules").symlink_to(app / "node_modules")
         fixture = Path("scripts/verification/desktop-fixture.mjs")
         (tmp / fixture.parent).mkdir(parents=True)
         shutil.copy(fixture, tmp / fixture)

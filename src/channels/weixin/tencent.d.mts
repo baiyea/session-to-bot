@@ -1,4 +1,4 @@
-import type { Payload } from '../../core/ports.js';
+import type { Payload } from '../protocol.js';
 
 type Account = { baseUrl: string; token: string; timeoutMs: number };
 export function createTencent(
