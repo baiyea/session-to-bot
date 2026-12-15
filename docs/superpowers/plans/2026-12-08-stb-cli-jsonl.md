@@ -75,7 +75,7 @@ expect(controlRequest.safeParse({ command: 'channel.provision' }).success).toBe(
 
 **文件**　新增 `src/core/backend/bridge.ts`、`bridge.test.ts`。将 `src/application/{dispatcher,combinations,recovery,windowed-replies}.test.ts` 中仍适用的场景迁入新测试。
 
-- [ ] 用可手动完成的 Agent Promise 模拟在途解绑。`fixture` 提供已开启桥接的 R1、已有会话 S1 和指向 C1 的消息，`started` 在 `sendMessage` 被调用时兑现。运行 `pnpm exec vitest run src/core/backend/bridge.test.ts`。
+- [x] 用可手动完成的 Agent Promise 模拟在途解绑。`fixture` 提供已开启桥接的 R1、已有会话 S1 和指向 C1 的消息，`started` 在 `sendMessage` 被调用时兑现。运行 `pnpm exec vitest run src/core/backend/bridge.test.ts`。
 
 ```ts
 const job = fixture.receive()
@@ -87,9 +87,11 @@ await job
 expect(fixture.sendReply).not.toHaveBeenCalled()
 ```
 
-- [ ] `bridge.ts` 捕获绑定 ID、连接实例和回复目标。入站历史追加捕获错误，调用 Agent 前复核，按 `AgentResult` 选择正文或公开提示。把每次调用的有效性检查和已提交段回调随回复上下文传给渠道，不在连接实例上共享当前请求。
-- [ ] 断言同一消息两次投递调用 Agent 两次，第二次可在第一次结束前交给适配器。历史写失败仍执行并回复。未提交即解绑不执行，已提交则不取消。第二段失败或结果未知，历史只有首段，重启和下条入站均不补发。
-- [ ] 复跑桥接测试，验证无任务日志、历史重放或公共队列。提交 `feat: 简化桥接及按绑定复核的原路回复`。
+- [x] `bridge.ts` 捕获绑定 ID、连接实例和回复目标。入站历史追加捕获错误，调用 Agent 前复核，按 `AgentResult` 选择正文或公开提示。把每次调用的有效性检查和已提交段回调随回复上下文传给渠道，不在连接实例上共享当前请求。
+- [x] 断言同一消息两次投递调用 Agent 两次，第二次可在第一次结束前交给适配器。历史写失败仍执行并回复。未提交即解绑不执行，已提交则不取消。第二段失败或结果未知，历史只有首段，重启和下条入站均不补发。
+- [x] 复跑桥接测试，验证无任务日志、历史重放或公共队列。提交 `feat: 简化桥接及按绑定复核的原路回复`。
+
+验证记录　bridge 缺失时失败，补齐后 4 项通过。模拟重复并发、换绑、历史失败及未知回执。
 
 ## 6. 装配后台、本机 IPC 和托盘
 
