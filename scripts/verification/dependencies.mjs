@@ -10,7 +10,7 @@ function allowed(file, id) {
     return (
       id.startsWith('node:') ||
       id === 'zod' ||
-      target.startsWith('core/') ||
+      target.startsWith('core/') || (file==='core/backend/ipc/client.ts'&&target==='version.js')||
       (file === 'core/backend/main.ts' &&
         ['channels/index.js', 'agents/index.js', 'web/server/launcher.js', 'version.js'].includes(
           target,

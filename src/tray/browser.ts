@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { win32 } from 'node:path';
 import { promisify } from 'node:util';
-import { controlPaths } from '../infrastructure/ipc/control-protocol.js';
+import { controlPaths } from '../core/backend/ipc/client.js';
 
 const powershell = win32.join(
   process.env.SystemRoot ?? 'C:\\Windows',

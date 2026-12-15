@@ -1,7 +1,7 @@
 import { setImmediate } from 'node:timers/promises';
 import type { TrayOptions } from '@trayjs/trayjs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { ControlRequest, ControlResponse } from '../infrastructure/ipc/control-protocol.js';
+import type { Request as ControlRequest, Response as ControlResponse } from '../core/commands.js';
 import { trayMenu } from './menu.js';
 
 const mocks = vi.hoisted(() => ({
@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
   setMenu: vi.fn(),
   setTooltip: vi.fn(),
   showStartError: vi.fn(),
-  ensureDaemon: vi.fn<() => Promise<ControlResponse>>(),
   requestControl: vi.fn<(request: ControlRequest) => Promise<ControlResponse>>(),
   openAdminBrowser: vi.fn(),
   quit: vi.fn(),
@@ -36,8 +35,7 @@ vi.mock('@trayjs/trayjs', () => ({
     }
   },
 }));
-vi.mock('../infrastructure/ipc/daemon-client.js', () => ({ ensureDaemon: mocks.ensureDaemon }));
-vi.mock('../infrastructure/ipc/control-client.js', () => ({
+vi.mock('../core/backend/ipc/client.js', () => ({
   requestControl: mocks.requestControl,
 }));
 vi.mock('./browser.js', () => ({
@@ -51,7 +49,6 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   vi.resetModules();
   vi.resetAllMocks();
-  mocks.ensureDaemon.mockResolvedValue(success);
   mocks.requestControl.mockResolvedValue(success);
   await import('./main.js');
 });
@@ -75,10 +72,10 @@ it.runIf(process.platform === 'win32')(
     const stalePoll = Promise.withResolvers<ControlResponse>();
     mocks.requestControl.mockReturnValueOnce(stalePoll.promise);
     await vi.advanceTimersByTimeAsync(4_000);
-    mocks.requestControl.mockResolvedValue({ ok: true, data: { state: 'running' } });
+    mocks.requestControl.mockResolvedValue({ ok: true, data: { running: true } });
     mocks.click('start');
     await setImmediate();
-    stalePoll.resolve({ ok: true, data: { state: 'stopped' } });
+    stalePoll.resolve({ ok: true, data: { running: false } });
     await setImmediate();
     expect(mocks.setMenu).toHaveBeenLastCalledWith(trayMenu('running'));
     expect(mocks.showStartError).not.toHaveBeenCalled();
@@ -95,15 +92,15 @@ it.runIf(process.platform === 'win32').each(['daemon', 'bridge'])(
       stage === 'daemon'
         ? { ok: false as const, code: 'unavailable', message: '后台启动失败' }
         : { ok: false as const, code: 'control_failed', message: '本机控制服务连接中断' };
-    mocks.requestControl.mockResolvedValue({ ok: true, data: { state: 'stopped' } });
-    if (stage === 'daemon') mocks.ensureDaemon.mockResolvedValueOnce(failure);
+    mocks.requestControl.mockResolvedValue({ ok: true, data: { running: false } });
+    if (stage === 'daemon') mocks.requestControl.mockResolvedValueOnce(failure);
     else mocks.requestControl.mockResolvedValueOnce(failure);
     mocks.click('start');
     await setImmediate();
     await vi.advanceTimersByTimeAsync(8_000);
     expect(mocks.showStartError).toHaveBeenCalledExactlyOnceWith(failure.message, failure.code);
     expect(mocks.setTooltip).toHaveBeenLastCalledWith(expect.stringContaining(failure.message));
-    mocks.requestControl.mockResolvedValue({ ok: true, data: { state: 'running' } });
+    mocks.requestControl.mockResolvedValue({ ok: true, data: { running: true } });
     await vi.advanceTimersByTimeAsync(4_000);
     expect(mocks.setTooltip).toHaveBeenLastCalledWith(expect.stringContaining('运行中'));
   },
@@ -113,18 +110,18 @@ it.each(['web', 'start'])(
   'waits for daemon startup before shutting down after %s',
   async action => {
     const startup = Promise.withResolvers<ControlResponse>();
-    mocks.ensureDaemon.mockReturnValueOnce(startup.promise);
+    mocks.requestControl.mockReturnValueOnce(startup.promise);
 
     mocks.click(action);
-    expect(mocks.ensureDaemon).toHaveBeenCalledOnce();
+    expect(mocks.requestControl).toHaveBeenCalledOnce();
     mocks.click('quit');
     const requestsBeforeStartup = mocks.requestControl.mock.calls.slice();
 
     startup.resolve(success);
     await setImmediate();
 
-    expect(requestsBeforeStartup).toEqual([]);
-    expect(mocks.requestControl.mock.calls).toEqual([[{ command: 'shutdown' }]]);
+    expect(requestsBeforeStartup).toHaveLength(1);
+    expect(mocks.requestControl.mock.calls.slice(1)).toEqual([[{ command: 'daemon.shutdown' }]]);
     expect(mocks.openAdminBrowser).not.toHaveBeenCalled();
     expect(mocks.quit).toHaveBeenCalledOnce();
   },
@@ -136,13 +133,13 @@ it('does not open a browser if the management URL arrives after quit', async () 
 
   mocks.click('web');
   await setImmediate();
-  expect(mocks.requestControl).toHaveBeenCalledWith({ command: 'openWeb' });
+  expect(mocks.requestControl).toHaveBeenCalledWith({ command: 'web.open' });
 
   mocks.click('quit');
   management.resolve({ ok: true, data: { url: 'http://127.0.0.1:30991/' } });
   await setImmediate();
 
-  expect(mocks.requestControl).toHaveBeenCalledWith({ command: 'shutdown' });
+  expect(mocks.requestControl).toHaveBeenCalledWith({ command: 'daemon.shutdown' });
   expect(mocks.quit).toHaveBeenCalledOnce();
   expect(mocks.openAdminBrowser).not.toHaveBeenCalled();
 });

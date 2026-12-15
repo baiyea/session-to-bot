@@ -97,10 +97,12 @@ expect(fixture.sendReply).not.toHaveBeenCalled()
 
 **文件**　`src/core/backend/main.ts`、`src/core/backend/ipc/{client,server}.ts`、`src/tray/{main.ts,launch.cts,browser.ts}` 中对应入口，测试 `src/core/backend/ipc/control.test.ts` 和 `src/tray/`。
 
-- [ ] 从 `src/infrastructure/ipc/` 迁入本机身份校验和进程竞争测试。先运行 `pnpm exec vitest run src/core/backend/ipc src/tray`。对每个命令记录后台启动次数、收件连接数和实际分发次数。
-- [ ] `requestControl(request)` 按设计第 3 节选择是否拉起后台。区分尚未建立连接和发送后连接中断，后者禁止自动重发。`server.ts` 在鉴权和 Schema 校验后用 `switch` 直接分发。未知命令、非法输入和鉴权失败均不得进入业务函数。
-- [ ] 将 `src/bootstrap/daemon.ts` 的装配和进程生命周期移到 `main.ts`，注入两个注册表、存储和 Web 生命周期端口。`start` 开启收件，`stop` 只停止桥接，`daemon shutdown` 同时退出后台与 Web。托盘打开页面前复核本机 URL，退出等待在途启动。
-- [ ] 验证空目录并发调用只产生一个后台，`status` 不唤起后台，打开管理页不触发收件。复跑 IPC 和托盘测试。提交 `feat: 接入按需启动和直接分发的本机管理服务`。
+- [x] 从 `src/infrastructure/ipc/` 迁入本机身份校验和进程竞争测试。先运行 `pnpm exec vitest run src/core/backend/ipc src/tray`。对每个命令记录后台启动次数、收件连接数和实际分发次数。
+- [x] `requestControl(request)` 按设计第 3 节选择是否拉起后台。区分尚未建立连接和发送后连接中断，后者禁止自动重发。`server.ts` 在鉴权和 Schema 校验后用 `switch` 直接分发。未知命令、非法输入和鉴权失败均不得进入业务函数。
+- [x] 将 `src/bootstrap/daemon.ts` 的装配和进程生命周期移到 `main.ts`，注入两个注册表、存储和 Web 生命周期端口。`start` 开启收件，`stop` 只停止桥接，`daemon shutdown` 同时退出后台与 Web。托盘打开页面前复核本机 URL，退出等待在途启动。
+- [x] 验证空目录并发调用只产生一个后台，`status` 不唤起后台，打开管理页不触发收件。复跑 IPC 和托盘测试。提交 `feat: 接入按需启动和直接分发的本机管理服务`。
+
+验证记录　IPC 服务端缺失时失败，接入后 IPC 与托盘 13 项通过。编译版隔离冷启动 PID 24416，仅查询保持 running=false，随后退出。Web 入口随第 8 阶段切换。
 
 ## 7. Commander.js 命令树
 
