@@ -1,117 +1,95 @@
 #!/usr/bin/env node
-import { CommanderError, Command, Option } from 'commander';
+import { CommanderError, Command } from 'commander';
 import { version } from '../version.js';
-import { requestControl } from '../infrastructure/ipc/control-client.js';
-import { ensureDaemon } from '../infrastructure/ipc/daemon-client.js';
-import type { ControlRequest, ControlResponse } from '../infrastructure/ipc/control-protocol.js';
-import type { BridgeStatus, SessionBinding } from '../core/models.js';
-
-type CliOptions = {
-  request?: (request: ControlRequest) => Promise<ControlResponse>;
-  launch?: () => Promise<ControlResponse>;
-  write?: (text: string) => void;
+import { requestControl } from '../core/backend/ipc/client.js';
+import type { Data, Request, Response } from '../core/commands.js';
+import { bind } from './channel/bind.js';
+import { unbind } from './channel/unbind.js';
+import { robotCommands, askTerminal } from './channel/robot/index.js';
+import { agentCommands } from './agents/index.js';
+import { openAdminBrowser } from '../tray/browser.js';
+export type Run = (r: Request, json?: boolean) => Promise<void>;
+type Options = {
+  request?: (request: Request) => Promise<Response>;
+  write?: (line: string) => void;
+  ask?: typeof askTerminal;
+  open?: (url: string) => Promise<void>;
 };
-
 export function createProgram({
   request = requestControl,
-  launch = ensureDaemon,
   write = console.log,
-}: CliOptions = {}) {
-  const program = new Command('session-to-bot');
-  program
-    .description('本机钉钉、飞书与 Codex / Claude Code 会话桥接')
-    .version(version)
-    .exitOverride();
-
-  async function result(response: ControlResponse, json = false) {
-    if (!response.ok) throw new Error(response.message);
-    if (json) write(JSON.stringify(response.data));
-    else if (response.data && typeof response.data === 'object' && 'state' in response.data) {
-      const status = response.data as BridgeStatus;
-      write('桥接状态 · ' + status.state);
-      for (const robot of status.robots) write(robot.name + ' · ' + robot.status);
-    } else write('操作完成');
+  ask = askTerminal,
+  open = openAdminBrowser,
+}: Options = {}) {
+  const cli = new Command('stb').version(version).exitOverride().description('本机会话桥接');
+  async function call<R extends Request>(r: R): Promise<Data<R['command']>> {
+    const result = await request(r);
+    if (!result.ok) throw new Error(result.code + ' · ' + result.message);
+    return result.data as Data<R['command']>;
   }
-
-  program
-    .command('start')
-    .description('启动桥接')
-    .action(async () => {
-      const daemon = await launch();
-      if (!daemon.ok) return result(daemon);
-      await result(await request({ command: 'start' }));
-    });
-  program
-    .command('stop')
-    .description('停止桥接')
-    .action(async () => {
-      const response = await request({ command: 'stop' });
-      await result(
-        !response.ok && response.code === 'unavailable'
-          ? { ok: true, data: { state: 'stopped', pid: null, robots: [] } }
-          : response,
-      );
-    });
-  program
-    .command('status')
-    .description('查看桥接状态')
-    .option('--json', '输出 JSON')
-    .action(async ({ json }) => {
-      const response = await request({ command: 'status' });
-      await result(
-        !response.ok && response.code === 'unavailable'
-          ? { ok: true, data: { state: 'stopped', pid: null, robots: [] } }
-          : response,
-        json,
-      );
-    });
-  program
-    .command('bind')
-    .description('绑定机器人与 Codex / Claude Code 会话')
+  const run: Run = async (r, json = false) => {
+    const value = await call(r);
+    write(
+      json ? JSON.stringify(value) : value === null ? '操作完成' : JSON.stringify(value, null, 2),
+    );
+  };
+  for (const command of ['start', 'stop', 'status'] as const)
+    cli
+      .command(command)
+      .option('--json')
+      .action(o => run({ command }, o.json));
+  cli
+    .command('daemon')
+    .command('shutdown')
+    .action(() => run({ command: 'daemon.shutdown' }));
+  cli
+    .command('web')
+    .command('open')
+    .action(async () => open((await call({ command: 'web.open' })).url));
+  const channel = cli.command('channel');
+  channel
+    .command('list')
+    .option('--json')
+    .action(o => run({ command: 'channel.list' }, o.json));
+  bind(channel, run);
+  unbind(channel, run);
+  channel
+    .command('binding')
+    .command('list')
+    .option('--json')
+    .action(o => run({ command: 'channel.binding.list' }, o.json));
+  channel
+    .command('message')
+    .command('list')
     .requiredOption('--robot <id>')
-    .requiredOption('--session <id>')
-    .addOption(new Option('--agent <name>').choices(['codex', 'claude']).default('codex'))
-    .action(async options => {
-      await result(
-        await request({
-          command: 'bind',
-          binding: {
-            robotId: options.robot,
-            session: { agent: options.agent, sessionId: options.session },
+    .option('--before <cursor>', 'JSON 游标')
+    .option('--limit <n>')
+    .option('--json')
+    .action(o =>
+      run(
+        {
+          command: 'channel.message.list',
+          data: {
+            robotId: o.robot,
+            before: o.before ? JSON.parse(o.before) : undefined,
+            limit: o.limit ? Number(o.limit) : undefined,
           },
-        }),
-      );
-    });
-  program
-    .command('unbind')
-    .description('解除机器人与会话的绑定')
-    .requiredOption('--robot <id>')
-    .action(async options => {
-      await result(await request({ command: 'unbind', robotId: options.robot }));
-    });
-  program
-    .command('execution-mode')
-    .description('查看会话执行状态')
-    .requiredOption('--robot <id>')
-    .action(async ({ robot }) => {
-      const response = await request({ command: 'listBindings' });
-      if (!response.ok) return result(response);
-      const binding = (response.data as SessionBinding[]).find(entry => entry.robotId === robot);
-      if (!binding) throw new Error('机器人尚未绑定会话。');
-      await result(await request({ command: 'getSessionWorkspace', key: binding.session }), true);
-    });
-  return program;
+        },
+        o.json,
+      ),
+    );
+  robotCommands(channel, run, call, write, ask);
+  agentCommands(cli, run);
+  return cli;
 }
-
-if (import.meta.main) {
-  void createProgram()
+if (import.meta.main)
+  createProgram()
     .parseAsync()
-    .catch(error => {
-      if (error instanceof CommanderError) {
-        process.exitCode = error.exitCode;
+    .catch(e => {
+      if (e instanceof CommanderError) {
+        process.exitCode = e.exitCode;
         return;
       }
-      console.error(error instanceof Error ? error.message : '管理命令失败');
+      console.error(e instanceof SyntaxError ? 'JSON 格式错误' : e.message);
       process.exitCode = 1;
     });
-}

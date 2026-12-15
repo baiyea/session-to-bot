@@ -108,9 +108,11 @@ expect(fixture.sendReply).not.toHaveBeenCalled()
 
 **文件**　`src/cli/main.ts`、`src/cli/channel/{bind,unbind}.ts`、`src/cli/channel/robot/`、`src/cli/agents/`、`src/cli/main.test.ts`、根 `package.json`。
 
-- [ ] 注入模拟 `requestControl` 与终端输入输出，先运行 `pnpm exec vitest run src/cli`。比对设计第 3 节的完整帮助树，缺少 `--robot` 时请求次数必须为零。
-- [ ] `new Command('stb')` 注册命令，`cli/channel/bind.ts` 直接提交 `channel.bind`。实现 `channel list`、`robot list/add/show/update/remove/test`、`bind/unbind`、`binding list`、`message list` 和 `agents list/session list/session show`。查询支持 `--json`，失败返回非零退出码。
-- [ ] `robot add` 交互输入和 `--config` 产生相同请求。验证敏感字段不回显、无效配置不写入、扫码显示二维码、PIN 和取消走内部授权步骤。`--version` 读取根包版本。复跑测试。提交 `feat: 提供完整 stb 命令树`。
+- [x] 注入模拟 `requestControl` 与终端输入输出，先运行 `pnpm exec vitest run src/cli`。比对设计第 3 节的完整帮助树，缺少 `--robot` 时请求次数必须为零。
+- [x] `new Command('stb')` 注册命令，`cli/channel/bind.ts` 直接提交 `channel.bind`。实现 `channel list`、`robot list/add/show/update/remove/test`、`bind/unbind`、`binding list`、`message list` 和 `agents list/session list/session show`。查询支持 `--json`，失败返回非零退出码。
+- [x] `robot add` 交互输入和 `--config` 产生相同请求。验证敏感字段不回显、无效配置不写入、扫码显示二维码、PIN 和取消走内部授权步骤。`--version` 读取根包版本。复跑测试。提交 `feat: 提供完整 stb 命令树`。
+
+验证记录　原命令树与两个接入测试均失败。实现后 4 项通过，含中止授权。编译版 --version 为 0.1.3，status --json 未启动后台。
 
 ## 8. 复用管理页组件，切换到 Vite 和 Hono
 

@@ -13,7 +13,7 @@
     }
   },
   "bin": {
-    "session-to-bot": "./dist/cli/main.js"
+    "stb": "./dist/cli/main.js"
   },
   "scripts": {
     "prepare": "node .husky/install.mjs",
