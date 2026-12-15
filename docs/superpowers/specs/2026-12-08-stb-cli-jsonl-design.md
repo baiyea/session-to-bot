@@ -1,211 +1,338 @@
-# stb 命令与本地文件存储设计
+# stb 架构设计
 
-2026-12-08 · 待评审 · 基线 `c579f7a`。[配套实施计划](../plans/2026-12-08-stb-cli-jsonl.md)
+2026-12-08 初稿 · 2026-12-15 修订 · [实施计划](../plans/2026-12-08-stb-cli-jsonl.md)
 
-## 首版使用方式
+本文定义首版目标。现有源码基线为 `c579f7a`，从空数据目录开始开发，不做旧库迁移或旧命令兼容。
 
-`stb` 是正式 CLI，沿用 Commander.js。第一段 `channel` 管消息平台、机器人、接入和绑定，`agents` 管 AI Agent 及其原会话。托盘、管理 HTTP 和终端把输入翻译为同一种结构化命令，常驻后台执行一次。示例：
+## 1. 从两个入口看系统
 
-```sh
-stb agents session list --agent codex
-stb channel robot list --platform feishu
-stb channel bind --robot R1 --agent codex --session S1
-stb channel binding list
-stb channel message list --robot R1
-```
+**管理命令**从终端、托盘或浏览器发起。三个入口使用同一套 Zod 请求与响应契约，各自调用 `requestControl()`，常驻后台通过本机 IPC 接收请求。Web 和托盘无需启动 CLI 子进程。命令名称和含义以 `stb` 为准。
 
-所有平台默认使用 `~/.session-to-bot/`。配置及机器人凭据明文写入 `.session-to-bot.config.json`，渠道聊天和桥接投递进度写入 JSONL。Agent 通过自己的数据源提供原会话；用户直接在 Codex 或 Claude 中发送的消息继续留在原会话。管理 WebSocket 留给后续 Web 设计。
+**机器人消息**由 Channel 直接交给后台的 `bridge.ts`。它根据绑定找到 Agent，将结果交还原机器人。处理消息不经过管理 IPC。Channel 管平台协议，Agent 管执行，后台只协调两者。
 
-## 目录与依赖
+## 2. 目录与依赖
 
 ```text
 src/
-  cli/                 main.ts 注册 Commander 命令；channel/、agents/ 翻译参数和结果
-  tray/                菜单、桌面错误提示、调用系统浏览器
-  web/client/          React 页面、图标、样式与 Vite 浏览器入口
-  web/server/          Hono 本机 HTTP 服务、登录会话、IPC 转发与子进程生命周期
-  core/
-    commands.ts        各入口共用的管理命令与响应
-    models.ts          消息、绑定、会话、历史游标
-    ports.ts           渠道、Agent、存储、管理页生命周期契约
-    messages/          receive.ts → execute.ts → reply.ts；按 Agent 和会话串行调度
-    backend/           启动、装配、绑定和接入管理；ipc/ 本机控制；storage/ JSON 与 JSONL
-  channels/            dingtalk/、feishu/、weixin/ 实现平台收件、回包与确认
-  agents/              codex/、claude/ 实现原会话查询、执行及可证明的恢复
+├── cli/
+│   ├── main.ts                    Commander.js 注册、帮助、版本、退出码
+│   ├── channel/
+│   │   ├── bind.ts                解析绑定参数，调用 requestControl，展示结果
+│   │   └── robot/                 添加、更新、测试等命令及交互
+│   └── agents/                    Agent 和原会话查询
+├── tray/                          菜单、托盘状态、默认浏览器
+├── web/
+│   ├── client/                    React、Vite、Tailwind CSS
+│   │   └── components/
+│   │       ├── ui/                按需复用 shadcn/ui
+│   │       ├── channel-form.tsx   通用字段表单
+│   │       ├── channel-qrcode.tsx 扫码
+│   │       └── channel-pin.tsx    验证码
+│   └── server/                    Hono 路由、浏览器会话、Web 子进程控制
+├── core/
+│   ├── commands.ts                Zod 请求与响应 Schema、推导类型
+│   ├── models.ts                  机器人、会话、绑定、入站消息、历史记录
+│   ├── ports.ts                   Channel、Agent、Web 生命周期接口
+│   └── backend/
+│       ├── main.ts                启动、装配、桥接开关、退出
+│       ├── bridge.ts              从入站到回包的完整流程
+│       ├── robots.ts              机器人管理、调用授权接口、持有连接实例
+│       ├── bind.ts                绑定与解绑规则
+│       ├── ipc/
+│       │   ├── client.ts          requestControl、按需启动后台
+│       │   └── server.ts          本机鉴权、校验、直接分发
+│       └── storage/
+│           ├── config.ts          数据根写锁、配置读写与原子替换
+│           └── messages.ts        聊天记录追加、查询和分页
+├── channels/
+│   ├── index.ts                   手动注册渠道
+│   ├── dingtalk/
+│   ├── feishu/
+│   └── weixin/
+└── agents/
+    ├── index.ts                   手动注册 Agent
+    ├── codex/
+    └── claude/
 ```
 
-应用版本号统一从仓库根目录的 `package.json` 的 `version` 字段读取。
+`core/` 根目录只定义契约，`core/backend/` 实现通用流程。`main.ts` 装配注册表和 Web 生命周期实现，其余后台模块面向接口。各平台互不导入，通用代码不按厂商 ID 分支。工具归使用者，小函数允许各自实现，不设全局 `lib/`、`shared/` 或 `core/utils/`。应用版本号统一读取根 `package.json` 的 `version`。
 
-跨模块共用的是消息、命令与端口契约。进程入口装配具体实现，业务模块按接口协作。Web 服务控制器放在 `web/server/`，后台持有其生命周期。
+## 3. stb 命令与后台生命周期
 
-**工具归调用它的模块。** 两个模块今天恰好用同一种算法，可以各留一份小实现和测试。源码不设顶层 `lib/`，也不把这些函数集中搬进 `core/utils` 或 `shared/`。
-
-| 目前集中的内容 | 首版归属 |
-|---|---|
-| 路径与文件读写（path、path-rules、fs） | Codex、Claude 各自处理原会话路径；钉钉处理名称查询所需的本地文件；IPC、配置存储和 Web 服务各自负责本机路径。优先直接用 Node 标准库。确实需要区分本机与 POSIX 路径的模块，保留私有类型和边界测试。 |
-| 回复文本分段（fragments） | 飞书和微信各自实现本平台字节限制。微信在发送前需要固定分段：由适配器按端口返回实际段文本，后台原样持久化并恢复这些段。分段函数不会成为存储层依赖。 |
-| 会话键、业务错误和保留期（identity） | 跨模块传结构化会话键和明确的结果码（如 `binding_conflict`、`expired`）；Map 的字符串键仅在使用它的模块内生成。90 天消息历史由存储执行，Web 读过滤后的结果；微信按自身收件协议校验消息年龄。 |
-
-```mermaid
-flowchart LR
-  IN["channels · 接收并解析"] --> R["core/messages/receive · 去重、保存绑定快照"]
-  R --> E["execute · 按会话串行"]
-  E -->|"通过 AgentPort 取得结果"| P["reply · 复核绑定与连接"]
-  E -. "执行原会话" .-> A["agents"]
-  P --> OUT["channels · 按原目标逐段发送"]
-  R -. "入站" .-> J["core/backend/storage · 渠道 JSONL"]
-  E -. "尝试与结果" .-> J
-  P -. "分段回执" .-> J
+```text
+stb
+├── --version
+├── start
+├── stop
+├── status
+├── daemon shutdown
+├── web open
+├── channel
+│   ├── list
+│   ├── robot
+│   │   ├── list
+│   │   ├── add
+│   │   ├── show
+│   │   ├── update
+│   │   ├── remove
+│   │   └── test
+│   ├── bind
+│   ├── unbind
+│   ├── binding list
+│   └── message list
+└── agents
+    ├── list
+    ├── session list
+    └── session show
 ```
 
-### 新增一个渠道或 Agent，要改哪些文件
+查询命令统一支持 `--json`。`status` 展示整体状态，`channel robot list` 返回机器人与连接状态，`channel binding list` 列出绑定关系。`channel list`、`agents list` 各自展示注册表中的公开能力。`channel message list` 是唯一的聊天历史查询入口。
 
-首版要达到的验收条件：已有契约能表达该平台时，增加一个渠道只提交 `src/channels/<id>/`，增加一个 Agent 只提交 `src/agents/<id>/`。重新构建后 CLI、管理页和后台都能发现并使用它。这个约定针对随产品构建的模块；安装后热加载不属于本设计。
+```sh
+stb agents session list --agent codex
+stb channel robot add --platform dingtalk
+stb channel robot add --platform dingtalk --config ./dingtalk.json
+stb channel robot add --platform feishu
+stb channel bind --robot R1 --agent codex --session S1
+stb start
+stb channel message list --robot R1 --json
+stb channel unbind --robot R1
+```
 
-| 已接入渠道 | 模块自己决定 | 交给后台的约定 |
+| 操作 | 后台未运行时 | 对机器人收件的影响 |
 |---|---|---|
-| 钉钉 | Stream 事件解析及 ACK；区分单聊用户与原群，调用对应 HTTP API；名称查询与凭据校验 | 入站持久化成功后才确认。回包目标原样传回适配器，普通发送按成功回调记录已提交段 |
-| 飞书 | SDK 长连接事件；群内按结构化 @ 匹配本机器人；按原消息 ID 回复并保留话题；分段、确认响应及 SDK 许可证 | 同一入站接口，保存失败向 SDK 返回失败。后台无需识别飞书消息 ID 或拼接话题 |
-| 微信 | iLink 扫码与长轮询、本人/凭据校验、批次游标、24 小时窗口、UTF-8 分段和回执判定 | 选择逐段持久化能力。模块给出不透明回复上下文、有效期和可发送决定；后台提交日志、复核绑定和期限、冻结未知段。游标在整批入站提交后前移 |
+| `--help`、`--version` | 本地处理 | 无 |
+| `status`、`stop`、`daemon shutdown` | 返回已停止，不拉起后台 | 运行时 `stop` 断开连接并保留后台，`daemon shutdown` 同时关闭 Web 和后台 |
+| `agents …`、`channel …`、`web open` | 启动管理后台 | 不开启桥接。已在运行的桥接随绑定变化更新连接 |
+| `start` | 启动或复用管理后台 | 开启桥接，连接所有已有绑定的机器人 |
 
-**分工用微信验证。** 回复凭据、本人身份和窗口怎样算由微信判断；“这一段从未尝试、已经提交还是结果未知”由公共投递状态机保存。新渠道可以声明即时发送或带窗口的逐段发送，无需在存储层增加 `channelId === '…'`。Agent 同理：模块自己查询原会话、执行任务、解释 checkpoint 并声明能否恢复；后台只保管关联并调用端口。
+`requestControl` 按命令选择是否启动后台。并发启动复用同一数据根的唯一写者。一次查询、打开管理页或重启后台都不会自动开启收件。连接条件为 `bridgeRunning && hasBinding`，无需持久化独立的机器人启停开关。测试连接只做临时校验，不把收件事件交给 Agent。
 
-**注册与构建。** 每个模块提供 `module.ts`，导出稳定 ID、公开描述和惰性创建端口的工厂。构建时按 `src/channels/*/module.ts`、`src/agents/*/module.ts` 生成静态清单到构建输出，后台按清单装配；同类 ID 重复时构建失败。私有 SDK、资源、许可证和必要构建步骤归模块目录；使用新第三方依赖时可在模块内带独立依赖清单和锁文件，由统一构建入口以锁定版本装包。生成清单不作为需要手改的源码。未启用模块不初始化 SDK。
+## 4. 管理命令如何执行
 
-**CLI 与 Web。** `capabilities` 返回注册 ID、启用状态、名称、接入方式、公开表单字段、可选操作及会话执行能力。CLI 按注册 ID 校验 `--platform`、`--agent`；Web 按描述渲染列表、已有表单和操作，图标缺省时使用通用图标。后台只向界面传公开描述，模块私有凭据和 SDK 留在服务端。
+### 入口与请求对照
+
+下表列出目标操作。Web 列均经同源 `POST /api/control`，托盘走本机 IPC。“—”表示该入口不提供此操作。请求名以点连接命令路径，授权步骤只供添加或更新流程内部使用。
+
+| stb 命令 | 结构化请求 | 托盘 | Web |
+|---|---|---|---|
+| `--version` | 本地读根包版本 | 版本展示 | — |
+| `start`、`stop`、`status` | `start`、`stop`、`status` | 启动、停止、状态 | 桥接开关与状态 |
+| `web open` | `web.open` | 打开管理页 | — |
+| `daemon shutdown` | `daemon.shutdown` | 退出时调用 | — |
+| `channel list`、`agents list` | `channel.list`、`agents.list` | — | 平台和 Agent 选项 |
+| `channel robot list / show` | `channel.robot.list`、`channel.robot.show` | — | 机器人列表与详情 |
+| `channel robot add / update / remove / test` | `channel.robot.add`、`channel.robot.update`、`channel.robot.remove`、`channel.robot.test` | — | 机器人操作 |
+| `channel bind / unbind / binding list` | `channel.bind`、`channel.unbind`、`channel.binding.list` | — | 绑定、解绑、关系查询 |
+| `channel message list` | `channel.message.list` | — | 按机器人查看历史 |
+| `agents session list / show` | `agents.session.list`、`agents.session.show` | — | 原会话列表与详情 |
+
+### CLI 与 Web 绑定已有机器人
 
 ```mermaid
-flowchart LR
-  M["channels 或 agents 下的新模块"] --> G["构建时发现 module.ts"]
-  G --> B["后台按端口装配"]
-  B --> C["capabilities"]
-  C --> CLI["stb 命令"]
-  C --> WEB["管理页"]
+flowchart TD
+  T["stb channel bind"] --> C["cli/channel/bind.ts · Commander 解析参数"]
+  W["web/client · 确认绑定"] --> H["web/server/control.ts · Hono 鉴权、CSRF、白名单"]
+  C --> I["core/backend/ipc/client.ts · requestControl"]
+  H --> I
+  I -->|"本机 IPC"| S["core/backend/ipc/server.ts · 鉴权、Zod 校验、分发"]
+  S --> B["core/backend/bind.ts · 核对机器人、会话与一对一关系"]
+  B -->|"有效的新绑定"| F["storage/config.ts · 原子保存"]
+  F --> R["robots.ts · 桥接运行时建立连接"]
+  B -->|"同一绑定或冲突"| O["原入口呈现绑定 ID 或错误码"]
+  R --> O
 ```
 
-若需求引入全新的产品能力，例如现有文本消息模型之外的文件传输，需要先决定相应的通用契约、持久化和展示语义，不能承诺只改适配器。实现同一能力的另一家平台继续走目录内扩展。
+`commands.ts` 提供数据约定，不参与运行时转发。以 `channel.bind` 为例，两个入口提交相同的请求。
 
-### 管理页采用 React + Vite + Hono
+```json
+{"command":"channel.bind","data":{"robotId":"R1","agent":"codex","sessionId":"S1"}}
+```
 
-管理界面是本机单页应用，数据来自管理命令。React 负责交互，Vite 在构建期生成 HTML、JS、CSS 和图标，Hono 在运行时通过 `@hono/node-server` 提供同源静态资源和三个 HTTP 接口。后台通过管理页生命周期端口按需启动、复用、关闭子进程。Web 框架依赖限于 `src/web/`。
+IPC 服务端按命令用 Zod 校验输入，通过 `switch` 直接调用处理函数，按对应响应 Schema 输出公开数据。客户端校验返回值，TypeScript 类型由 `z.infer` 推导。CLI 缺少必填参数时在本地报错。Web 拒绝未授权请求时不调用 IPC。Windows 使用 named pipe，macOS 使用 Unix socket，保留本机双向身份校验。通信中断不能自动重试已发出的写请求。
 
-| 入口 | 归属与行为 |
-|---|---|
-| `GET /` 和页面资源 | `web/client/` 产出静态文件，`web/server/main.ts` 只从构建好的前端目录提供文件。未知 API 返回 HTTP 错误。 |
-| `GET /api/ready` | `web/server/ready.ts` 校验 Host 和启动器发来的随机挑战。启动器验证响应签名后才发登录口令。 |
-| `POST /api/bootstrap` | `web/server/bootstrap.ts` 与同目录会话模块校验来源、有效期和单次使用，设置 HttpOnly、SameSite=Strict、Path=/api 的 Cookie，返回 CSRF 令牌。 |
-| `POST /api/control` | `web/server/control.ts` 校验 Host、Origin、会话、CSRF、请求格式与命令白名单，通过现有 IPC 客户端转发并返回结构化结果。 |
-
-Hono 仅监听 `127.0.0.1`，为页面和接口保留 `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`，登录和控制响应使用 `Cache-Control: no-store`。React 客户端通过同源相对路径发请求，渠道和 Agent 的公开信息仍来自 `capabilities`。
-
-开发及打包都验证同一套 Hono 路由。目标产物为 `dist/web/client/`（Vite 静态资源）和 `dist/web/server/main.js`（可独立启动、含所需运行依赖的 Node 服务入口）。安装版从自身所在路径定位这两项产物。替换 Next.js 后实际节省的空间和启动时间以安装包测量为准。
+1. `bind.ts` 核对机器人存在、渠道已启用、Agent 已注册，通过 `getSession(sessionId)` 确认原会话存在。只读本地会话信息即可，Agent 未启动或正忙均可绑定。查询失败与会话不存在分别报错。
+2. 机器人 ID 和 `(agent, sessionId)` 分别唯一。写配置时串行复核两个方向。同一对重复提交返回原 ID，冲突返回 `binding_conflict`，更换对象先解绑。配置保存成功后才更新运行状态。连接失败单独展示，已保存的绑定仍然有效。
+3. 解绑立即使旧绑定失效并断开连接。Web 携带当前 `bindingId`，CLI 可按机器人解绑或显式指定 ID。代次不匹配返回 `binding_changed`。删除机器人时同一次配置更新移除其绑定。
+4. 每次重绑生成新的 `bindingId`，包括绑定回原会话。尚未交给 Agent 的消息停止转发，已交给 Agent 的任务继续执行，旧结果不得发给新绑定。平台已经接收的发送请求无法撤回。
 
 ### 托盘打开管理页
 
 ```mermaid
 sequenceDiagram
-  participant T as tray
-  participant B as core/backend 与 IPC
+  participant T as tray/main.ts
+  participant I as ipc/client.ts
+  participant B as ipc/server.ts
   participant L as web/server 启动器
-  participant H as Hono 本机子进程
-  participant R as 浏览器与 React 页面
-  T->>B: 确保后台在线，提交 openWeb
-  B->>L: open()
-  L->>H: 按需启动，首次就绪时核验 GET /api/ready 签名
-  L-->>B: 本机 URL，片段携带新的一次性口令
-  B-->>T: 返回 URL
-  T->>R: 校验本机地址，打开默认浏览器
-  R->>H: GET / 并加载静态资源
-  R->>R: 读取口令并清除 URL 片段
-  R->>H: POST /api/bootstrap 换取 Cookie 和 CSRF
+  participant H as Hono
+  participant R as web/client
+  T->>I: requestControl 提交 web.open
+  I->>B: 确保后台在线并提交命令
+  B->>L: 打开管理页
+  L->>H: 启动或复用，核验就绪签名
+  L-->>B: 返回含一次性口令的本机 URL
+  B-->>I: URL
+  I-->>T: URL
+  T->>R: tray/browser.ts 校验本机地址并打开
+  R->>H: 加载页面，清除 URL 片段后 POST /api/bootstrap
+  H-->>R: 会话 Cookie 与 CSRF 令牌
   R->>H: POST /api/control 查询状态
-  H->>B: 通过 IPC 转发 status 并返回结果
+  H->>I: web/server/control.ts 调用 IPC 客户端
+  I->>B: status
+  B-->>I: 桥接状态
+  I-->>H: 校验响应
+  H-->>R: 显示状态
 ```
 
-### CLI 与 Web 绑定机器人
+`stb web open` 复用同一后台操作。每次打开签发新口令。托盘退出先等待在途启动结束，再关闭后台及 Web 子进程。
+
+## 5. 机器人消息如何流转
 
 ```mermaid
 flowchart TD
-  C["cli/channel · 解析 bind 参数"] --> Q["core/commands · bind"]
-  W["web/client · 确认机器人、会话和项目目录"] --> H["web/server/control · Hono 鉴权、CSRF、解析请求"]
-  H --> Q
-  Q --> I["core/backend/ipc · 提交同一结构化命令"]
-  I --> B["core/backend · 串行校验机器人、通道、原会话及待处理授权"]
-  B --> S["storage · 原子保存一对一绑定"]
-  S --> O["同一成功结果或错误码，由原入口呈现"]
-  B -->|"校验失败"| O
+  C["channels/平台 · 校验来源、解析文本和回复目标"] --> B["backend/bridge.ts · 取得当前绑定 ID 和连接"]
+  B --> V{"桥接运行且绑定和连接有效？"}
+  V -->|"否"| X["结束，不再转发或外发"]
+  V -->|"是"| A["agents/实现 · sendMessage"]
+  B -.->|"入站历史"| L["storage/messages.ts · 尽力追加 JSONL"]
+  A --> D["bridge.ts · 选择答复或公开错误提示"]
+  D --> K{"仍是原绑定和原连接？"}
+  K -->|"否"| X
+  K -->|"是"| R["channels/平台 · 按原目标回复，逐段复核"]
+  R -.->|"每个已确认提交的段"| L
+  R -->|"发送失败或结果未知"| E["记错误，停止本次回复"]
 ```
 
-相同绑定重复提交返回原 ID；机器人或会话已绑定其他对象时返回冲突。提交了 `expectedCwd` 就复核目录；提交了解绑的 `bindingId` 就复核绑定代次。Web 继续要求解绑带 ID。CLI 可按机器人解绑，脚本可显式提供绑定 ID 防止误解绑。
+- 入站时保留原机器人、聊天、回复目标、连接实例和 `bindingId`。在调用 Agent 前和每段外发前检查当前状态。断开后重连也不能让旧实例继续回包。平台专用回复上下文只交还原适配器。
+- `bridge.ts` 不排队、不去重、不调度并发。每次有效投递都独立交给 Agent。重复投递可能重复执行，并发消息可能乱序完成。Channel 按平台协议确认收件或推进游标，历史落盘和 Agent 完成均不作为 ACK 条件。
+- Agent 自行管理并发、排队和忙碌反馈。解绑后不再提交新任务，也不向 Agent 发送撤销请求。重启不恢复桥接任务，已收消息可能未执行或没有回包。
+- 外发失败或结果未知时只记错误，不重发、不补发。分段发送保留已确认的段。成功表示平台确认提交，实际送达需在原聊天核对。历史写入失败只记脱敏日志，不阻断后续处理。
 
-## 管理命令表
+## 6. 契约与模块扩展
 
-以下列出目标命令。现状为基线的 6 个子命令及 20 种管理 HTTP 命令。HTTP 通过已有 `POST /api/control` 白名单，CLI 和托盘直接使用本机 IPC，每种入口保留自己的身份校验和错误展示。
+### Agent
 
-| stb 命令 | 共用后台请求 | 现状与入口范围 |
+```ts
+type AgentResult =
+  | { success: true; text: string }
+  | { success: false; code: string; message: string }
+
+interface Agent {
+  id: string
+  name: string
+  listSessions(): Promise<Session[]>
+  getSession(id: string): Promise<Session>
+  sendMessage(sessionId: string, text: string): Promise<AgentResult>
+}
+```
+
+`Session` 至少有 ID 和可展示名称。`getSession` 找不到会话时返回明确的查询错误。执行时，`bridge.ts` 发送成功结果的 `text` 或失败结果的用户可见 `message`，记录 `code`。未预期的异常统一转换为安全提示，原始异常不发往聊天。
+
+Codex 从已有会话数据查询，执行时复核 Desktop 持锁身份，提交原会话队列，按关联 ID 查回同轮结果。Claude Code 从原目录续接，核对占用与返回的会话 ID。执行方式和必要的临时关联留在各自目录。后台不管理 Agent 任务，也不复制原会话文件。
+
+### Channel
+
+每个渠道在 `channels/<id>/` 导出稳定 ID、名称、公开接入方式、Zod 字段 Schema、授权接口和连接工厂。工厂接收机器人配置与入站回调，创建连接。授权成功时，`robots.ts` 只把凭据交给配置存储，向入口返回公开的机器人信息。
+
+```ts
+interface ChannelAuth {
+  start(input?: unknown): Promise<AuthResult>
+  status?(id: string): Promise<AuthResult>
+  submitPin?(id: string, pin: string): Promise<AuthResult>
+  cancel?(id: string): Promise<void>
+}
+
+interface ChannelConnection {
+  connect(): Promise<void>
+  disconnect(): Promise<void>
+  isConnected(): boolean
+  sendMessage(target: ReplyTarget, text: string): Promise<void>
+}
+```
+
+`AuthResult` 表达等待扫码、需要验证码、成功、失败、过期或取消。渠道在内部维护请求 ID、轮询、超时和验证码，只向入口公开当前步骤需要的字段。`ReplyTarget` 是渠道产生的原回复目标。发送时由适配器使用当前消息对应的发送上下文，在每段提交前复核有效性、成功后通知后台记录实际文本。上下文按调用隔离，不能用连接级的“最后一条消息”指代目标。
+
+| 渠道 | 私有实现 | 必须保持的行为 |
 |---|---|---|
-| `start / stop / status [--json]`、`--version` | start、stop、status；版本亦可本地读 | CLI、托盘已有；HTTP 可控制已启动后台 |
-| `web open / daemon shutdown` | openWeb、shutdown | 补 CLI；托盘已有打开和退出，退出额外关托盘 |
-| `channel list / agents list` | capabilities | 补 CLI，分别投影 channels、agents |
-| `channel robot list [--platform …]` | listRobots 或 status.robots | 补独立列表；HTTP 已能用 status |
-| `channel robot test / save / app-id / retry-name` | testRobot、saveRobot、getRobotAppId、retryRobotName | 补 CLI；HTTP 已有，遵循渠道扫码限制 |
-| `channel provision start / status / pin / retry / cancel / discard` | startProvisioning、provisioningStatus、submitProvisioningPin、retryProvisioning、cancelProvisioning、discardProvisioning | 补 CLI；HTTP 已有。请求 ID 串联操作 |
-| `channel bind / unbind / binding list` | bind、unbind、listBindings | 迁入现有 bind、unbind，补列表；HTTP 已有 |
-| `agents session list / show` | listWorkspaceSessions、getSessionWorkspace | 补按 Agent/会话直接查询；HTTP 已有 |
-| `channel message list --robot …` | 按机器人读取消息历史的新请求；已有 listRobotMessages 接收会话键 | 后台在同一次读取中核验 robotId、bindingId 并分页；保留已有 HTTP 按会话查询 |
+| 钉钉 | 应用凭据校验、Stream、心跳、重连和 ACK | 区分单聊用户与原群，按原目标回复 |
+| 飞书 | 扫码授权、SDK 长连接、事件响应和分段 | 群内按结构化 @ 匹配本机器人，按原消息 ID 回复并保留话题 |
+| 微信 | iLink 扫码、验证码、长轮询、批次游标、回复凭据和窗口 | 只处理本人消息，发送前检查身份与窗口。过窗、失败或结果未知均停止，新消息不触发旧答复补发 |
 
-首次启动时，后台在空数据根创建配置，第一条渠道事件到达时创建对应聊天日志。浏览器登录和就绪探测仍用专有 HTTP 路由。终端可查询注册渠道与 Agent 的公开能力；机器人列表、状态、错误和命令输出只返回公开字段。
+### 添加机器人与扩展模块
 
-## 落盘格式
+`robot add` 支持交互输入和 `--config` 读取字段。两者走同一授权和最终校验流程。扫码渠道仍需平台授权，终端显示二维码，必要时提示验证码。扫码、轮询、验证码和取消使用内部结构化请求，CLI 不单列 `provision` 命令组。PIN 和一次性口令不落盘。
+
+```mermaid
+flowchart TD
+  C["CLI 交互或配置文件"] --> R["backend/robots.ts · 调用渠道授权"]
+  W["Web 表单、扫码或验证码"] --> R
+  R --> A["channels/平台/auth.ts · 校验或完成授权"]
+  A --> S["storage/config.ts · 仅保存机器人和凭据"]
+  S --> U["新机器人未绑定，保持离线"]
+  U -->|"用户另行选择会话"| B["backend/bind.ts · 独立绑定"]
+  B -->|"绑定失败"| F["保留机器人，提示重新选择"]
+  B -->|"绑定成功"| K["robots.ts · 按桥接状态决定是否连接"]
+```
+
+图中省略了各入口共用的 IPC。添加机器人不需要会话，不预留会话，也不因后续绑定失败回滚机器人。Web 可以把两个操作串成向导。更新凭据时核对原平台和账户身份，切换账户应添加新机器人。
+
+新模块在自己的目录实现契约，在 `channels/index.ts` 或 `agents/index.ts` 手动注册一次。重复 ID 报错，未启用模块不初始化私有 SDK。不扫描目录或生成注册文件。沿用现有能力时无需修改 `core`、CLI 或 Web。新依赖、资源和许可证按打包需求处理。
+
+## 7. Web 管理页
+
+React + Vite 构建静态页面，Tailwind CSS 管理样式。优先复用 shadcn/ui 的输入、按钮、对话框、表格等组件。业务组件组合基础组件，表单、扫码、验证码各复用一套。服务端将渠道 Zod Schema 转为公开描述，包含字段名、标签、类型、必填、敏感输入标记和接入方式。CLI 和页面按描述渲染，后台使用原 Schema 最终校验，不传递 SDK、私有 Schema 函数或已保存的凭据。
+
+Hono 通过 `@hono/node-server` 在 `127.0.0.1` 提供同源静态资源和三个接口。管理 WebSocket 不在首版范围。构建产物是 `dist/web/client/` 和 `dist/web/server/main.js`，安装版从自身位置定位。
+
+| 接口 | 处理文件 | 行为 |
+|---|---|---|
+| `GET /api/ready` | `web/server/ready.ts` | 校验 Host 和随机挑战，启动器验证签名后发放口令 |
+| `POST /api/bootstrap` | `web/server/bootstrap.ts` | 校验来源、时效和单次使用，设置 HttpOnly、SameSite=Strict、Path=/api 的 Cookie，返回 CSRF 令牌 |
+| `POST /api/control` | `web/server/control.ts` | 校验 Host、Origin、会话、CSRF、Schema 和命令白名单，转发允许的请求 |
+
+Web 不允许远程调用退出后台或再次打开管理页等本机操作。未知 API 返回错误，登录和控制响应使用 `Cache-Control: no-store`。保留 `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`。
+
+## 8. 本地文件
 
 ```text
 ~/.session-to-bot/
-  .session-to-bot.config.json
-  channel/<平台>/<机器人键>/chats/<聊天键>.jsonl
+├── .session-to-bot.config.json
+└── channels/<channelId>/<robotId>/<chatId>.jsonl
 ```
 
-`SESSION_TO_BOT_HOME` 继续支持隔离运行。机器人键与聊天键建议分别用原 ID 的 UTF-8 SHA-256 小写十六进制，以统一处理大小写、斜杠、Windows 保留名和超长 ID。记录保留原 ID；平台目录来自已验证的注册标识。运行时可创建锁、鉴权及原子替换用的临时文件。产品运行路径使用 JSON/JSONL，无 SQLite、AES 凭据文件或 Agent 历史副本。
+`SESSION_TO_BOT_HOME` 可覆盖根目录。路径示意中的机器人与聊天 ID 由 `messages.ts` 编为安全文件名，建议取 UTF-8 SHA-256 小写十六进制，原始 ID 留在记录内。渠道 ID 取自已验证的注册表。运行时允许本机鉴权、锁和临时文件。无需 SQLite、加密凭据库或 Agent 历史副本。
 
-下面的配置仅为虚构示例。渠道决定 credentials 对象的具体字段。`executionRevision` 沿用既有绑定版本。
+### 配置必须可靠保存
 
 ```json
 {
-  "schemaVersion": 1,
-  "robots": [{"id":"R1","channelId":"dingtalk","name":"示例机器人","account":"demo-account","credentials":{"appKey":"example","appSecret":"example-only"}}],
-  "bindings": [{"id":"B1","robotId":"R1","session":{"agent":"codex","sessionId":"S1","cwd":"D:/Example"},"executionMode":"desktop-queue","executionRevision":0}],
-  "pendingRegistrations": [],
+  "robots": [
+    {"id":"R1","channelId":"dingtalk","name":"工作助手","account":"demo","credentials":{"appKey":"example","appSecret":"example-only"}}
+  ],
+  "bindings": [
+    {"id":"B1","robotId":"R1","agent":"codex","sessionId":"S1"}
+  ],
   "channelState": {}
 }
 ```
 
-配置保存身份与账户唯一性、绑定、已持久化的扫码预留及回执、每机器人游标和按绑定隔离的限时回复上下文。仅存内存的一次性 PIN 和临时登录口令继续按生命周期失效。既有 Agent 发现机制和微信启用开关沿用当前行为。配置的明文字段可供当前用户读取；公开响应、日志、验收报告使用脱敏视图。配置临时文件与主文件使用同样的用户访问范围。
+只有后台取得数据根独占写权后才能初始化或修改配置。`config.ts` 串行校验并更新最新快照，同目录临时文件刷盘后原子替换，成功才发布内存状态。写入失败保留前一版并返回错误。配置损坏时报告位置并保留原件。凭据明文保存，主文件及临时文件限制在当前用户范围，日志、状态、列表和报告不含凭据。`channelState` 只保管渠道需要的私有协议状态，例如游标。
 
-下面六行展示一条普通渠道投递。示例使用虚构且缩短的长回复与分段，末行之后进程退出，只能确认第一段已提交。`seq` 是数据根内单调的事件序号，`deliveryId` 在接收时分配，此后保持稳定。时间为 Unix 毫秒，分段从 0 开始。
+### 历史尽力写入，永久保留
 
 ```jsonl
-{"v":1,"seq":1,"at":1800000000000,"kind":"accepted","deliveryId":1,"channelId":"dingtalk","robotId":"R1","chatId":"C1","messageId":"M1","senderId":"U1","senderName":"小林","chatName":"项目群","text":"进展如何？","replyTarget":{"type":"group","id":"C1"},"binding":{"id":"B1","robotId":"R1","session":{"agent":"codex","sessionId":"S1","cwd":"D:/Example"},"executionMode":"desktop-queue","executionRevision":0}}
-{"v":1,"seq":2,"at":1800000000010,"kind":"executionStarted","deliveryId":1,"attemptId":"A1","checkpoint":{"version":1,"clientUserMessageId":"A1","observeUntil":1800001800010}}
-{"v":1,"seq":3,"at":1800000000300,"kind":"checkpoint","deliveryId":1,"attemptId":"A1","patch":{"queueItemId":"Q1"}}
-{"v":1,"seq":4,"at":1800000000400,"kind":"resultSaved","deliveryId":1,"outcome":"completed","text":"第一段。第二段。"}
-{"v":1,"seq":5,"at":1800000000410,"kind":"replyStarted","deliveryId":1}
-{"v":1,"seq":6,"at":1800000000420,"kind":"submitted","deliveryId":1,"part":0,"text":"第一段。"}
+{"type":"in","channelId":"dingtalk","robotId":"R1","chatId":"C1","bindingId":"B1","messageId":"M1","time":1800000000000,"text":"检查进度"}
+{"type":"out","channelId":"dingtalk","robotId":"R1","chatId":"C1","bindingId":"B1","time":1800000005000,"text":"检查完成"}
 ```
 
-普通渠道在整次发送前持久化 replyStarted，平台确认回调记录真实分段。微信在结果保存时确定分段，每段发送前另写 sendStarted。示例表达持久化边界，普通渠道的历史只展示入站和已提交段，微信继续展示待发及未知状态。历史条目使用稳定的数值 ID，按 `(occurredAt,id)` 排序。历史查询增加 `listRobotHistory({robotId, expectedBindingId?, before?})`。后台在同一个快照中选定绑定、校验绑定并查询，返回 bindingId。后续页必须携带第一页的 bindingId，换绑返回 binding_changed；Web 按会话翻页时同样提交 expectedBindingId。
+`messages.ts` 按聊天串行追加完整行，时间为 Unix 毫秒。只记录入站和已确认提交的出站文本。无检查点、任务结果副本、去重索引、自动清理或压缩。平台消息 ID 仅作信息记录。历史缺失不改变消息执行结果。
 
-## 持久化与故障恢复
+按机器人跨聊天分页，按时间倒序，同毫秒用聊天文件键和行偏移稳定区分。历史归机器人所有，未绑定及换绑后都能查询。`bindingId` 只标记当时的绑定，翻页不校验当前绑定。重启不从历史重放任务。
 
-- **单写者。** 后台在打开存储前取得数据根的独占写权，IPC/UI/CLI 统一提交给它。锁持有者异常退出后由操作系统释放或验证进程身份后接管。配置写同目录临时文件、刷盘、原子替换。机器人、预留凭据、绑定等同一次配置更新一并提交。格式未知或中部损坏时报告路径和位置，停止写入并保留原件。
-- **收件去重。** 以 `(robotId,messageId)` 跨聊天去重。单条 accepted 同时保存消息和绑定快照，无绑定写 ignored。完整一行持久化后方可确认平台收件；重投只确认既有记录。若微信回复上下文需要跨文件写入，先把该入站专属的上下文版本写配置，随后在 accepted 引用并激活；崩溃后孤立版本可回收，重投不会刷新窗口。整批有效入站均已提交后才持久化游标。
-- **重启重放。** 按 seq 重放事件恢复状态，再按现有队列规则挑任务：held 阻断同一会话，恢复执行、撤销和重新就绪的回复优先于新 pending，同级按原投递 ID；解绑令执行中的任务进入撤销。到期的 pending、reply_ready、reply_waiting 置 expired。终止的半行只隔离并修复尾部，已完整的前缀保持；内部索引可以从文件重建。调用 Agent 前持久化 attemptId 与初始 checkpoint。Codex 保存后续队列标识，按同一关联查回；Claude 已启动却无确定结果时标为 uncertain。结果落盘后进入回包，重启后不会重新执行。
-- **外部发送。** 钉钉和飞书用整次 replyStarted 防止重发，成功回调才写 submitted，中断后结束该次回复并标 uncertain。微信使用逐段 sendStarted 防止重发，微信仅在同绑定本人新消息重新激活窗口后补确定未尝试的后续段，未知段不重发。发送前仍复核绑定、连接和回复目标。
-- **清理与查询。** 继续保留 90 天可见消息，压缩按聊天写临时文件并原子替换；未决任务和维持去重所需的最小标记单独保留。跨聊天重建时维持去重键、稳定历史游标及序号高水位；高水位可写入配置并预留号码段，允许空号。配置变更与日志追加共用写入顺序，已记录的任务始终使用其绑定快照。
+## 9. 首版验收
 
-## 首版验收
-
-1. 在空的隔离目录分别从托盘和 CLI 启动，确认只有一个写者，默认配置可读；打开管理页并读取状态。
-2. 创建机器人、选择 Agent 原会话并绑定。CLI 和 Web 获取相同的绑定 ID 与冲突结果；公开响应中仅包含公开字段。
-3. 用一条入站消息及两段回复核对渠道 JSONL。终止并重新启动同一版本，验证去重、已保存结果和发送回执仍然有效。
-4. 构建产物、测试及运行配置中消除对全局工具目录的引用。更改飞书的分段策略，只需运行和修改飞书实现及其测试；微信的策略与已记录分段保持独立。
-
-路径键编码和事件字段属于本设计的实现选择。验收分别记录 Windows/macOS 安装版与实际运行的平台。详见[实施计划](../plans/2026-12-08-stb-cli-jsonl.md)。
+1. 空目录查询会话只拉起管理后台。托盘复用同一进程打开管理页。只有开启桥接且已有绑定的机器人才上线。
+2. CLI 和 Web 分别完成添加和绑定。同一绑定返回原 ID，两个方向冲突都拒绝。Agent 离线仍能绑定存在的会话。
+3. 在途解绑并重绑同一会话，旧任务继续、旧回复丢弃。重复投递两次会独立转发两次。外发失败或未知均不补发。
+4. 配置写失败时操作不生效。历史写失败时继续桥接。换绑、解绑后历史仍按机器人可见。
+5. 用模拟渠道和 Agent 验证手动注册及表单复用，核对三平台协议差异。离线测试、安装版检查与真实平台收发分别记录。

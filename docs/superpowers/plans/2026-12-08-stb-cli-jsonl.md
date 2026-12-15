@@ -1,59 +1,131 @@
-# stb 命令与本地文件存储实施计划
+# stb 架构实施计划
 
-2026-12-08 · 待评审 · [配套设计与流程图](../specs/2026-12-08-stb-cli-jsonl-design.md)
+> 执行本计划时使用 Superpowers 的 executing-plans 逐项推进。每个复选框记录一次可核对的工作。
 
-**目标**　从空数据目录交付可用的 `stb`。CLI、托盘和 Web 共享管理命令；机器人配置与凭据写入明文 JSON，渠道消息和投递状态写入 JSONL，AI 会话由对应 Agent 自己管理。
+**目标**　从空目录启动 `stb`，用终端或 Web 添加机器人、绑定原会话，并在原聊天收到答复。
 
-**实施环境**　使用仓库 `.node-version` 指定的 Node 24、pnpm 10.31.0、Commander.js 14、Vitest、React、Vite 和 Hono（Node 适配器）。以下任务均为待实施项，可依次验收。
+**架构**　三个管理入口共用 Zod 和本机 IPC。后台负责配置与桥接，渠道负责接入与收发，Agent 负责执行。按依赖顺序先构建可单测的模块，再切换入口。
 
-## 1. 建立目录边界，拆掉全局 lib
+**技术栈**　Node.js 24（仓库 `.node-version`）、pnpm 10.31.0、TypeScript、Vitest、Commander.js、Zod、React、Vite、Tailwind CSS、shadcn/ui、Hono 和 `@hono/node-server`。
 
-- [ ] `src/core/{commands,models,ports}.ts` 只声明跨模块数据和接口。原 `src/application/dispatcher.ts` 按接收、执行、回复拆到 `src/core/messages/`；原 runtime、provisioning、registry、daemon 归到 `src/core/backend/`。进程入口装配具体实现。
-- [ ] 逐个处理 `src/lib/path.ts`、`path-rules.ts`、`fs.ts` 的消费者，包括两个 Agent、钉钉名称查询、后台 IPC 和 `web/server/`。可直接表达的操作用 Node 标准库；需要语义校验时仅在调用模块旁保留所用函数。将 `path.test.ts`、`tests/path-types.ts` 的相关用例分配给实际消费者，覆盖本机/POSIX 路径区分、Windows 路径和目录包含判断。
-- [ ] `src/lib/fragments.ts` 的逻辑分别归 `channels/feishu/` 和 `channels/weixin/`。为需要在首次发送前固定分段的渠道，在 `core/ports.ts` 声明可选能力 `prepareReplyParts(text: string): string[]`；微信自己实现，后台保存返回值并在恢复时直接读取。飞书仍可在实际发送时按本平台策略分段。分别验证中文和 emoji 在 3000 UTF-8 字节边界处完整。
-- [ ] 拆分 `src/lib/identity.ts`。调度器、注册表和仓储按需各自实现本地查找键；接口传 `SessionKey`。将跨模块的 `RegistrationExpired`、`BindingConflictError` 判断改成端口声明的稳定结果码。存储负责历史保留期，微信负责入站时间，Web 从后台分页结果决定展示。逐个核对生产实现与测试中的 `instanceof`、常量和导入引用。
-- [ ] 清除 `src/lib/` 及其导入。更新 `eslint.config.mjs`、`tsconfig.paths.json`、`scripts/verification/dependencies.mjs`、渠道指南及路径测试。边界检查覆盖跨模块私有路径、重导出与动态导入，允许装配入口导入适配器；用一个违规样例和两份合法的同名私有函数验证规则。执行 `pnpm run check:boundaries`、`pnpm run lint`、`pnpm run typecheck`。
+**设计依据**　[stb 架构设计](../specs/2026-12-08-stb-cli-jsonl-design.md) · 2026-12-15 修订，以下任务尚未执行。
 
-- [ ] 增加通用模块发现构建步骤，以 `src/channels/*/module.ts`、`src/agents/*/module.ts` 为唯一发现入口；生成输出内的静态清单、校验同类 ID 唯一，按需加载。把现有三渠道和两个 Agent 的工厂、启用条件、依赖和可选打包步骤移入各自目录；替换 `src/bootstrap/{registry,daemon}.ts` 中的具名装配以及根构建脚本逐个点名 SDK 的做法。核验模块私有资源和许可证进入 Windows/macOS 产物。
+## 统一约束
 
-## 2. 从空目录创建主配置
+- 只实现首版新安装。构建、测试和运行路径都移除 SQLite、凭据加密、Next.js 和全局工具目录，不写升级工具。
+- `src/core/` 生产文件采用设计第 2 节的 11 个文件。根目录只放契约。后台使用接口，装配入口读取两个手动注册表。禁止在通用模块按厂商名分支。
+- 任务 1–5 可独立验证新模块。新旧入口切换期间保持基线代码可编译，任务 6–8 切换消费者后清理废弃实现。只保留一套正式运行路径。
+- 测试采用临时 `SESSION_TO_BOT_HOME`、虚构凭据、模拟网络和 Agent。不得使用日常机器人做自动化验收。真实扫码、收发另按授权执行。
+- 每项先写失败用例，运行该项验证命令确认失败原因，再实现、复跑并单独提交相关文件。涉及实际渠道行为前阅读对应 `src/channels/<id>/AGENTS.md`，同次同步更新。涉及正式界面前阅读 `docs/design/AGENTS.md` 和对应每日清单。
 
-- [ ] 实现 `core/backend/storage/home.ts` 和 `config.ts`。Windows/macOS 默认根均为 `~/.session-to-bot/`，`SESSION_TO_BOT_HOME` 可覆盖。数据根不存在时创建目录，取得独占写权后初始化 `.session-to-bot.config.json`。默认机器人、绑定、接入预留为空；已有的有效配置在正常重启时重新读取。
-- [ ] 提供 `readConfig(home)` 与串行 `updateConfig(change)`。同目录临时文件刷盘后原子替换，成功后再发布内存版本。绑定唯一性、凭据与接入预留在一次配置变更内落盘。CLI/HTTP 的公开视图和日志剔除凭据。
-- [ ] 在 `config.test.ts` 验证首次启动、两个进程竞争同一根、重复绑定返回同一 ID、冲突绑定、替换失败后仍能读取前次配置、损坏配置被保留并报错。用虚构凭据验证明文配置可读，公开状态不泄露它。
+## 1. 先确定契约和模块依赖
 
-## 3. 实现渠道 JSONL 和按绑定分页
+**文件**　`src/core/{commands,models,ports}.ts`、`src/core/commands.test.ts`、`package.json`、`pnpm-lock.yaml`、`scripts/verification/dependencies.mjs`。
 
-- [ ] 在 `core/backend/storage/{chat-log,history}.ts` 实现事件追加、重建索引、压缩。路径为 `channel/<平台>/<机器人键>/chats/<聊天键>.jsonl`。机器人及聊天键分别取原 ID 的 UTF-8 SHA-256 小写十六进制。先写完整行并刷盘，再更新内存索引和确认收件。重启时只修复尾部半行；中段损坏报告位置并保留原件。
-- [ ] 按 `(robotId,messageId)` 去重，一条 accepted 同时保存入站和绑定快照。无绑定记 ignored。跨聊天重建时维持全局事件序号、稳定历史 ID、去重键及未决任务。压缩按聊天原子替换，保留 90 天可见历史及恢复所需的最小状态。
-- [ ] 在同一次读取中按 robotId 解析绑定并查询历史；以 `(occurredAt,id)` 分页，后续页复核第一页的 bindingId。换绑后 CLI 和 Web 均返回 binding_changed。验证同毫秒分页、同名群隔离、非法文件名、跨聊天重复消息和压缩中断。
-- [ ] 微信对收到的回复上下文在配置中先写候选版本，持久化新 accepted 后才激活；孤立候选和重复入站都不能刷新窗口。整批有效入站提交后再保存游标。运行 `pnpm exec vitest run src/core/backend/storage`。
+- [ ] 用 `pnpm add zod` 引入运行依赖。在 `commands.test.ts` 验证正常请求、缺字段、无效命令和错误响应形状。先运行 `pnpm exec vitest run src/core/commands.test.ts`。
 
-## 4. 接通平台与 Agent，验证日常中断恢复
+```ts
+const bind = { command: 'channel.bind', data: { robotId: 'R1', agent: 'codex', sessionId: 'S1' } }
+expect(controlRequest.safeParse(bind).success).toBe(true)
+expect(controlRequest.safeParse({ ...bind, data: { agent: 'codex' } }).success).toBe(false)
+expect(controlRequest.safeParse({ command: 'channel.provision' }).success).toBe(false)
+```
 
-- [ ] 文件仓储接入唯一后台。删除 `src/infrastructure/sqlite/` 的运行实现，将开发测试夹具改为临时 JSON/JSONL 数据根；同步移除项目中仅服务于 SQLite 或加密凭据的脚本、测试和构建引用。
-- [ ] 在调用 Agent 前写 attemptId、checkpoint。Codex 按原关联查回；Claude 已执行而结果无法确认时标 uncertain。结果落盘后只进入回包。held 阻断同会话，恢复中任务和重新就绪的回包优先于新任务。
-- [ ] 普通渠道先记 replyStarted，经平台确认后逐段记 submitted。微信先持久化尚未尝试的分段，每段外发前记 sendStarted；只有同绑定本人新消息可以激活待发段。持久化失败则停止对应的外部动作。
-- [ ] 在 `src/core/messages/recovery.test.ts` 用模拟端口断言执行与发送次数：入站失败不确认、同一消息仅执行一次、结果落盘后中断不再执行、第二段回执未知不重发、解绑后的旧答复不发到新聊天。分别验证两个 Agent 与三种渠道，更新渠道指南中的存储边界和测试命令。运行 `pnpm exec vitest run src/core src/channels src/agents`。
+- [ ] 根据设计第 3、4 节建立 `controlRequest` 和逐命令响应 Schema。命令名以点连接 CLI 路径，`--version` 和帮助仅本地执行。另列接入过程中的内部授权请求。由 `z.infer` 推导类型，在响应 Schema 排除机器人凭据、PIN 及私有回复上下文。
+- [ ] 将设计第 6 节的 `Agent`、`AgentResult`、`ChannelAuth`、`ChannelConnection` 及 Web 生命周期契约放入 `ports.ts`。`models.ts` 定义 `Session`、机器人、绑定、入站事件、仅内存使用的 `ReplyTarget`、聊天历史行和分页游标。约定历史字段见设计第 8 节。
+- [ ] 在边界检查中加入合法装配和非法跨模块导入样例。复跑契约测试及 `pnpm run check:boundaries`。提交 `feat: 定义共享命令与适配器契约`。
 
-## 5. 提供 stb 命令、托盘与管理页
+## 2. 区分必须保存的配置与尽力写入的历史
 
-- [ ] `src/cli/main.ts` 注册 `new Command('stb')`。在 `cli/channel/`、`cli/agents/` 实现设计中的命令树；`stb agents session list --agent codex` 发送 listWorkspaceSessions，`stb channel bind --robot R1 --agent codex --session S1` 发送 bind。验证帮助、必填参数、列表 JSON、冲突和失败退出码。
-- [ ] 共用绑定处理放到 `core/backend/bind.ts`；CLI 支持可选 expectedCwd、bindingId，Web 保留登录态、CSRF、项目目录校验和解绑代次核对。CLI 与 Web 绑定同一机器人/会话得到同一绑定 ID；冲突和换绑分页用两个实际入口验证。
-- [ ] 将 React 页面、样式、图片和组件测试移到 `src/web/client/`，以 `index.html`、React 挂载入口和 Vite 配置输出 `dist/web/client/`。页面标题和图标移入 HTML，图片使用 Vite 资源 URL。浏览器继续从 URL 片段读取登录口令，清除片段，再按同源路径请求接口。
-- [ ] 在 `src/web/server/{main,bootstrap,control,ready}.ts` 组装 Hono 路由和静态服务，同目录维护登录会话和生命周期控制器。沿用 Host/Origin、一次性口令、Cookie、CSRF、命令白名单、就绪签名及安全响应头。路由测试覆盖正常登录、口令重放、跨来源、错误 CSRF、非法命令、错误就绪证明及未知 API 路径；用注入的 IPC 客户端断言被拒请求不会提交到后台。
-- [ ] 更新 `package.json`、锁文件和 TypeScript 构建范围。用 Vite 构建前端，用 Node 目标打包 Hono 入口及运行依赖至 `dist/web/server/main.js`。更新 `dev:web`、`build:web`、`scripts/package.ts` 和 Web 子进程寻址，清除 Next.js 依赖、配置、standalone 复制及相关构建检查。在开发目录与解包产物分别验证静态资源和三个 API。
-- [ ] 更新 `package.json` 的 bin、Windows `stb.cmd`、macOS `bin/stb`、README 和开发指南。用独立 CLI 进程确认命令发现方式与退出状态；覆盖 `channel robot`、`channel provision`、`channel message list` 及 `agents session show` 各分支。运行 `pnpm exec vitest run src/cli src/tray src/web`。
+**文件**　新增 `src/core/backend/storage/{config,messages}.ts` 和同名 `.test.ts`。
 
-- [ ] CLI 从 capabilities 读取可用 ID；Web 从同一响应生成选项、配置字段和操作。消除固定 Agent choices、硬编码平台分组，以及 IPC 解码、存储和调度中以厂商名选择行为的分支。用未知名称但能力已知的模块验证默认图标、字段、错误与回包。
+- [ ] 在临时空目录启动两个写进程，验证只有一个获得锁。模拟配置损坏、临时文件刷盘失败及原子替换失败，断言原文件和可见内存状态均不变。运行 `pnpm exec vitest run src/core/backend/storage`。
+- [ ] `config.ts` 实现 `readConfig()` 与串行 `updateConfig(change)`。每次基于最新快照执行变更，写同目录临时文件、刷盘、替换后再更新内存。默认根 `~/.session-to-bot/`，文件 `.session-to-bot.config.json`，明文凭据和渠道私有状态限当前用户读取。
+- [ ] `messages.ts` 提供 `appendMessage(row)` 和 `listMessages({ robotId, before, limit })`。`channels/<channelId>/<robotId>/<chatId>.jsonl` 的后两级 ID 安全编码。按文件串行追加，合并多聊天历史时使用时间、文件键和行偏移分页。缺失文件视为空历史，写入错误上报桥接层，不把错误吞成写入成功。
+- [ ] 覆盖相同平台消息 ID 连续两次、同毫秒跨聊天翻页、换绑前后混合、解绑后查询、超长 ID、路径分隔符及超过 90 天的记录。断言条目都可读且不因重启删除。复跑存储测试。提交 `feat: 实现 JSON 配置和按聊天追加的永久历史`。
 
-## 6. 全新安装验收
+## 3. 手动注册渠道和 Agent
 
-- [ ] 将 `scripts/verification/`、包检查及 CI 的输入改为新建隔离根或本版生成的合成文件。同步清理指向已删除脚本、全局工具文件和 SQLite 夹具的配置。检查产物依赖及入口名称，正式安装包只携带本版运行所需文件。
-- [ ] 干净检出依次执行 `pnpm install --frozen-lockfile`、`pnpm run check:boundaries`、`pnpm run lint`、`pnpm test`、`pnpm run typecheck`、`pnpm run build:node`、`pnpm run build:web`。检查 `src/lib` 目录不存在，应用导入和构建产物无全局工具或 SQLite 依赖。
-- [ ] Windows x64 执行 `pnpm run dist:win:setup`，macOS 执行 `pnpm run dist:mac`。各自全新安装并运行 `stb --version`、`stb agents session list --agent codex`。记录实际后台 PID、程序路径和数据根。用模拟机器人验收绑定、收发分段与同一版本重启；安装版结果和真实平台结果分别记录。
+**文件**　`src/channels/index.ts`、`src/agents/index.ts`，三个渠道各自的 `index.ts`、`schema.ts`、`auth.ts`、`connection.ts` 和私有适配器，`src/agents/{codex,claude}/`。测试在各模块旁边。
 
-- [ ] 在安装版从托盘打开管理页：核验本机监听和就绪证明，加载页面、图标与样式，换取 Cookie 并成功读取状态。再次打开复用同一个服务并签发新口令，后台退出时子进程随之关闭。用相同平台、架构、压缩方式和其余依赖的基线对比包体与 Web 资源体积；在相同机器和初始状态下记录从点击到首次成功显示状态的耗时。分别报告测量值和未测平台。
-- [ ] 在临时源码副本做两次独立的目录扩展验收。第一次只添加 `src/channels/demo/module.ts` 及其同目录测试和资源，用原有 Agent 完成收件回包；第二次只添加 `src/agents/demo/module.ts` 和同目录文件，用原有渠道完成列表、绑定与执行。每次均重新构建，核对 CLI 能力列表、Web 表单或会话选择、离线产物发现及投递次数。比较源文件清单与内容，断言模块目录以外零手改；另测重复 ID 构建失败、未启用模块 SDK 不初始化。钉钉 ACK、飞书群 @ 与原消息回复、微信窗口和未知段各有独立回归。
+- [ ] 用假模块测试重复注册、未启用 SDK 惰性加载和公开描述。运行 `pnpm exec vitest run src/channels src/agents`。完成后再用相同命令验证。
+- [ ] 两个 `index.ts` 手动列出模块，删除对自动发现步骤的需求。渠道公开名称、接入方式及序列化字段描述，私有 Schema 负责最终校验。授权通过 `start/status/submitPin/cancel` 中适用的方法完成。模拟扫码过期、取消、验证码错误、成功和凭据不外泄。
+- [ ] 钉钉验证应用凭据、Stream ACK 和群聊目标。飞书验证结构化 @、原消息话题和分段回调。微信验证本人、游标、回复窗口、未知回执及新入站不再补发。三个渠道各自维护重连、心跳或轮询。发送前逐段复核当前消息关联，成功后报告实际提交的段。用同一连接并发处理两个聊天，确认不会串用目标。
+- [ ] 按 `Agent` 契约实现本地 `listSessions/getSession` 与 `sendMessage`。模拟 Desktop 离线时仍能查到 Codex 原会话，执行时检查持锁者、入原队列并查回同轮结果。模拟 Claude 忙碌与返回错误会话 ID。失败只暴露安全的 `code/message`，并发策略由各自实现决定。
+- [ ] 同步三份渠道指南。增加模拟平台和 Agent，只改对应目录和手动注册项，确认能列出、调用且 `core` 不需要变化。提交 `feat: 将授权连接和执行策略归还各适配器`。
 
-**完成条件**　从空目录可启动、绑定、处理消息并查看历史；同一版本中断重启可恢复且不重复执行或发送。符合现有契约的新渠道或 Agent 仅需提交其目录中的文件。设计、命令帮助和实际安装产物一致。
+## 4. 机器人与绑定独立管理
+
+**文件**　新增 `src/core/backend/{robots,bind}.ts` 和同名测试，替换 `src/application/{runtime,provisioning}.ts` 中相应职责。
+
+- [ ] 使用模拟连接和真实临时配置，先运行 `pnpm exec vitest run src/core/backend/robots.test.ts src/core/backend/bind.test.ts`。覆盖创建、查询、测试、更新、删除、重复绑定、双向冲突和并发申请同一会话。
+- [ ] `robots.ts` 调用渠道授权，成功只保存机器人和凭据。授权失败不留下半个机器人。测试连接不收件。更新时拒绝更换平台或账户。保存成功再更新连接集合，连接失败与配置失败分别返回。
+- [ ] `bind.ts` 的 `bind({ robotId, agent, sessionId })` 先查询原会话，再在 `updateConfig` 里复核机器人和两个唯一键。相同绑定返回原 ID。`unbind({ robotId, bindingId? })` 核验可选代次，删除机器人时一并删除绑定。重绑生成新 ID。
+- [ ] `robots.ts` 以 `bridgeRunning && hasBinding` 决定连接，失效时先让旧连接无法提交再断开。验证管理后台单独启动时零连接，运行中绑定只连接一次，解绑立即断开，旧 ID 无权解绑新绑定。复跑两组测试。提交 `feat: 分离机器人接入和会话绑定`。
+
+## 5. 用一个 bridge.ts 完成收发
+
+**文件**　新增 `src/core/backend/bridge.ts`、`bridge.test.ts`。将 `src/application/{dispatcher,combinations,recovery,windowed-replies}.test.ts` 中仍适用的场景迁入新测试。
+
+- [ ] 用可手动完成的 Agent Promise 模拟在途解绑。`fixture` 提供已开启桥接的 R1、已有会话 S1 和指向 C1 的消息，`started` 在 `sendMessage` 被调用时兑现。运行 `pnpm exec vitest run src/core/backend/bridge.test.ts`。
+
+```ts
+const job = fixture.receive()
+await fixture.started
+await fixture.unbind()
+await fixture.bindSameSession()
+fixture.resolveAgent({ success: true, text: '旧结果' })
+await job
+expect(fixture.sendReply).not.toHaveBeenCalled()
+```
+
+- [ ] `bridge.ts` 捕获绑定 ID、连接实例和回复目标。入站历史追加捕获错误，调用 Agent 前复核，按 `AgentResult` 选择正文或公开提示。把每次调用的有效性检查和已提交段回调随回复上下文传给渠道，不在连接实例上共享当前请求。
+- [ ] 断言同一消息两次投递调用 Agent 两次，第二次可在第一次结束前交给适配器。历史写失败仍执行并回复。未提交即解绑不执行，已提交则不取消。第二段失败或结果未知，历史只有首段，重启和下条入站均不补发。
+- [ ] 复跑桥接测试，验证无任务日志、历史重放或公共队列。提交 `feat: 简化桥接及按绑定复核的原路回复`。
+
+## 6. 装配后台、本机 IPC 和托盘
+
+**文件**　`src/core/backend/main.ts`、`src/core/backend/ipc/{client,server}.ts`、`src/tray/{main.ts,launch.cts,browser.ts}` 中对应入口，测试 `src/core/backend/ipc/control.test.ts` 和 `src/tray/`。
+
+- [ ] 从 `src/infrastructure/ipc/` 迁入本机身份校验和进程竞争测试。先运行 `pnpm exec vitest run src/core/backend/ipc src/tray`。对每个命令记录后台启动次数、收件连接数和实际分发次数。
+- [ ] `requestControl(request)` 按设计第 3 节选择是否拉起后台。区分尚未建立连接和发送后连接中断，后者禁止自动重发。`server.ts` 在鉴权和 Schema 校验后用 `switch` 直接分发。未知命令、非法输入和鉴权失败均不得进入业务函数。
+- [ ] 将 `src/bootstrap/daemon.ts` 的装配和进程生命周期移到 `main.ts`，注入两个注册表、存储和 Web 生命周期端口。`start` 开启收件，`stop` 只停止桥接，`daemon shutdown` 同时退出后台与 Web。托盘打开页面前复核本机 URL，退出等待在途启动。
+- [ ] 验证空目录并发调用只产生一个后台，`status` 不唤起后台，打开管理页不触发收件。复跑 IPC 和托盘测试。提交 `feat: 接入按需启动和直接分发的本机管理服务`。
+
+## 7. Commander.js 命令树
+
+**文件**　`src/cli/main.ts`、`src/cli/channel/{bind,unbind}.ts`、`src/cli/channel/robot/`、`src/cli/agents/`、`src/cli/main.test.ts`、根 `package.json`。
+
+- [ ] 注入模拟 `requestControl` 与终端输入输出，先运行 `pnpm exec vitest run src/cli`。比对设计第 3 节的完整帮助树，缺少 `--robot` 时请求次数必须为零。
+- [ ] `new Command('stb')` 注册命令，`cli/channel/bind.ts` 直接提交 `channel.bind`。实现 `channel list`、`robot list/add/show/update/remove/test`、`bind/unbind`、`binding list`、`message list` 和 `agents list/session list/session show`。查询支持 `--json`，失败返回非零退出码。
+- [ ] `robot add` 交互输入和 `--config` 产生相同请求。验证敏感字段不回显、无效配置不写入、扫码显示二维码、PIN 和取消走内部授权步骤。`--version` 读取根包版本。复跑测试。提交 `feat: 提供完整 stb 命令树`。
+
+## 8. 复用管理页组件，切换到 Vite 和 Hono
+
+**文件**　`src/web/client/index.html`、`src/web/client/components/`、`src/web/server/{main,ready,bootstrap,control}.ts`、同目录会话和启动器模块、Vite 配置、`package.json`、`pnpm-lock.yaml`、`scripts/package.ts`。
+
+- [ ] 迁移 `src/web/app/` 页面和组件测试。先运行 `pnpm exec vitest run src/web`。断言添加成功但绑定冲突时机器人仍可查询，未绑定及换绑后均可按机器人查看历史。
+- [ ] React + Tailwind CSS 组合 shadcn/ui 的基础组件。`channel-form.tsx`、`channel-qrcode.tsx`、`channel-pin.tsx` 消费公开描述，新增同类模拟平台无需定制页面。保留错误提示、加载与取消状态，避免每个平台重复写表单。
+- [ ] 用 Hono 和 `@hono/node-server` 在 `127.0.0.1` 启动同源服务。实现设计第 7 节的三个路由，拒绝错误就绪签名、重放口令、非法来源、错误 CSRF、越权命令和缺少绑定 ID 的 Web 解绑。模拟 IPC 断言拒绝时调用次数为零。
+- [ ] Vite 输出 `dist/web/client/`，打包服务入口到 `dist/web/server/main.js`。更新开发、构建和安装版寻址，移除 Next.js 相关依赖与 standalone 复制。复跑 Web 测试及 `pnpm run build:web`，按管理页规则记录实际验证结果。提交 `feat: 复用接入组件并提供本机 Hono 管理页`。
+
+## 9. 清理旧实现，核对安装产物
+
+**文件**　`src/{application,bootstrap,infrastructure,lib}/`、`scripts/{package.ts,verification/}`、`eslint.config.mjs`、`tsconfig.paths.json`、`tests/`、`README.md`、`AGENTS.md`、渠道指南和受影响的 CI 配置。
+
+- [ ] 先以 `rg -n 'node:sqlite|robot_credentials|credentials\.key|next/|/lib/|/application/|/bootstrap/|/infrastructure/' src scripts tests` 列出剩余依赖。将路径规则与分段函数移到其消费者旁，保留边界测试。删除旧入口、存储、任务恢复、待补发实现与失效夹具。同步更新根指南的架构图、消息流图及命令示例。
+- [ ] 更新 Windows `stb.cmd` 和 macOS `bin/stb`，保留渠道私有资源和许可证。验证安装程序不依赖开发机工作目录。对干净检出执行以下检查，预期全部退出码为 0。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run check:boundaries
+pnpm run lint
+pnpm test
+pnpm run typecheck
+pnpm run build:node
+pnpm run build:web
+```
+
+- [ ] Windows x64 执行 `pnpm run dist:win:setup`，macOS 执行 `pnpm run dist:mac`。各自在空根运行 `stb --version`、`stb status --json`、`stb agents session list --agent codex`。核对实际 PID、入口、版本和数据根，确认查询未开启收件。
+- [ ] 从托盘两次打开管理页，确认同一服务、不同口令。用模拟渠道覆盖添加、绑定、启动、两段回复、历史、解绑和退出。在相同平台、架构和压缩条件下对比包体、前端资源和首次显示状态耗时。标明未测项，分开记录离线、安装版与真实平台结果。
+- [ ] 复核设计第 9 节，确认源码边界、帮助、文档与产物一致。提交 `refactor: 清理旧运行路径并验证首版产物`。
