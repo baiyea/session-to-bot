@@ -140,3 +140,19 @@ export type SessionWorkspace = {
   channels: Array<{ id: string; setup: 'qr' | 'manual' | 'unavailable' }>;
   provisioning?: ProvisioningInvitation;
 };
+import type { Data } from './commands.js';
+export type Session = Data<'agents.session.show'>;
+export type Binding = Data<'channel.bind'>;
+export type StoredRobot = {
+  id: string;
+  name: string;
+  channelId: string;
+  account: string;
+  credentials: Record<string, unknown>;
+};
+export type HistoryRow = Data<'channel.message.list'>['items'][number];
+export type Cursor = NonNullable<Data<'channel.message.list'>['nextCursor']>;
+export type SendTarget = ReplyTarget & {
+  isCurrent(): boolean;
+  onSent(text: string, time: number): void;
+};

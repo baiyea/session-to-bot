@@ -8,7 +8,7 @@
 
 **技术栈**　Node.js 24（仓库 `.node-version`）、pnpm 10.31.0、TypeScript、Vitest、Commander.js、Zod、React、Vite、Tailwind CSS、shadcn/ui、Hono 和 `@hono/node-server`。
 
-**设计依据**　[stb 架构设计](../specs/2026-12-08-stb-cli-jsonl-design.md) · 2026-12-15 修订，以下任务尚未执行。
+**设计依据**　[stb 架构设计](../specs/2026-12-08-stb-cli-jsonl-design.md) · 2026-12-15 修订，执行记录见各阶段末尾。
 
 ## 统一约束
 
@@ -22,7 +22,7 @@
 
 **文件**　`src/core/{commands,models,ports}.ts`、`src/core/commands.test.ts`、`package.json`、`pnpm-lock.yaml`、`scripts/verification/dependencies.mjs`。
 
-- [ ] 用 `pnpm add zod` 引入运行依赖。在 `commands.test.ts` 验证正常请求、缺字段、无效命令和错误响应形状。先运行 `pnpm exec vitest run src/core/commands.test.ts`。
+- [x] 用 `pnpm add zod` 引入运行依赖。在 `commands.test.ts` 验证正常请求、缺字段、无效命令和错误响应形状。先运行 `pnpm exec vitest run src/core/commands.test.ts`。
 
 ```ts
 const bind = { command: 'channel.bind', data: { robotId: 'R1', agent: 'codex', sessionId: 'S1' } }
@@ -31,9 +31,11 @@ expect(controlRequest.safeParse({ ...bind, data: { agent: 'codex' } }).success).
 expect(controlRequest.safeParse({ command: 'channel.provision' }).success).toBe(false)
 ```
 
-- [ ] 根据设计第 3、4 节建立 `controlRequest` 和逐命令响应 Schema。命令名以点连接 CLI 路径，`--version` 和帮助仅本地执行。另列接入过程中的内部授权请求。由 `z.infer` 推导类型，在响应 Schema 排除机器人凭据、PIN 及私有回复上下文。
-- [ ] 将设计第 6 节的 `Agent`、`AgentResult`、`ChannelAuth`、`ChannelConnection` 及 Web 生命周期契约放入 `ports.ts`。`models.ts` 定义 `Session`、机器人、绑定、入站事件、仅内存使用的 `ReplyTarget`、聊天历史行和分页游标。约定历史字段见设计第 8 节。
-- [ ] 在边界检查中加入合法装配和非法跨模块导入样例。复跑契约测试及 `pnpm run check:boundaries`。提交 `feat: 定义共享命令与适配器契约`。
+- [x] 根据设计第 3、4 节建立 `controlRequest` 和逐命令响应 Schema。命令名以点连接 CLI 路径，`--version` 和帮助仅本地执行。另列接入过程中的内部授权请求。由 `z.infer` 推导类型，在响应 Schema 排除机器人凭据、PIN 及私有回复上下文。
+- [x] 将设计第 6 节的 `Agent`、`AgentResult`、`ChannelAuth`、`ChannelConnection` 及 Web 生命周期契约放入 `ports.ts`。`models.ts` 定义 `Session`、机器人、绑定、入站事件、仅内存使用的 `ReplyTarget`、聊天历史行和分页游标。约定历史字段见设计第 8 节。
+- [x] 在边界检查中加入合法装配和非法跨模块导入样例。复跑契约测试及 `pnpm run check:boundaries`。提交 `feat: 定义共享命令与适配器契约`。
+
+验证记录　基线 293 项通过。两个新增用例因运行时契约缺失失败，补齐后通过。依赖边界与 tsc --noEmit 通过。
 
 ## 2. 区分必须保存的配置与尽力写入的历史
 

@@ -1,6 +1,40 @@
 import ts from 'typescript';
 import { readdirSync, readFileSync } from 'node:fs';
 import { posix as path } from 'node:path';
+import assert from 'node:assert/strict';
+function allowed(file, id) {
+  const [group, sub] = file.split('/');
+  const target = path.join(path.dirname(file), id);
+  if (group === 'core') {
+    if (!file.startsWith('core/backend/')) return id === 'zod' || /^core\/[^/]+$/.test(target);
+    return (
+      id.startsWith('node:') ||
+      id === 'zod' ||
+      target.startsWith('core/') ||
+      (file === 'core/backend/main.ts' &&
+        ['channels/index.js', 'agents/index.js', 'web/server/launcher.js', 'version.js'].includes(
+          target,
+        ))
+    );
+  }
+  if (/^core\/[^/]+$/.test(target)) return true;
+  if (!id.startsWith('.'))
+    return (
+      id !== '?' &&
+      (group !== 'application' || ['node:crypto', 'node:timers/promises', 'qrcode'].includes(id))
+    );
+  return (
+    target === 'version.js' ||
+    target.startsWith('lib/') ||
+    target.startsWith(
+      group + '/' + (['channels', 'agents'].includes(group) && sub !== 'index.ts' ? sub + '/' : ''),
+    )
+  );
+}
+assert(allowed('core/backend/main.ts', '../../channels/index.js'));
+assert(!allowed('core/backend/bridge.ts', '../../agents/index.js'));
+assert(!allowed('channels/a/index.ts', '../b/auth.js'));
+assert(!allowed('agents/demo/index.ts', '../../core/backend/main.js'));
 const violations = [];
 for (const name of readdirSync('src', { recursive: true })) {
   const file = name.replaceAll('\\', '/');
@@ -14,7 +48,7 @@ for (const name of readdirSync('src', { recursive: true })) {
     true,
   );
   if (
-    group === 'core' &&
+    ['core/models.ts', 'core/ports.ts'].includes(file) &&
     tree.statements.some(
       n =>
         !(
@@ -36,22 +70,7 @@ for (const name of readdirSync('src', { recursive: true })) {
     if (ts.isImportTypeNode(n)) target = n.argument.literal;
     if (target) {
       const id = target.text ?? '?';
-      const resolved = path.join(path.dirname(file), id);
-      const permitted = id.startsWith('.')
-        ? resolved.startsWith('core/') ||
-          (group !== 'core' &&
-            (resolved === 'version.js' ||
-              resolved.startsWith('lib/') ||
-              resolved.startsWith(
-                file
-                  .split('/')
-                  .slice(0, ['agents', 'channels'].includes(group) ? 2 : 1)
-                  .join('/') + '/',
-              )))
-        : group !== 'core' &&
-          id !== '?' &&
-          (group !== 'application' ||
-            ['node:crypto', 'node:timers/promises', 'qrcode'].includes(id));
+      const permitted = allowed(file, id);
       if (!permitted) violations.push(file + ' -> ' + id);
     }
     if (

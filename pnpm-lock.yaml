@@ -20,6 +20,9 @@ importers:
       qrcode:
         specifier: 1.5.4
         version: 1.5.4
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
     devDependencies:
       '@larksuiteoapi/node-sdk':
         specifier: 1.77.0
