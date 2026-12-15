@@ -28,15 +28,21 @@
 1. **连接和身份。** HTTP 请求固定发往 `https://open.feishu.cn`，拒绝重定向。通过 `/open-apis/auth/v3/tenant_access_token/internal` 获取令牌，缓存到到期前 60 秒。通过 `/open-apis/bot/v3/info` 读取名称和机器人 `open_id`。缺少有效机器人 ID 时拒绝群消息。
 2. **连接状态。** 向 `/callback/ws/endpoint` 请求网关，只接受飞书子域的安全 WebSocket 地址。首次连接最长 20 秒，收到 `onReady` 才标为在线。重试不打断已在线的机器人。关闭后拒绝旧连接的迟到事件。
 3. **筛选。** 校验 `app_id`、真人发送人、聊天 ID、消息 ID 和非空文本。单聊接受 `p2p`。群聊仅在 `mentions[].id.open_id` 匹配本机器人且正文含对应占位符时接受，只移除匹配的占位符。普通群消息、仅 @ 他人或所有人、机器人消息和附件不触发任务。
-5. **原路回复。** `ReplyTarget.id` 使用原 `message_id`。调用 `POST /open-apis/im/v1/messages/{message_id}/reply`，有 `thread_id` 时设置 `reply_in_thread`。禁止改用聊天 ID 或向别处补发。按 Unicode 码点切分，每段最多 3000 个 UTF-8 字节，取令牌前后均复核绑定和连接。
-6. **记录结果。** HTTP 成功、业务码为 0 且返回有效的 `data.message_id`，才调用 `onSent` 记录该段。消息历史不单独保存回复 ID。中途解绑或发送结果不明时停止后续分段，保留已确认的内容，不盲目重发。
+4. **原路回复。** `ReplyTarget.id` 使用原 `message_id`。调用 `POST /open-apis/im/v1/messages/{message_id}/reply`，有 `thread_id` 时设置 `reply_in_thread`。禁止改用聊天 ID 或向别处补发。按 Unicode 码点切分，每段最多 3000 个 UTF-8 字节，取令牌前后均复核绑定和连接。
+5. **记录结果。** HTTP 成功、业务码为 0 且返回有效的 `data.message_id`，才调用 `onSent` 记录该段。消息历史不单独保存回复 ID。中途解绑或发送结果不明时停止后续分段，保留已确认的内容，不盲目重发。
 
 ## 打包与验证
 
 SDK 和 esbuild 是构建依赖。只在后台首次扫码或建立飞书连接时动态导入 `./sdk.js`。托盘、管理页和仅使用钉钉的后台不应加载 SDK。升级依赖或改动打包时，检查产物含精简模块和 `LICENSES.txt`，可脱离完整 SDK 运行，不含完整 API 客户端、类型声明或构建工具。
+
 ## stb 首版
 
 修改本渠道或共用接入、收发和验收行为时同步更新本指南。按 channels/index.ts 手动注册，schema.ts 声明输入，auth.ts 处理授权，connection.ts 包装协议连接。授权独立于绑定，凭据在用户专用配置明文保存，严禁打印。接收回调转交后即可确认，不等历史写入或 Agent。每次投递独立处理，发送上下文随调用传入。只记录提交成功的分段，失败或未知停止，不补发。用 pnpm exec vitest run src/channels src/agents 离线验证。真实扫码与收发另需授权。
+
 管理后台默认不上线。只有开启桥接并存在绑定时创建连接。解绑先使旧代次失效，更新凭据须匹配原账户。用 core/backend 的 robots 和 bind 测试验证。
+
 验证 bridge.test.ts 的在途换绑、重复并发和部分提交。入站历史异常不阻断转发，重启不恢复任务。
+
 管理页按公开字段或扫码步骤接入，保存成功后独立绑定。通过 scripts/verification/desktop.py 的模拟渠道验证绑定冲突和解绑后的历史查询。
+
+断线重连后增加连接代次，阻止旧调用使用新连接提交。见[首版离线验收](../../../docs/verification/stb-first.md)。

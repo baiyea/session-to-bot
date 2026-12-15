@@ -1,10 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import type {
-  DeviceTicket,
-  ProvisioningProvider,
-  ReportProvisioningPoll,
-} from '../../core/ports.js';
-import { RegistrationExpired } from '../../lib/identity.js';
+import type { DeviceTicket, ProvisioningProvider, ReportProvisioningPoll } from '../protocol.js';
+import { RegistrationExpired } from '../protocol.js';
 import { appId, request, nonempty, origin, NetworkError, validate } from './http.js';
 
 export function provisioner(): ProvisioningProvider {

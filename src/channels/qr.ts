@@ -1,5 +1,6 @@
+import type { AuthResult } from '../core/ports.js';
 import { randomUUID } from 'node:crypto';
-import type { ProvisioningProvider, DeviceTicket, AuthResult, Payload } from '../core/ports.js';
+import type { ProvisioningProvider, DeviceTicket, Payload } from './protocol.js';
 type Success = Extract<AuthResult, { state: 'success' }>['robot'];
 export function qrAuth(
   provider: ProvisioningProvider,

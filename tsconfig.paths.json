@@ -3,7 +3,7 @@
   "compilerOptions": { "noEmit": true, "rootDir": "." },
   "include": [
     "tests/path-types.ts",
-    "src/lib/path.test.ts",
+    "src/agents/codex/path.test.ts",
     "src/agents/codex/desktop-readiness.test.ts"
   ],
   "exclude": ["node_modules"]

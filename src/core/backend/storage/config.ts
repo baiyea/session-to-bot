@@ -39,12 +39,14 @@ export type Config = z.infer<typeof schema>;
 export type Store = Awaited<ReturnType<typeof openConfig>>;
 function restrict(root: string) {
   const options = { windowsHide: true, encoding: 'utf8' as const };
-  const sid = execFileSync('whoami.exe', ['/user', '/fo', 'csv', '/nh'], options).match(
-    /S-1-[0-9-]+/,
-  )?.[0];
+  const sid = execFileSync(
+    join(process.env.SystemRoot!, 'System32', 'whoami.exe'),
+    ['/user', '/fo', 'csv', '/nh'],
+    options,
+  ).match(/S-1-[0-9-]+/)?.[0];
   if (!sid) throw Error('无法确认数据目录所有者');
   execFileSync(
-    'icacls.exe',
+    join(process.env.SystemRoot!, 'System32', 'icacls.exe'),
     [root, '/inheritance:r', '/grant:r', '*' + sid + ':(OI)(CI)F'],
     options,
   );
@@ -112,7 +114,9 @@ export async function openConfig(directory = dataRoot(), before?: (phase: string
       const draft = structuredClone(current);
       const value = await change(draft);
       const next = schema.parse(JSON.parse(JSON.stringify(draft)));
-      await persist(next);
+      await persist(next).catch(() => {
+        throw Object.assign(Error('保存本机配置失败'), { code: 'config_write_failed' });
+      });
       current = next;
       return value;
     });

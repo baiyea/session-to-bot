@@ -1,54 +1,25 @@
-import { describe, expect, it } from 'vitest';
-import { createCodexAgent } from './agent.js';
-
-const session = { agent: 'codex' as const, sessionId: 'existing-session', cwd: process.cwd() };
-function fixture(mode: string, rows?: unknown[]) {
-  const agent = createCodexAgent('codex', () => ({
-    async request(method) {
-      if (method === 'initialize') return {};
-      expect(method).toBe('thread/list');
-      return {
-        data: rows ?? [
-          {
-            id: session.sessionId,
-            name: 'Saved session',
-            cwd: session.cwd,
-            status: { type: mode },
-          },
-        ],
-        nextCursor: null,
-      };
-    },
-    notify() {},
-    respond() {},
-    reject() {},
-    onMessage() {},
-    onClose() {},
-    close() {},
-  }));
-  return { agent };
-}
-
-describe('Codex agent', () => {
-  it('exposes active sessions in the workspace while keeping them out of the binding picker', async () => {
-    const { agent } = fixture('active');
-    expect(await agent.listSessions()).toEqual([]);
-    expect(await agent.listSessions({ includeActive: true })).toEqual([
-      { ...session, title: 'Saved session', availability: 'busy' },
-    ]);
+import { it, expect, vi } from 'vitest';
+import { execute } from './adapter.js';
+it('tracks the same request and checks the Desktop writer again before returning its final answer', async () => {
+  const session = { agent: 'codex', sessionId: 'S', cwd: '/example' };
+  const ref = { session, clientUserMessageId: 'id' };
+  const q = {
+    check: vi.fn(async () => 'ready'),
+    submit: vi.fn(async () => ({ kind: 'accepted', queueItemId: 'item' })),
+    observe: vi.fn(async () => ({ kind: 'completed', turnId: 'turn', text: 'answer' })),
+  };
+  expect(await execute(q, ref, 'question')).toEqual({ success: true, text: 'answer' });
+  expect(q.check).toHaveBeenLastCalledWith(session, expect.any(AbortSignal), 'turn');
+  expect(q.observe.mock.calls[0][0]).toMatchObject({
+    queueItemId: 'item',
+    clientUserMessageId: 'id',
   });
-
-  it('reports workspace directories and distinguishes desktop from terminal sessions with explicit provenance', async () => {
-    const { agent } = fixture('complete', [
-      { id: 'desktop', cwd: '/work/desktop', source: 'vscode', originator: 'Codex Desktop' },
-      { id: 'terminal', cwd: '/work/terminal', source: 'cli' },
-      { id: 'editor', cwd: '/work/editor', source: 'vscode', originator: 'VS Code' },
-    ]);
-    const rows = await agent.listSessions({ includeActive: true });
-    expect(rows.map(({ sessionId, cwd, source }) => ({ sessionId, cwd, source }))).toEqual([
-      { sessionId: 'desktop', cwd: '/work/desktop', source: 'desktop' },
-      { sessionId: 'terminal', cwd: '/work/terminal', source: 'cli' },
-      { sessionId: 'editor', cwd: '/work/editor', source: undefined },
-    ]);
+});
+it('does not submit to an offline Desktop', async () => {
+  const q = { check: vi.fn(async () => 'not_loaded'), submit: vi.fn() };
+  expect(await execute(q, { session: {} }, 'question')).toMatchObject({
+    success: false,
+    code: 'not_loaded',
   });
+  expect(q.submit).not.toHaveBeenCalled();
 });

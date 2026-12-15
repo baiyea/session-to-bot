@@ -64,3 +64,30 @@ it('validates app credentials and keeps concurrent targets independent', async (
     vi.unstubAllGlobals();
   }
 });
+it('does not consume a pending PIN on invalid input', async () => {
+  const gate = Promise.withResolvers();
+  const auth = qrAuth(
+    {
+      begin: async () => ({
+        verificationUrl: 'https://example.com',
+        deviceCode: 'secret',
+        intervalMs: 1,
+        expiresAt: Date.now() + 5000,
+      }),
+      waitForRobot: async (_ticket, _signal, notify) => {
+        notify({ state: 'pin_required' });
+        return gate.promise;
+      },
+      submitPin: (_, value) => {
+        if (value !== '012') throw Error('invalid');
+        gate.resolve({});
+      },
+    },
+    async () => ({ account: 'x', name: 'test', credentials: {} }),
+  );
+  const { id } = await auth.start();
+  await expect(auth.submitPin(id, 'bad')).rejects.toThrow();
+  expect((await auth.status(id)).state).toBe('pin_required');
+  await auth.submitPin(id, '012');
+  await vi.waitFor(async () => expect((await auth.status(id)).state).toBe('success'));
+});

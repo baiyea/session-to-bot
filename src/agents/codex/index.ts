@@ -4,7 +4,7 @@ import { open, readdir, readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import type { Agent } from '../../core/ports.js';
 import type { Session } from '../../core/models.js';
-import { codexPort } from './adapter.js';
+import { execute } from './adapter.js';
 import { createDesktopQueue } from './desktop-queue.js';
 
 async function discover(root: string) {
@@ -56,7 +56,6 @@ export function codex(
   root = process.env.CODEX_HOME || join(homedir(), '.codex'),
   queue = createDesktopQueue(),
 ): Agent {
-  const port = codexPort({ listSessions: async () => [] }, queue);
   async function getSession(id: string) {
     const found = (await discover(root)).find(s => s.id === id);
     if (!found) throw Object.assign(Error('会话不存在'), { code: 'session_missing' });
@@ -71,22 +70,14 @@ export function codex(
       try {
         const s = await getSession(id),
           attemptId = randomUUID();
-        const result = await port.start(
+        return await execute(
+          queue,
           {
-            attemptId,
-            text,
             session: { agent: 'codex', sessionId: id, cwd: s.cwd! },
-            checkpoint: port.prepare(attemptId),
+            clientUserMessageId: attemptId,
           },
-          {
-            signal: AbortSignal.timeout(31 * 60000),
-            isCurrent: () => true,
-            saveCheckpoint: () => {},
-          },
+          text,
         );
-        return result.status === 'completed'
-          ? { success: true, text: result.text }
-          : { success: false, code: result.status, message: result.text };
       } catch {
         return { success: false, code: 'failed', message: 'Codex 执行失败，请检查原会话。' };
       }

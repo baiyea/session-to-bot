@@ -36,14 +36,13 @@ go.work.sum
 # TypeScript and desktop packaging
 node_modules/
 dist/
-.next/
-next-env.d.ts
 *.tsbuildinfo
 release/
 
 # Local bridge data when SESSION_TO_BOT_HOME is inside the checkout
-bridge*.sqlite*
-credentials.key
+.session-to-bot.config.json
+/.session-to-bot/
+/channels/
 control.key
 
 # macos

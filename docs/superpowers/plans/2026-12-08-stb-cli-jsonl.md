@@ -129,8 +129,8 @@ expect(fixture.sendReply).not.toHaveBeenCalled()
 
 **文件**　`src/{application,bootstrap,infrastructure,lib}/`、`scripts/{package.ts,verification/}`、`eslint.config.mjs`、`tsconfig.paths.json`、`tests/`、`README.md`、`AGENTS.md`、渠道指南和受影响的 CI 配置。
 
-- [ ] 先以 `rg -n 'node:sqlite|robot_credentials|credentials\.key|next/|/lib/|/application/|/bootstrap/|/infrastructure/' src scripts tests` 列出剩余依赖。将路径规则与分段函数移到其消费者旁，保留边界测试。删除旧入口、存储、任务恢复、待补发实现与失效夹具。同步更新根指南的架构图、消息流图及命令示例。
-- [ ] 更新 Windows `stb.cmd` 和 macOS `bin/stb`，保留渠道私有资源和许可证。验证安装程序不依赖开发机工作目录。对干净检出执行以下检查，预期全部退出码为 0。
+- [x] 先以 `rg -n 'node:sqlite|robot_credentials|credentials\.key|next/|/lib/|/application/|/bootstrap/|/infrastructure/' src scripts tests` 列出剩余依赖。将路径规则与分段函数移到其消费者旁，保留边界测试。删除旧入口、存储、任务恢复、待补发实现与失效夹具。同步更新根指南的架构图、消息流图及命令示例。
+- [x] 更新 Windows `stb.cmd` 和 macOS `bin/stb`，保留渠道私有资源和许可证。验证安装程序不依赖开发机工作目录。对干净检出执行以下检查，预期全部退出码为 0。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -142,6 +142,9 @@ pnpm run build:node
 pnpm run build:web
 ```
 
-- [ ] Windows x64 执行 `pnpm run dist:win:setup`，macOS 执行 `pnpm run dist:mac`。各自在空根运行 `stb --version`、`stb status --json`、`stb agents session list --agent codex`。核对实际 PID、入口、版本和数据根，确认查询未开启收件。
-- [ ] 从托盘两次打开管理页，确认同一服务、不同口令。用模拟渠道覆盖添加、绑定、启动、两段回复、历史、解绑和退出。在相同平台、架构和压缩条件下对比包体、前端资源和首次显示状态耗时。标明未测项，分开记录离线、安装版与真实平台结果。
-- [ ] 复核设计第 9 节，确认源码边界、帮助、文档与产物一致。提交 `refactor: 清理旧运行路径并验证首版产物`。
+- [x] Windows x64 执行 `pnpm run dist:win:setup`。在空根运行 `stb --version`、`stb status --json`、`stb agents session list --agent codex`。核对实际 PID、入口、版本和数据根，确认查询未开启收件。
+- [x] 从托盘两次打开管理页，确认同一服务、不同口令。用模拟渠道覆盖添加、绑定、启动、两段回复、历史、解绑和退出。在相同平台、架构和压缩条件下对比包体、前端资源和首次显示状态耗时。标明未测项，分开记录离线、安装版与真实平台结果。
+- [x] 复核设计第 9 节，确认源码边界、帮助、文档与产物一致。提交 `refactor: 清理旧运行路径并验证首版产物`。
+- [ ] macOS 执行 pnpm run dist:mac，挂载 DMG，在空数据根核对 bin/stb 版本、status --json、agents session list --agent codex、PID 与桥接关闭状态。当前环境为 Windows 11。
+
+验证记录　清理前查到旧运行路径和失效夹具，清理后扫描无命中。干净快照 179 项通过。Windows 安装包与 ZIP 的应用文件一致，包内程序通过隔离验收，实际系统安装、macOS 与真实平台未测。详见[首版离线验收](../../verification/stb-first.md)。

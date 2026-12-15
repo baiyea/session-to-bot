@@ -59,3 +59,43 @@ it('separates setup, test, binding and connection lifetime', async () => {
     await store.close();
   }
 });
+it('invalidates replies across transport reconnect and retains a saved binding on connection failure', async () => {
+  const store = await openConfig(mkdtempSync(join(tmpdir(), 'stb-')));
+  try {
+    const binding = { id: 'b', robotId: 'r', agent: 'a', sessionId: 's' };
+    await store.updateConfig(c => {
+      c.robots.push({ id: 'r', name: 'r', account: 'x', credentials: {}, channelId: 'fake' });
+      c.bindings.push(binding);
+    });
+    let generation = 0,
+      accept;
+    const connect = vi.fn(async () => {}).mockRejectedValueOnce(Error('offline'));
+    const create = vi.fn((_, receive) => {
+      accept = receive;
+      return {
+        connect,
+        disconnect: async () => {},
+        generation: () => generation,
+        isConnected: () => true,
+      };
+    });
+    const receive = vi.fn();
+    const registry = robots(store, new Map([['fake', { create }]]), receive);
+    await registry.setRunning(true);
+    expect(registry.show('r').status).toBe('error');
+    expect(store.readConfig().bindings).toEqual([binding]);
+    await registry.setRunning(true);
+    expect(registry.show('r').status).toBe('connected');
+    accept({ chat: { robotId: 'r' } });
+    const [source] = receive.mock.calls[0];
+    expect(source.current()).toBe(true);
+    generation++;
+    expect(source.current()).toBe(false);
+    accept({ chat: { robotId: 'r' } });
+    expect(receive.mock.calls[1][0].current()).toBe(true);
+    await registry.setRunning(false);
+    expect(receive.mock.calls[1][0].current()).toBe(false);
+  } finally {
+    await store.close();
+  }
+});

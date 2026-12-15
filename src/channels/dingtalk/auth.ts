@@ -1,7 +1,7 @@
 import { schema } from './schema.js';
 import { dingTalkPort } from './adapter.js';
 import { robotNameLookup } from './name.js';
-import { nativePath } from '../../lib/path.js';
+import { nativePath } from './path.js';
 import { homedir } from 'node:os';
 import type { ChannelAuth } from '../../core/ports.js';
 export async function verify(input: unknown) {

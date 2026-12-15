@@ -234,6 +234,8 @@ export function dispatcher({
     try {
       return responses[request.command].parse({ ok: true, data: await dispatch(request) });
     } catch (e) {
+      if ((e as { code?: string })?.code === 'config_write_failed')
+        return errorResponse('config_write_failed', '保存失败，请检查数据目录权限和剩余空间');
       if (e instanceof ManagementError) return errorResponse(e.code, e.message);
       if ((e as { code?: string })?.code === 'session_missing')
         return errorResponse('session_missing', '原会话不存在');

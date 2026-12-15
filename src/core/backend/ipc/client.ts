@@ -165,7 +165,10 @@ export async function requestControl(
     launches.set(paths.socket, pending);
     await pending;
   } catch {
-    return errorResponse('unavailable', '后台未启动，请检查安装和配置文件 ' + paths.directory);
+    return errorResponse(
+      'unavailable',
+      '后台未启动，请检查安装和配置文件 ' + join(paths.directory, '.session-to-bot.config.json'),
+    );
   }
   return exchange(parsed.data, paths);
 }

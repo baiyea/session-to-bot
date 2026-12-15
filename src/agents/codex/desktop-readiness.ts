@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { promisify } from 'node:util';
-import { isPosixSubPath, joinNative, nativePath, posixPath } from '../../lib/path.js';
+import { isPosixSubPath, joinNative, nativePath, posixPath } from './path.js';
 import type { SessionRef } from '../../core/models.js';
 import { windowsDesktopWriter, type DesktopWriter } from './windows-desktop.js';
 
@@ -25,7 +25,9 @@ export async function macWriter(
     const child = await processInfo(pid);
     const parent = await processInfo(child.parent);
     const helperRoot =
-      /^(.+\.app\/Contents)\/Frameworks\/Codex Framework\.framework\/Versions\/\d+(?:\.\d+)*\/Helpers\/Codex \(Aperitif\)\.app\/Contents\/MacOS\/Codex \(Aperitif\)$/.exec(parent.path)?.[1];
+      /^(.+\.app\/Contents)\/Frameworks\/Codex Framework\.framework\/Versions\/\d+(?:\.\d+)*\/Helpers\/Codex \(Aperitif\)\.app\/Contents\/MacOS\/Codex \(Aperitif\)$/.exec(
+        parent.path,
+      )?.[1];
     const main = helperRoot ? await processInfo(parent.parent) : parent;
     const root = /^(.+\.app\/Contents)\/MacOS\/(?:ChatGPT|Codex)$/.exec(main.path)?.[1];
     if (
@@ -98,10 +100,4 @@ export async function desktopWriter(
       })
     ).stdout.trim(),
   );
-}
-
-export async function desktopExecutable() {
-  const writer = await desktopWriter(undefined, AbortSignal.timeout(10_000));
-  if (typeof writer === 'string') throw new Error('请启动 ChatGPT Desktop 并打开 Codex 会话');
-  return writer.executable;
 }

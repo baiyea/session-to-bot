@@ -38,13 +38,14 @@ export function robots(
       name,
       channelId,
       id,
-      status: errors.has(id)
-        ? 'error'
-        : !source
-          ? 'stopped'
-          : source.connection.isConnected()
-            ? 'connected'
-            : 'disconnected',
+      status:
+        errors.has(id) || source?.connection.failed?.()
+          ? 'error'
+          : !source
+            ? 'stopped'
+            : source.connection.isConnected()
+              ? 'connected'
+              : 'disconnected',
     };
   }
   const signature = (robot: StoredRobot, binding: Binding) =>
@@ -59,7 +60,7 @@ export function robots(
   async function reconcile() {
     errors.clear();
     for (const [id, s] of live) {
-      if (s.current()) continue;
+      if (s.current() && !s.connection.failed?.()) continue;
       live.delete(id);
       await s.connection.disconnect().catch(() => {});
     }
@@ -77,7 +78,16 @@ export function robots(
           const connection = channel(robot.channelId).create(
             robot,
             event => {
-              if (current() && event.chat.robotId === id) receive(source, event);
+              if (!current() || event.chat.robotId !== id) return;
+              const generation = source.connection.generation?.();
+              receive(
+                {
+                  ...source,
+                  current: () =>
+                    source.current() && source.connection.generation?.() === generation,
+                },
+                event,
+              );
             },
             {
               read: () => store.readConfig().channelState[id],

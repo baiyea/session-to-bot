@@ -10,7 +10,8 @@ function allowed(file, id) {
     return (
       id.startsWith('node:') ||
       id === 'zod' ||
-      target.startsWith('core/') || (file==='core/backend/ipc/client.ts'&&target==='version.js')||
+      target.startsWith('core/') ||
+      (file === 'core/backend/ipc/client.ts' && target === 'version.js') ||
       (file === 'core/backend/main.ts' &&
         ['channels/index.js', 'agents/index.js', 'web/server/launcher.js', 'version.js'].includes(
           target,
@@ -18,14 +19,21 @@ function allowed(file, id) {
     );
   }
   if (/^core\/[^/]+$/.test(target)) return true;
-  if (!id.startsWith('.'))
+  if (!id.startsWith('.')) return id !== '?' && !id.startsWith('/') && !id.startsWith('src/');
+  if (['web', 'cli', 'tray'].includes(group)) {
+    if (target.startsWith('core/backend/'))
+      return (
+        /^core\/backend\/ipc\/client\.(ts|js)$/.test(target) && !file.startsWith('web/client/')
+      );
+    if (group === 'cli' && target === 'tray/browser.js') return true;
     return (
-      id !== '?' &&
-      (group !== 'application' || ['node:crypto', 'node:timers/promises', 'qrcode'].includes(id))
+      target === 'version.js' ||
+      target.startsWith(group === 'web' ? 'web/' + sub + '/' : group + '/')
     );
+  }
   return (
-    (group==='channels'&&target==='channels/qr.js')||target === 'version.js' ||
-    target.startsWith('lib/') ||
+    (group === 'channels' && ['channels/qr.js', 'channels/protocol.js'].includes(target)) ||
+    target === 'version.js' ||
     target.startsWith(
       group + '/' + (['channels', 'agents'].includes(group) && sub !== 'index.ts' ? sub + '/' : ''),
     )
@@ -38,9 +46,19 @@ assert(!allowed('agents/demo/index.ts', '../../core/backend/main.js'));
 const violations = [];
 for (const name of readdirSync('src', { recursive: true })) {
   const file = name.replaceAll('\\', '/');
-  if (!file.endsWith('.ts') || file.endsWith('.test.ts')) continue;
+  if (!/\.(?:tsx?|cts|mts)$/.test(file) || file.includes('.test.')) continue;
   const group = file.split('/')[0];
-  if (!['core', 'application', 'channels', 'agents', 'lib'].includes(group)) continue;
+  if (file === 'version.ts') continue;
+  if (!['core', 'cli', 'web', 'tray', 'channels', 'agents'].includes(group))
+    violations.push(file + ' unexpected module');
+  if (
+    group === 'core' &&
+    !/^core\/(?:(?:models|ports|commands)|backend\/(?:main|robots|bind|bridge|ipc\/(?:client|server)|storage\/(?:messages|config)))\.ts$/.test(
+      file,
+    )
+  )
+    violations.push(file + ' outside contracts or backend');
+
   const tree = ts.createSourceFile(
     file,
     readFileSync('src/' + file, 'utf8'),
@@ -74,7 +92,7 @@ for (const name of readdirSync('src', { recursive: true })) {
       if (!permitted) violations.push(file + ' -> ' + id);
     }
     if (
-      ['application', 'core'].includes(group) &&
+      ['core', 'web', 'cli', 'tray'].includes(group) &&
       ts.isStringLiteralLike(n) &&
       /codex|claude|dingtalk|desktop-queue|钉钉|feishu|weixin|微信/i.test(n.text)
     )

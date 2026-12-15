@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ChannelPort, ProvisioningProvider, Payload } from '../../core/ports.js';
+import type { ChannelPort, ProvisioningProvider, Payload } from '../protocol.js';
 import { createDingTalkChannel } from './channel.js';
 import { NameLookupError } from './name.js';
 function validate(fields: Payload) {

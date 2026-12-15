@@ -154,7 +154,7 @@ try {
   let artifact: string
   const stem = 'session-to-bot-' + manifest.version + '-' + targetPlatform + '-' + targetArch
   if (mac) {
-    writeFileSync(join(app, 'bin', 'session-to-bot'), [
+    writeFileSync(join(app, 'bin', 'stb'), [
       '#!/bin/sh',
       'app_dir="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"',
       'exec "$app_dir/../../MacOS/SessionToBot" "$app_dir/dist/cli/main.js" "$@"',
@@ -180,7 +180,7 @@ try {
     artifact = join(release, stem + '.dmg')
     run('hdiutil', ['create', '-ov', '-format', 'UDZO', '-fs', 'HFS+', '-volname', appName, '-srcfolder', stage, artifact])
   } else {
-    writeFileSync(join(bundle, 'session-to-bot.cmd'),
+    writeFileSync(join(bundle, 'stb.cmd'),
       '@echo off\r\n"%~dp0SessionToBot.exe" "%~dp0app\\dist\\cli\\main.js" %*\r\n')
     artifact = join(release, stem + '.zip')
     rmSync(artifact, { force: true })

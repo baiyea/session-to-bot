@@ -6,13 +6,11 @@ import {
   posixPath,
   type NativePath,
   type PosixPath,
-} from '../src/lib/path.js';
-import { link, readFile, readFileSync } from '../src/lib/fs.js';
-
+} from '../src/agents/codex/path.js';
 // Compiled with noEmit, never executed. An unused @ts-expect-error fails CI.
 declare const native: NativePath;
 declare const posix: PosixPath;
-readFile(joinNative(native, 'data'));
+joinNative(native, 'data');
 joinPosix(posix, 'data');
 // @ts-expect-error Wrong root
 joinNative(posix, 'data');
@@ -28,9 +26,3 @@ isNativeSubPath(native, posix);
 nativePath(posix);
 // @ts-expect-error No implicit rebranding
 posixPath(native);
-// @ts-expect-error IO requires a native path
-readFile(posix);
-// @ts-expect-error Raw strings must be checked before IO
-readFileSync('/file');
-// @ts-expect-error Both sides of a link must be native
-link(native, posix);

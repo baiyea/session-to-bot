@@ -1,6 +1,7 @@
 import type { ClaudeAdapter, ClaudeResult } from './contracts.js';
 import { execFile } from 'node:child_process';
-import { existsSync, open, readdir, stat } from '../../lib/fs.js';
+import { existsSync } from 'node:fs';
+import { open, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import {
   pathDelimiter as delimiter,
@@ -8,7 +9,7 @@ import {
   joinNative as join,
   nativePath,
   type NativePath,
-} from '../../lib/path.js';
+} from './path.js';
 import type { SessionSummary } from '../../core/models.js';
 
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
@@ -105,10 +106,10 @@ export function createClaudeAgent(root?: NativePath, run = invoke): ClaudeAdapte
         'projects',
       );
     const paths = new Map<string, NativePath | null>();
-    for (const dir of await readdir(projects)) {
+    for (const dir of await readdir(projects, { withFileTypes: true })) {
       if (!dir.isDirectory()) continue;
       const project = join(projects, dir.name);
-      for (const file of await readdir(project)) {
+      for (const file of await readdir(project, { withFileTypes: true })) {
         if (!file.isFile() || !file.name.endsWith('.jsonl')) continue;
         const id = file.name.slice(0, -6);
         if (!uuid.test(id) || (only && only !== id)) continue;
@@ -121,7 +122,12 @@ export function createClaudeAgent(root?: NativePath, run = invoke): ClaudeAdapte
       const item = path && (await summary(path, id).catch(() => undefined));
       if (item) sessions.push(item);
     }
-    const active = await run(['agents', '--json'], homedir(), '', signal);
+    const active = await run(['agents', '--json'], homedir(), '', signal).catch(e => {
+      if (only) throw e;
+      return undefined;
+    });
+    if (!only && !Array.isArray(active)) return sessions;
+
     if (!Array.isArray(active)) throw new Error('Claude session status unavailable');
     const running = new Set<string>(
       active.map(entry => {

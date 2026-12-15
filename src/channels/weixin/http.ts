@@ -1,4 +1,4 @@
-import type { Payload } from '../../core/ports.js';
+import type { Payload } from '../protocol.js';
 import { version } from '../../version.js';
 
 export const origin = 'https://ilinkai.weixin.qq.com';

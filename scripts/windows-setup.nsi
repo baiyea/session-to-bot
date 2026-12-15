@@ -18,7 +18,7 @@ VIAddVersionKey FileVersion "${VERSION}"
 VIAddVersionKey LegalCopyright "SessionToBot contributors"
 
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "将为当前 Windows 用户安装 SessionToBot ${VERSION}。$\r$\n$\r$\n安装前请先从系统托盘退出旧版。机器人配置和消息记录会保留。"
+!define MUI_WELCOMEPAGE_TEXT "将为当前 Windows 用户安装 SessionToBot ${VERSION}。$\r$\n$\r$\n安装前请先从系统托盘退出旧版。新版本使用独立数据目录，不导入旧版配置和聊天记录。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES

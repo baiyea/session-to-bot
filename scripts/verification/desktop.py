@@ -68,9 +68,23 @@ def verify(browser, urls, env):
         expect(page.get_by_text("第二段")).to_be_visible()
         if folder := env.get("STB_SCREENSHOTS"):
             page.screenshot(path=str(Path(folder) / f"workspace-{width}.png"), full_page=True)
+    click("添加扫码测试机器人")
+    click("获取二维码")
+    expect(page.get_by_role("img")).to_be_visible()
+    click("取消授权")
+    click("添加扫码测试机器人")
+    click("获取二维码")
+    page.get_by_label("验证码").fill("0000")
+    click("验证")
+    expect(page.get_by_role("alert")).to_be_visible()
+    page.get_by_label("验证码").fill("0234")
+    click("验证")
+    expect(page.get_by_role("heading", name="扫码助手")).to_be_visible()
+    assert len(cli("channel", "robot", "list")) == 3
+    assert "0234" not in (Path(env["SESSION_TO_BOT_HOME"]) / ".session-to-bot.config.json").read_text(encoding="utf-8")
     assert not errors, errors
     assert "never-return" not in page.content()
-    print("Two windows, CLI and Web setup, binding conflict, two parts, history and layouts OK")
+    print("Two windows, CLI and Web setup, binding conflict, two parts, history, QR cancellation, PIN and layouts OK")
 
 
 if __name__ == "__main__":

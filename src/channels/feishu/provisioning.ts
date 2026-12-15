@@ -1,5 +1,5 @@
-import type { DeviceTicket, ProvisioningProvider } from '../../core/ports.js';
-import { RegistrationExpired } from '../../lib/identity.js';
+import type { DeviceTicket, ProvisioningProvider } from '../protocol.js';
+import { RegistrationExpired } from '../protocol.js';
 
 type Register = typeof import('./sdk.js').registerApp;
 

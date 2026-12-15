@@ -27,6 +27,8 @@ it('requires a unique idle transcript and verifies replies, permissions and curr
     await mkdir(join(root, 'project'));
     await writeFile(join(root, 'project', sessionId + '.jsonl'), transcript);
     expect(await agent.listSessions()).toMatchObject([{ ...ref, availability: 'available' }]);
+    run.mockRejectedValueOnce(Error('CLI unavailable'));
+    expect(await agent.listSessions()).toMatchObject([ref]);
     expect(await execute()).toEqual({ status: 'completed', text: 'ok' });
     expect(run.mock.lastCall).toEqual([
       expect.arrayContaining(['--resume', sessionId, '--permission-mode', 'dontAsk']),
