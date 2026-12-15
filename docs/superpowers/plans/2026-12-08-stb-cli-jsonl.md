@@ -64,10 +64,12 @@ expect(controlRequest.safeParse({ command: 'channel.provision' }).success).toBe(
 
 **文件**　新增 `src/core/backend/{robots,bind}.ts` 和同名测试，替换 `src/application/{runtime,provisioning}.ts` 中相应职责。
 
-- [ ] 使用模拟连接和真实临时配置，先运行 `pnpm exec vitest run src/core/backend/robots.test.ts src/core/backend/bind.test.ts`。覆盖创建、查询、测试、更新、删除、重复绑定、双向冲突和并发申请同一会话。
-- [ ] `robots.ts` 调用渠道授权，成功只保存机器人和凭据。授权失败不留下半个机器人。测试连接不收件。更新时拒绝更换平台或账户。保存成功再更新连接集合，连接失败与配置失败分别返回。
-- [ ] `bind.ts` 的 `bind({ robotId, agent, sessionId })` 先查询原会话，再在 `updateConfig` 里复核机器人和两个唯一键。相同绑定返回原 ID。`unbind({ robotId, bindingId? })` 核验可选代次，删除机器人时一并删除绑定。重绑生成新 ID。
-- [ ] `robots.ts` 以 `bridgeRunning && hasBinding` 决定连接，失效时先让旧连接无法提交再断开。验证管理后台单独启动时零连接，运行中绑定只连接一次，解绑立即断开，旧 ID 无权解绑新绑定。复跑两组测试。提交 `feat: 分离机器人接入和会话绑定`。
+- [x] 使用模拟连接和真实临时配置，先运行 `pnpm exec vitest run src/core/backend/robots.test.ts src/core/backend/bind.test.ts`。覆盖创建、查询、测试、更新、删除、重复绑定、双向冲突和并发申请同一会话。
+- [x] `robots.ts` 调用渠道授权，成功只保存机器人和凭据。授权失败不留下半个机器人。测试连接不收件。更新时拒绝更换平台或账户。保存成功再更新连接集合，连接失败与配置失败分别返回。
+- [x] `bind.ts` 的 `bind({ robotId, agent, sessionId })` 先查询原会话，再在 `updateConfig` 里复核机器人和两个唯一键。相同绑定返回原 ID。`unbind({ robotId, bindingId? })` 核验可选代次，删除机器人时一并删除绑定。重绑生成新 ID。
+- [x] `robots.ts` 以 `bridgeRunning && hasBinding` 决定连接，失效时先让旧连接无法提交再断开。验证管理后台单独启动时零连接，运行中绑定只连接一次，解绑立即断开，旧 ID 无权解绑新绑定。复跑两组测试。提交 `feat: 分离机器人接入和会话绑定`。
+
+验证记录　两个模块缺失时失败，补齐实现并让模拟断开返回 Promise 后两组通过。覆盖双向冲突、代次和收件条件。
 
 ## 5. 用一个 bridge.ts 完成收发
 
