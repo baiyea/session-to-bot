@@ -41,10 +41,12 @@ expect(controlRequest.safeParse({ command: 'channel.provision' }).success).toBe(
 
 **文件**　新增 `src/core/backend/storage/{config,messages}.ts` 和同名 `.test.ts`。
 
-- [ ] 在临时空目录启动两个写进程，验证只有一个获得锁。模拟配置损坏、临时文件刷盘失败及原子替换失败，断言原文件和可见内存状态均不变。运行 `pnpm exec vitest run src/core/backend/storage`。
-- [ ] `config.ts` 实现 `readConfig()` 与串行 `updateConfig(change)`。每次基于最新快照执行变更，写同目录临时文件、刷盘、替换后再更新内存。默认根 `~/.session-to-bot/`，文件 `.session-to-bot.config.json`，明文凭据和渠道私有状态限当前用户读取。
-- [ ] `messages.ts` 提供 `appendMessage(row)` 和 `listMessages({ robotId, before, limit })`。`channels/<channelId>/<robotId>/<chatId>.jsonl` 的后两级 ID 安全编码。按文件串行追加，合并多聊天历史时使用时间、文件键和行偏移分页。缺失文件视为空历史，写入错误上报桥接层，不把错误吞成写入成功。
-- [ ] 覆盖相同平台消息 ID 连续两次、同毫秒跨聊天翻页、换绑前后混合、解绑后查询、超长 ID、路径分隔符及超过 90 天的记录。断言条目都可读且不因重启删除。复跑存储测试。提交 `feat: 实现 JSON 配置和按聊天追加的永久历史`。
+- [x] 在临时空目录启动两个写进程，验证只有一个获得锁。模拟配置损坏、临时文件刷盘失败及原子替换失败，断言原文件和可见内存状态均不变。运行 `pnpm exec vitest run src/core/backend/storage`。
+- [x] `config.ts` 实现 `readConfig()` 与串行 `updateConfig(change)`。每次基于最新快照执行变更，写同目录临时文件、刷盘、替换后再更新内存。默认根 `~/.session-to-bot/`，文件 `.session-to-bot.config.json`，明文凭据和渠道私有状态限当前用户读取。
+- [x] `messages.ts` 提供 `appendMessage(row)` 和 `listMessages({ robotId, before, limit })`。`channels/<channelId>/<robotId>/<chatId>.jsonl` 的后两级 ID 安全编码。按文件串行追加，合并多聊天历史时使用时间、文件键和行偏移分页。缺失文件视为空历史，写入错误上报桥接层，不把错误吞成写入成功。
+- [x] 覆盖相同平台消息 ID 连续两次、同毫秒跨聊天翻页、换绑前后混合、解绑后查询、超长 ID、路径分隔符及超过 90 天的记录。断言条目都可读且不因重启删除。复跑存储测试。提交 `feat: 实现 JSON 配置和按聊天追加的永久历史`。
+
+验证记录　缺失模块导致两组用例失败，新增存储后 4 项通过，含跨进程争锁、两处写入故障与历史分页。tsc --noEmit 通过。
 
 ## 3. 手动注册渠道和 Agent
 

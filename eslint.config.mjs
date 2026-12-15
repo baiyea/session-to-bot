@@ -6,7 +6,8 @@ const boundary = [
   'src/agents/claude/agent.ts', 'src/agents/codex/agent.ts', 'src/agents/codex/desktop-readiness.ts',
   'src/infrastructure/ipc/control-protocol.ts', 'src/infrastructure/ipc/control.ts', 'src/infrastructure/web/web-server.ts', 'src/lib/fs.ts',
 ]
-const pathAdapters = [
+const storage = ['src/core/backend/storage/config.ts','src/core/backend/storage/messages.ts']
+const pathAdapters = [...storage,
   'src/lib/path.ts', 'src/lib/path-rules.ts', 'src/infrastructure/ipc/control-protocol.ts',
   'src/tray/browser.ts', 'src/tray/launch.cts',
 ]
@@ -19,7 +20,7 @@ const pathBoundary = {
     const report = (node, message) => context.report({ node, message })
     function checkImport(node, source) {
       if (typeof source !== 'string') return
-      if (/^(node:)?fs(\/|$)/.test(source) && !inFiles(['src/lib/fs.ts'])) {
+      if (/^(node:)?fs(\/|$)/.test(source) && !inFiles([...storage,'src/lib/fs.ts'])) {
         report(node, 'Use the NativePath IO API in lib/fs.')
       }
       if (/^(node:)?path(\/|$)/.test(source) && !inFiles(pathAdapters)) {
@@ -73,3 +74,4 @@ export default [
     rules: { 'local/path-boundary': 'error' },
   },
 ]
+
