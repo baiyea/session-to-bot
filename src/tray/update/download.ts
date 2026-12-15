@@ -1,17 +1,7 @@
 import { withLease } from './lease.js';
 import { createHash, randomUUID, type KeyObject } from 'node:crypto';
 
-import {
-  createReadStream,
-  lstat,
-  mkdir,
-  open,
-  readFile,
-  readdir,
-  rename,
-  rm,
-  writeFile,
-} from './fs.js';
+import { createReadStream, lstat, mkdir, open, readdir, rename, rm } from './fs.js';
 import { joinNative, type NativePath } from './path.js';
 import {
   bundledReleaseKeys,
@@ -123,7 +113,7 @@ export async function checkUpdate(
   return { version: index.version, asset, envelope };
 }
 
-export async function matchesPackage(path: NativePath, asset: ReleaseAsset) {
+async function matchesPackage(path: NativePath, asset: ReleaseAsset) {
   try {
     const stat = await lstat(path);
     if (!stat.isFile() || stat.size !== asset.size) return false;
@@ -151,56 +141,41 @@ export async function preparePackage(
     async () => {
       signal?.throwIfAborted();
       if (await matchesPackage(path, asset)) return path;
-      return await withProxy(base + 'download/v' + version + '/' + asset.name, async url => {
-        const temp = joinNative(cacheDir, 'download-' + process.pid + '-' + randomUUID() + '.part');
-        const handle = await open(temp, 'wx', 0o600);
+      const url = base + 'download/v' + version + '/' + asset.name;
+      const temp = joinNative(cacheDir, 'download-' + process.pid + '-' + randomUUID() + '.part');
+      const handle = await open(temp, 'wx', 0o600);
+      try {
         try {
-          try {
-            const hash = createHash('sha256');
-            let size = 0;
-            await transfer(
-              url,
-              async bytes => {
-                size += bytes.length;
-                if (size > asset.size) throw new Error('安装包大小校验失败');
-                hash.update(bytes);
-                await handle.writeFile(bytes);
-              },
-              60_000,
-              signal,
-            );
-            if (size !== asset.size || hash.digest('hex') !== asset.sha256)
-              throw new Error('安装包校验失败，请重新下载');
-            await handle.sync();
-          } finally {
-            await handle.close();
-          }
-          await rename(temp, path);
-          return path;
+          const hash = createHash('sha256');
+          let size = 0;
+          await transfer(
+            url,
+            async bytes => {
+              size += bytes.length;
+              if (size > asset.size) throw new Error('安装包大小校验失败');
+              hash.update(bytes);
+              await handle.writeFile(bytes);
+            },
+            60_000,
+            signal,
+          );
+          if (size !== asset.size || hash.digest('hex') !== asset.sha256)
+            throw new Error('安装包校验失败，请重新下载');
+          await handle.sync();
         } finally {
-          await rm(temp, { force: true });
+          await handle.close();
         }
-      });
+        await rename(temp, path);
+        return path;
+      } finally {
+        await rm(temp, { force: true });
+      }
     },
     true,
   );
 }
 
-export async function saveReadyIndex(cacheDir: NativePath, envelope: Uint8Array) {
-  const temp = joinNative(cacheDir, randomUUID() + '.json.part');
-  try {
-    await writeFile(temp, envelope, { flag: 'wx', mode: 0o600, flush: true });
-    await rename(temp, joinNative(cacheDir, 'ready.json'));
-  } finally {
-    await rm(temp, { force: true });
-  }
-}
-
-export async function restoreReadyPackage(
-  currentVersion: string,
-  kind: ReleaseKind,
-  cacheDir: NativePath,
-) {
+export async function cleanPartialDownloads(cacheDir: NativePath) {
   try {
     for (const entry of await readdir(cacheDir)) {
       const match = /^download-([1-9]\d*)-[a-f0-9-]{36}\.part$/.exec(entry.name);
@@ -213,24 +188,7 @@ export async function restoreReadyPackage(
       }
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw error;
   }
-  const record = joinNative(cacheDir, 'ready.json');
-  let stat;
-  try {
-    stat = await lstat(record);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
-  if (!stat.isFile() || stat.size > RELEASE_INDEX_MAX_BYTES) throw new Error('缓存的版本索引无效');
-  const envelope = await readFile(record);
-  const index = verifyReleaseIndex(envelope, bundledReleaseKeys());
-  if (compareReleaseVersions(index.version, currentVersion) <= 0) return null;
-  const asset = index.assets.find(item => item.kind === kind);
-  if (!asset) throw new Error('缓存的版本索引缺少安装包');
-  const path = joinNative(cacheDir, asset.name);
-  if (!(await matchesPackage(path, asset))) return null;
-  return { update: { version: index.version, asset, envelope }, path };
 }

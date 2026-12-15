@@ -35,7 +35,6 @@ if (isSea()) {
 }
 
 let quitting = false;
-let installing = false;
 
 const pending = new Set<Promise<unknown>>();
 const windows = process.platform === 'win32';
@@ -55,12 +54,13 @@ async function readState(): Promise<BridgeState> {
 
 const updates = createUpdateMenu(
   () => {
-    if (windows && menuState && !quitting) tray.setMenu(trayMenu(menuState, updates.items()));
+    if (windows && menuState && !quitting) tray.setMenu(trayMenu(menuState, updates.state()));
   },
   () => {
     quitting = true;
     tray.quit();
   },
+  () => pending.size > 0,
 );
 
 const tray = new Tray({
@@ -71,7 +71,7 @@ const tray = new Tray({
   tooltip: 'SessionToBot',
   // TrayJS on Windows enters TrackPopupMenu immediately. A reply destroys
   // the displayed HMENU and breaks hover, so prepare that menu in advance.
-  onMenuRequested: windows ? undefined : async () => trayMenu(await readState(), updates.items()),
+  onMenuRequested: windows ? undefined : async () => trayMenu(await readState(), updates.state()),
   onClicked: id => {
     void click(id).catch(() => reportFailure(id, '操作失败，请检查后台状态后重试', 'unexpected'));
   },
@@ -95,19 +95,8 @@ function reportFailure(id: string, message: string, code: string) {
 }
 
 async function click(id: string) {
-  if (quitting) return;
-  if (installing) return;
-  if (id.startsWith('update-')) {
-    if (id !== 'update-install') return updates.click(id);
-    if (pending.size) return reportFailure(id, '请等待当前桥接操作完成后再安装', 'busy');
-    installing = true;
-    try {
-      await updates.click(id);
-    } finally {
-      installing = false;
-    }
-    return;
-  }
+  if (quitting || updates.installing) return;
+  if (id === 'update-install') return updates.click();
   if (id === 'quit') {
     quitting = true;
     updates.close();
@@ -136,7 +125,7 @@ async function refreshStatus() {
   const current = ++revision;
   const state = await readState().catch(() => 'error' as const);
   if (quitting || current !== revision) return;
-  const items = trayMenu(state, updates.items());
+  const items = trayMenu(state, updates.state());
   if (windows && state !== menuState) {
     tray.setMenu(items);
     menuState = state;
@@ -147,7 +136,7 @@ async function refreshStatus() {
 
 tray.on('ready', () => {
   if (windows) void refreshStatus();
-  void updates.restore();
+  if (isSea()) void updates.start();
 });
 tray.on('error', () => {
   process.exitCode = 1;

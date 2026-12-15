@@ -12,7 +12,7 @@ assert(
   'Use a packaged test launcher and an isolated profile',
 );
 const [fixture, release, mode] = process.argv.slice(2);
-assert(mode === undefined || mode === 'offline-retry');
+assert(mode === undefined || mode === 'cached-package');
 const root = await realpath(fixture);
 for (const entry of [process.execPath, process.env.SESSION_TO_BOT_HOME, release]) {
   const child = relative(root, await realpath(entry));
@@ -28,70 +28,79 @@ const app =
 const load = file => import(pathToFileURL(join(app, 'dist', file)).href);
 const { detectInstallation } = await load('tray/update/install.js');
 const { createUpdateMenu } = await load('tray/update/menu.js');
-const { checkUpdate, preparePackage, restoreReadyPackage } = await load('tray/update/download.js');
-const { RELEASE_REPO, RELEASE_INDEX_NAME } = await load('tray/update/release-index.js');
+const { trayMenu } = await load('tray/menu.js');
+const { RELEASE_REPO, RELEASE_INDEX_NAME, releaseAssetName } = await load('tray/update/release-index.js');
 const installation = await detectInstallation();
 assert(installation, 'Installed package identity could not be verified');
 const { version: currentVersion } = JSON.parse(await readFile(join(app, 'package.json'), 'utf8'));
-const cache = join(process.env.SESSION_TO_BOT_HOME, 'updates', 'packages');
 const base = `https://github.com/${RELEASE_REPO}/releases/`;
 const latest = base + 'latest/download/' + RELEASE_INDEX_NAME;
 const requests = [];
-let handoffs = 0;
-const menu = createUpdateMenu(
-  () => {},
-  () => {
-    handoffs++;
-  },
-);
-const item = id => menu.items().find(entry => entry.id === id);
-const verifyMenu = id =>
-  assert(item(id)?.enabled, item('update-status')?.title ?? 'Missing menu action: ' + id);
-async function offline(url) {
+let handedOff = false;
+const menu = () =>
+  createUpdateMenu(
+    () => {},
+    () => {
+      handedOff = true;
+    },
+  );
+globalThis.fetch = async url => {
   requests.push(url);
   throw new Error('Offline test transport');
-}
-if (mode !== 'offline-retry') {
-  // Only the transport is substituted. The installed downloader verifies the real package bytes.
-  globalThis.fetch = async url => {
-    assert.equal(url, latest);
-    return new Response(await readFile(join(release, RELEASE_INDEX_NAME)));
-  };
-  verifyMenu('update-check');
-  await menu.click('update-check');
-  verifyMenu('update-download');
-  const { verifyReleaseIndex, bundledReleaseKeys } = await load('tray/update/release-index.js');
-  const index = verifyReleaseIndex(
-    await readFile(join(release, RELEASE_INDEX_NAME)),
-    bundledReleaseKeys(),
-  );
-  const { version } = index;
-  const asset = index.assets.find(entry => entry.kind === installation.kind);
-  globalThis.fetch = async (url, options) => {
-    assert.equal(url, `${base}download/v${version}/${asset.name}`);
-    assert.equal(new Headers(options?.headers).has('range'), false);
-    requests.push(url);
-    return new Response(Readable.toWeb(createReadStream(join(release, asset.name))));
-  };
-  await menu.click('update-download');
-  verifyMenu('update-later');
-  await menu.click('update-later');
-  assert.equal(handoffs, 0);
-  assert.equal(requests.length, 1);
-}
-requests.length = 0;
-globalThis.fetch = offline;
-await assert.rejects(checkUpdate(currentVersion, installation.kind), /GitHub 和 gh-proxy.com/);
+};
+const offline = menu();
+await offline.start();
 assert.deepEqual(requests, [latest, 'https://gh-proxy.com/' + latest]);
-const ready = await restoreReadyPackage(currentVersion, installation.kind, cache);
-assert(ready, 'The signed package must be available offline');
-const { version, asset } = ready.update;
-assert.equal(await preparePackage(version, asset, cache), ready.path);
-assert.equal(requests.length, 2, 'Offline installation must reuse the cached package');
-if (mode === 'offline-retry') await menu.restore();
-verifyMenu('update-install');
-await menu.click('update-install');
-assert.equal(handoffs, 1, item('update-status')?.title);
-assert.equal(requests.length, 2);
-menu.close();
-console.log('Installation handed off:', currentVersion, '->', version, asset.kind);
+assert.equal(offline.state().latest, undefined);
+await offline.click();
+assert(!handedOff);
+offline.close();
+
+requests.length = 0;
+// Only the transport is substituted. The tray verifies the signature and the package bytes.
+globalThis.fetch = async url => {
+  requests.push(url);
+  assert.equal(url, latest);
+  return new Response(await readFile(join(release, RELEASE_INDEX_NAME)));
+};
+const tray = menu();
+await tray.start();
+assert.deepEqual(requests, [latest]);
+const { latest: version } = tray.state();
+assert(version);
+const actions = trayMenu('running', tray.state()).filter(
+  item => item.id.startsWith('update-') && item.enabled,
+);
+assert.deepEqual(
+  actions.map(item => item.title),
+  ['立即更新'],
+);
+const name = releaseAssetName(version, installation.kind);
+const packageURL = `${base}download/v${version}/${name}`;
+if (!mode) {
+  const { requestControl } = await load('core/backend/ipc/client.js');
+  const before = await requestControl({ command: 'status' });
+  assert(before.ok && before.data.running);
+  globalThis.fetch = async url => {
+    requests.push(url);
+    throw new Error('Download connection lost');
+  };
+  await tray.click();
+  assert.deepEqual(requests, [latest, packageURL]);
+  assert(!handedOff);
+  const after = await requestControl({ command: 'status' });
+  assert(after.ok && after.data.running && after.data.pid === before.data.pid);
+  requests.pop();
+}
+globalThis.fetch = async (url, options) => {
+  requests.push(url);
+  assert.equal(url, packageURL);
+  assert.equal(new Headers(options?.headers).has('range'), false);
+  assert(!mode, 'A verified cached package must not be downloaded again');
+  return new Response(Readable.toWeb(createReadStream(join(release, name))));
+};
+await tray.click();
+assert(handedOff, tray.state().notice);
+assert.deepEqual(requests, mode ? [latest] : [latest, packageURL]);
+tray.close();
+console.log('Installation handed off:', currentVersion, '->', version, installation.kind);

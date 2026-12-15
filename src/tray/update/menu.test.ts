@@ -1,7 +1,6 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { trayMenu } from '../menu.js';
+import { version } from '../../version.js';
 import { createUpdateMenu } from './menu.js';
 import * as download from './download.js';
 import * as installer from './install.js';
@@ -13,21 +12,18 @@ vi.mock('./install.js', () => ({
 }));
 vi.mock('./download.js', () => ({
   checkUpdate: vi.fn(),
-  matchesPackage: vi.fn(),
   preparePackage: vi.fn(),
-  restoreReadyPackage: vi.fn(),
-  saveReadyIndex: vi.fn(),
+  cleanPartialDownloads: vi.fn(),
 }));
-const cache = await mkdtemp(join(tmpdir(), 'stb-update-menu-'));
-afterEach(async () => {
-  vi.resetAllMocks();
-  await rm(cache, { recursive: true, force: true });
-});
+const sixHours = 6 * 60 * 60 * 1000;
+const handoff = vi.fn();
+const changed = vi.fn();
+let ui: ReturnType<typeof createUpdateMenu>;
 const signed = {
-  version: '0.2.0',
+  version: '0.2.1',
   asset: {
     kind: 'zip' as const,
-    name: 'session-to-bot-0.2.0-win32-x64.zip',
+    name: 'session-to-bot-0.2.1-win32-x64.zip',
     size: 450000,
     sha256: 'a'.repeat(64),
   },
@@ -38,51 +34,105 @@ const location = {
   root: '/portable',
   executable: '/portable/SessionToBot.exe',
 };
-it('waits for separate check, download and install clicks and hands off exactly once', async () => {
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.mocked(installer.readInstallResult).mockResolvedValue(undefined);
+  vi.mocked(download.cleanPartialDownloads).mockResolvedValue(undefined);
   vi.mocked(installer.detectInstallation).mockResolvedValue(location);
-  const available = Promise.withResolvers<typeof signed>();
-  vi.mocked(download.checkUpdate).mockReturnValue(available.promise);
+  vi.mocked(download.checkUpdate).mockResolvedValue(signed);
   vi.mocked(download.preparePackage).mockResolvedValue('/cache/package');
-  const handoff = vi.fn();
-  const ui = createUpdateMenu(vi.fn(), handoff, cache);
-  const checking = ui.click('update-check');
-  await ui.click('update-check');
-  available.resolve(signed);
-  await checking;
-  expect(download.checkUpdate).toHaveBeenCalledTimes(1);
-  expect(download.preparePackage).not.toHaveBeenCalled();
-  expect(ui.items().find(x => x.id === 'update-download')?.title).toContain('0.2.0');
-  await ui.click('update-download');
-  expect(ui.items().some(x => x.id === 'update-install')).toBe(true);
-  await ui.click('update-later');
-  expect(installer.startInstall).not.toHaveBeenCalled();
-  await ui.click('update-install');
-  expect(installer.startInstall).toHaveBeenCalledOnce();
-  expect(handoff).toHaveBeenCalledOnce();
+  ui = createUpdateMenu(changed, handoff);
 });
-it('restores a ready package on startup without checking GitHub', async () => {
-  vi.mocked(installer.detectInstallation).mockResolvedValue(location);
-  vi.mocked(download.restoreReadyPackage).mockResolvedValue({
-    update: signed,
-    path: '/cache/package',
-  });
-  const ui = createUpdateMenu(vi.fn(), vi.fn(), cache);
-  await ui.restore();
-  expect(ui.items().some(x => x.id === 'update-install')).toBe(true);
-  expect(download.checkUpdate).not.toHaveBeenCalled();
+afterEach(() => {
+  ui.close();
+  vi.useRealTimers();
+  vi.resetAllMocks();
 });
 
-it('allows re-downloading a ready file that changed before installation', async () => {
-  vi.mocked(installer.detectInstallation).mockResolvedValue(location);
-  vi.mocked(download.restoreReadyPackage).mockResolvedValue({
-    update: signed,
-    path: '/cache/package',
+const menu = () => trayMenu('running', ui.state()).slice(5);
+
+it('checks on launch and every six hours, silently clearing a stale offer on failure', async () => {
+  await ui.start();
+  expect(menu()).toEqual([
+    { id: 'version', title: '版本 · ' + version + '    新版 0.2.1', enabled: false },
+    { id: 'update-install', title: '立即更新', enabled: true },
+    { id: 'quit', title: '退出' },
+  ]);
+  expect(download.preparePackage).not.toHaveBeenCalled();
+  vi.mocked(download.checkUpdate).mockRejectedValueOnce(Error('offline'));
+  await vi.advanceTimersByTimeAsync(sixHours - 1);
+  expect(download.checkUpdate).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(menu()).toEqual(trayMenu('running').slice(5));
+  await vi.advanceTimersByTimeAsync(sixHours);
+  expect(download.checkUpdate).toHaveBeenCalledTimes(3);
+  expect(menu()[1].title).toBe('立即更新');
+  ui.close();
+  await vi.advanceTimersByTimeAsync(sixHours);
+  expect(download.checkUpdate).toHaveBeenCalledTimes(3);
+});
+
+it('stays quiet when current, offline, or unable to verify an index', async () => {
+  vi.mocked(download.checkUpdate)
+    .mockResolvedValueOnce(null)
+    .mockRejectedValueOnce(Error('offline'))
+    .mockRejectedValueOnce(Error('签名错误'));
+  await ui.start();
+  for (let i = 0; i < 3; i++) {
+    expect(menu()).toEqual(trayMenu('running').slice(5));
+    await ui.click();
+    if (i < 2) await vi.advanceTimersByTimeAsync(sixHours);
+  }
+  expect(download.preparePackage).not.toHaveBeenCalled();
+  expect(handoff).not.toHaveBeenCalled();
+});
+
+it('downloads and hands off only once from one click, even during a scheduled check', async () => {
+  await ui.start();
+  const pending = Promise.withResolvers<string>();
+  vi.mocked(download.preparePackage).mockReturnValueOnce(pending.promise);
+  const installing = ui.click();
+  await ui.click();
+  await vi.advanceTimersByTimeAsync(sixHours);
+  expect(menu()[1]).toMatchObject({ enabled: false });
+  expect(download.checkUpdate).toHaveBeenCalledOnce();
+  expect(download.preparePackage).toHaveBeenCalledOnce();
+  expect(installer.startInstall).not.toHaveBeenCalled();
+  pending.resolve('/cache/package');
+  await installing;
+  expect(installer.startInstall).toHaveBeenCalledExactlyOnceWith({
+    installation: location,
+    currentVersion: version,
+    targetVersion: signed.version,
+    asset: signed.asset,
+    packagePath: '/cache/package',
+    envelope: signed.envelope,
   });
-  vi.mocked(installer.startInstall).mockRejectedValue(new Error('安装包未通过复验'));
-  vi.mocked(download.matchesPackage).mockResolvedValue(false);
-  const ui = createUpdateMenu(vi.fn(), vi.fn(), cache);
-  await ui.restore();
-  await ui.click('update-install');
-  expect(ui.items().map(i => i.id)).toContain('update-download');
-  expect(ui.items().map(i => i.id)).not.toContain('update-install');
+  expect(handoff).toHaveBeenCalledOnce();
+});
+
+it('keeps the bridge running after a failed download until the user clicks again', async () => {
+  vi.mocked(download.preparePackage).mockRejectedValueOnce(Error('offline'));
+  await ui.start();
+  await ui.click();
+  await vi.advanceTimersByTimeAsync(sixHours);
+  expect(download.preparePackage).toHaveBeenCalledOnce();
+  expect(installer.startInstall).not.toHaveBeenCalled();
+  expect(handoff).not.toHaveBeenCalled();
+  expect(menu()[1]).toMatchObject({ title: '立即更新', enabled: true });
+  await ui.click();
+  expect(handoff).toHaveBeenCalledOnce();
+});
+
+it('ignores late results after quitting during a download', async () => {
+  await ui.start();
+  const pending = Promise.withResolvers<string>();
+  vi.mocked(download.preparePackage).mockReturnValueOnce(pending.promise);
+  const installing = ui.click();
+  await vi.advanceTimersByTimeAsync(0);
+  ui.close();
+  pending.resolve('/cache/package');
+  await installing;
+  expect(installer.startInstall).not.toHaveBeenCalled();
+  expect(handoff).not.toHaveBeenCalled();
 });

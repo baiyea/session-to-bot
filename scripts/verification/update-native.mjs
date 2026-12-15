@@ -416,9 +416,9 @@ async function test(kind, from) {
       assert.deepEqual(keys(), originalKeys);
       stopTray(app, await bridge(from));
       if (win) rmSync(collision);
-      assert.match(handoff('offline-retry'), /Installation handed off/);
+      assert.match(handoff('cached-package'), /Installation handed off/);
       ({ result } = await observe(recorded));
-      console.log(`${kind} ${from}: rollback and offline retry`);
+      console.log(`${kind} ${from}: rollback and verified package reuse`);
     }
     assert.equal(result.ok, true, result.message);
     await bridge(version);
@@ -426,10 +426,6 @@ async function test(kind, from) {
     await bridge(version, true);
     cli('stop');
     assert.deepEqual(keys(), originalKeys);
-    assert(
-      !existsSync(join(profile, 'updates', 'packages', 'ready.json')),
-      'Stale cache index after success',
-    );
     assert(!existsSync(cache), 'Successful installation should clear the package cache');
     assert.match(
       command(executable, [resolve('scripts/verification/release.mjs'), 'keys'], {

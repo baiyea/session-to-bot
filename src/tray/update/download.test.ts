@@ -4,7 +4,7 @@ import { withLease } from './lease.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkUpdate, preparePackage, restoreReadyPackage, saveReadyIndex } from './download.js';
+import { checkUpdate, preparePackage, cleanPartialDownloads } from './download.js';
 import { verifyReleaseIndex } from './release-index.js';
 
 vi.mock('./release-index.js', async importOriginal => ({
@@ -85,7 +85,7 @@ describe('release requests', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(await readFile(first, 'utf8')).toBe(data);
   });
-  it('discards incomplete transfers then restarts with a full GET on the proxy', async () => {
+  it('discards a broken transfer without retrying until the next explicit download', async () => {
     const truncated = () =>
       new Response(
         new ReadableStream({
@@ -99,10 +99,13 @@ describe('release requests', () => {
       .mockResolvedValueOnce(truncated())
       .mockResolvedValueOnce(new Response(data));
     vi.stubGlobal('fetch', fetcher);
+    await expect(preparePackage('0.2.0', asset, dir)).rejects.toThrow(/中断/);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(await readdir(dir)).toEqual([]);
     const path = await preparePackage('0.2.0', asset, dir);
     expect(await readFile(path, 'utf8')).toBe(data);
     const url = 'https://github.com/baiyea/session-to-bot/releases/download/v0.2.0/' + asset.name;
-    expect(fetcher.mock.calls.map(c => c[0])).toEqual([url, 'https://gh-proxy.com/' + url]);
+    expect(fetcher.mock.calls.map(c => c[0])).toEqual([url, url]);
     expect(fetcher.mock.calls.every(c => !new Headers(c[1]?.headers).has('Range'))).toBe(true);
     expect(await readdir(dir)).toEqual([asset.name]);
   });
@@ -113,19 +116,15 @@ describe('release requests', () => {
     expect(await readdir(dir)).toEqual([]);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
-  it('restores only a reverified complete cached package, independent of network', async () => {
-    const fetcher = vi.fn().mockResolvedValue(new Response(data));
+  it('uses a verified cached package without network and never retries an HTTP failure', async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response('', { status: 503 }));
     vi.stubGlobal('fetch', fetcher);
-    const path = await preparePackage('0.2.0', asset, dir);
-    await saveReadyIndex(dir, Buffer.from('index'));
-    expect(await restoreReadyPackage('0.1.9', 'zip', dir)).toMatchObject({
-      path,
-      update: { version: '0.2.0' },
-    });
-    expect(await restoreReadyPackage('0.2.0', 'zip', dir)).toBeNull();
-    await writeFile(path, 'changed');
-    expect(await restoreReadyPackage('0.1.9', 'zip', dir)).toBeNull();
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    await writeFile(join(dir, asset.name), data);
+    await preparePackage('0.2.0', asset, dir);
+    expect(fetcher).not.toHaveBeenCalled();
+    await writeFile(join(dir, asset.name), 'changed');
+    await expect(preparePackage('0.2.0', asset, dir)).rejects.toThrow(/503/);
+    expect(fetcher).toHaveBeenCalledOnce();
   });
   it('cleans an abandoned partial without touching arbitrary user files', async () => {
     await writeFile(
@@ -133,7 +132,7 @@ describe('release requests', () => {
       'partial',
     );
     await writeFile(join(dir, 'notes.part'), 'save');
-    expect(await restoreReadyPackage('0.1.9', 'zip', dir)).toBeNull();
+    await cleanPartialDownloads(dir);
     expect(await readdir(dir)).toEqual(['notes.part']);
   });
   it('does not start a proxy request after explicit cancellation', async () => {

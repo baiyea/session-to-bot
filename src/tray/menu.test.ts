@@ -18,7 +18,6 @@ describe('tray menu', () => {
     expect(trayMenu('stopped').slice(4)).toEqual([
       { id: 'separator', separator: true },
       { id: 'version', title: '版本 · ' + manifest.version, enabled: false },
-      { id: 'update-check', title: '检查更新', enabled: true },
       { id: 'quit', title: '退出' },
     ]);
   });

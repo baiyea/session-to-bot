@@ -5,8 +5,14 @@ import { version } from '../version.js';
 
 export function trayMenu(
   state: BridgeState,
-  updates: MenuItem[] = [{ id: 'update-check', title: '检查更新', enabled: true }],
+  update: { latest?: string; phase?: 'downloading' | 'installing'; notice?: string } = {},
 ): MenuItem[] {
+  const action =
+    update.phase === 'installing'
+      ? '正在准备安装…'
+      : update.phase === 'downloading'
+        ? '正在下载…'
+        : '立即更新';
   const label = {
     stopped: '已停止',
     running: '运行中',
@@ -20,8 +26,13 @@ export function trayMenu(
     { id: 'start', title: '启动桥接', enabled: state === 'stopped' || state === 'error' },
     { id: 'stop', title: '停止桥接', enabled: state === 'running' || state === 'error' },
     { id: 'separator', separator: true },
-    { id: 'version', title: '版本 · ' + version, enabled: false },
-    ...updates,
+    {
+      id: 'version',
+      title: '版本 · ' + version + (update.latest ? '    新版 ' + update.latest : ''),
+      enabled: false,
+    },
+    ...(update.latest ? [{ id: 'update-install', title: action, enabled: !update.phase }] : []),
+    ...(update.notice ? [{ id: 'update-status', title: update.notice, enabled: false }] : []),
     { id: 'quit', title: '退出' },
   ];
 }

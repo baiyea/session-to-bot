@@ -607,14 +607,6 @@ export async function runInstall(
       const asset = signedAsset(tx, envelope);
       const matches = await fileDigest(cached, asset.size).catch(() => '');
       if (matches === asset.sha256 && samePath(realpathSync(cached), canonical)) {
-        const ready = joinNative(nativeParent(cached), 'ready.json');
-        // A different signed release may have been downloaded in the meantime.
-        if (
-          fileInfo(ready)?.size === BigInt(envelope.length) &&
-          fileInfo(ready)?.isFile() &&
-          readRegular(ready, RELEASE_INDEX_MAX_BYTES).equals(envelope)
-        )
-          rmSync(ready, { force: true });
         rmSync(cached, { force: true });
       }
     }
