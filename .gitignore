@@ -39,6 +39,12 @@ dist/
 *.tsbuildinfo
 release/
 
+# Older checkouts can leave generated files and private bridge data behind.
+.next/
+next-env.d.ts
+bridge*.sqlite*
+credentials.key
+
 # Local bridge data when SESSION_TO_BOT_HOME is inside the checkout
 .session-to-bot.config.json
 /.session-to-bot/
