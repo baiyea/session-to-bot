@@ -30,6 +30,8 @@ it('enforces origin, single use, CSRF, allow list and generation before IPC', as
     expect((await post('control', unbind, h)).ok).toBe(false);
   for (const r of [
     { command: 'daemon.shutdown' },
+    { command: 'update.shutdown', data: { token: 'a'.repeat(64) } },
+    { command: 'update.health', data: { token: 'a'.repeat(64) } },
     { command: 'web.open' },
     { command: 'unknown' },
     { command: 'channel.unbind', data: { robotId: 'r' } },

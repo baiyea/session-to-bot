@@ -3,7 +3,10 @@ import type { MenuItem } from '@trayjs/trayjs';
 import type { BridgeState } from '../core/models.js';
 import { version } from '../version.js';
 
-export function trayMenu(state: BridgeState): MenuItem[] {
+export function trayMenu(
+  state: BridgeState,
+  updates: MenuItem[] = [{ id: 'update-check', title: '检查更新', enabled: true }],
+): MenuItem[] {
   const label = {
     stopped: '已停止',
     running: '运行中',
@@ -18,6 +21,7 @@ export function trayMenu(state: BridgeState): MenuItem[] {
     { id: 'stop', title: '停止桥接', enabled: state === 'running' || state === 'error' },
     { id: 'separator', separator: true },
     { id: 'version', title: '版本 · ' + version, enabled: false },
+    ...updates,
     { id: 'quit', title: '退出' },
   ];
 }

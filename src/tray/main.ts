@@ -1,12 +1,42 @@
+import { isSea } from 'node:sea';
 import { fileURLToPath } from 'node:url';
 import { Tray } from '@trayjs/trayjs';
 import { openAdminBrowser, showStartError } from './browser.js';
 import { requestControl } from '../core/backend/ipc/client.js';
 
 import type { BridgeState } from '../core/models.js';
+import { createUpdateMenu } from './update/menu.js';
+import {
+  isInstallInProgress,
+  readInstallResult,
+  recoverInstallOnLaunch,
+} from './update/install.js';
+import { showUpdateRecoveryError } from './update/notice.js';
 import { trayMenu } from './menu.js';
 
+if (isSea()) {
+  try {
+    if (await recoverInstallOnLaunch()) process.exit(0);
+    if (isInstallInProgress()) {
+      const result = await readInstallResult();
+      showUpdateRecoveryError(
+        result && !result.ok
+          ? [result.message, result.backupPath].filter(Boolean).join('\n')
+          : '检测到维护锁，请等待更新结束。如果更新已中断，请检查本机数据目录中的升级记录。',
+      );
+      process.exit(0);
+    }
+  } catch (error) {
+    showUpdateRecoveryError(
+      '无法启动更新恢复助手。\n' + (error instanceof Error ? error.message : String(error)),
+    );
+    process.exit(1);
+  }
+}
+
 let quitting = false;
+let installing = false;
+
 const pending = new Set<Promise<unknown>>();
 const windows = process.platform === 'win32';
 let menuState: BridgeState | undefined;
@@ -23,6 +53,16 @@ async function readState(): Promise<BridgeState> {
       : 'error';
 }
 
+const updates = createUpdateMenu(
+  () => {
+    if (windows && menuState && !quitting) tray.setMenu(trayMenu(menuState, updates.items()));
+  },
+  () => {
+    quitting = true;
+    tray.quit();
+  },
+);
+
 const tray = new Tray({
   icon: {
     png: fileURLToPath(new URL('./assets/tray.png', import.meta.url)),
@@ -31,7 +71,7 @@ const tray = new Tray({
   tooltip: 'SessionToBot',
   // TrayJS on Windows enters TrackPopupMenu immediately. A reply destroys
   // the displayed HMENU and breaks hover, so prepare that menu in advance.
-  onMenuRequested: windows ? undefined : async () => trayMenu(await readState()),
+  onMenuRequested: windows ? undefined : async () => trayMenu(await readState(), updates.items()),
   onClicked: id => {
     void click(id).catch(() => reportFailure(id, '操作失败，请检查后台状态后重试', 'unexpected'));
   },
@@ -56,8 +96,21 @@ function reportFailure(id: string, message: string, code: string) {
 
 async function click(id: string) {
   if (quitting) return;
+  if (installing) return;
+  if (id.startsWith('update-')) {
+    if (id !== 'update-install') return updates.click(id);
+    if (pending.size) return reportFailure(id, '请等待当前桥接操作完成后再安装', 'busy');
+    installing = true;
+    try {
+      await updates.click(id);
+    } finally {
+      installing = false;
+    }
+    return;
+  }
   if (id === 'quit') {
     quitting = true;
+    updates.close();
     await Promise.allSettled(pending);
     await requestControl({ command: 'daemon.shutdown' });
     tray.quit();
@@ -83,7 +136,7 @@ async function refreshStatus() {
   const current = ++revision;
   const state = await readState().catch(() => 'error' as const);
   if (quitting || current !== revision) return;
-  const items = trayMenu(state);
+  const items = trayMenu(state, updates.items());
   if (windows && state !== menuState) {
     tray.setMenu(items);
     menuState = state;
@@ -92,12 +145,16 @@ async function refreshStatus() {
   tray.setTooltip('SessionToBot · ' + (startError ?? items[0].title));
 }
 
-if (windows) tray.on('ready', refreshStatus);
+tray.on('ready', () => {
+  if (windows) void refreshStatus();
+  void updates.restore();
+});
 tray.on('error', () => {
   process.exitCode = 1;
 });
 tray.on('close', () => {
   quitting = true;
+  updates.close();
   clearInterval(refresh);
 });
 const refresh = setInterval(refreshStatus, 4_000);

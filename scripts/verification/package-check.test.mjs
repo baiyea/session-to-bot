@@ -21,17 +21,16 @@ it('allows only known documentation, including deleted or renamed paths', () => 
 
 it('requires all expected jobs, including the scope decision', () => {
   const needs = Object.fromEntries(
-    ['dist', 'baseline', 'verify-mac', 'verify-installer'].map(key => [key, { result: 'success' }]),
+    ['dist-mac', 'baseline', 'dist-win'].map(key => [key, { result: 'success' }]),
   );
   needs.scope = { result: 'success', outputs: { build: 'true' } };
   expect(accepted(needs)).toBe(true);
   for (const result of ['failure', 'cancelled', 'skipped', undefined])
-    expect(accepted({ ...needs, 'verify-installer': { result } })).toBe(false);
+    expect(accepted({ ...needs, 'dist-win': { result } })).toBe(false);
   expect(accepted({ ...needs, scope: { result: 'failure' } })).toBe(false);
-  delete needs.dist;
+  delete needs['dist-mac'];
   expect(accepted(needs)).toBe(false);
-  for (const key of ['dist', 'baseline', 'verify-mac', 'verify-installer'])
-    needs[key] = { result: 'skipped' };
+  for (const key of ['dist-mac', 'baseline', 'dist-win']) needs[key] = { result: 'skipped' };
   needs.scope.outputs.build = 'false';
   expect(accepted(needs)).toBe(true);
   delete needs.scope.outputs.build;

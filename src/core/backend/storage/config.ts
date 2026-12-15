@@ -51,7 +51,11 @@ function restrict(root: string) {
     options,
   );
 }
-export async function openConfig(directory = dataRoot(), before?: (phase: string) => void) {
+export async function openConfig(
+  directory = dataRoot(),
+  before?: (phase: string) => void,
+  readOnly = false,
+) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const root = await realpath(directory);
   const win = process.platform === 'win32';
@@ -69,6 +73,7 @@ export async function openConfig(directory = dataRoot(), before?: (phase: string
       ok,
     );
   });
+  let pendingWrites = 0;
   let queue = Promise.resolve(),
     closed = false;
   async function close() {
@@ -102,14 +107,15 @@ export async function openConfig(directory = dataRoot(), before?: (phase: string
       current = schema.parse(JSON.parse(await readFile(file, 'utf8')));
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw Error('无法读取配置 ' + file);
-      await persist(current);
+      if (!readOnly) await persist(current);
     }
   } catch (e) {
     await close();
     throw e;
   }
   function updateConfig<T>(change: (c: Config) => T) {
-    if (closed) return Promise.reject<T>(Error('closed'));
+    if (closed || readOnly) return Promise.reject<T>(Error('closed'));
+    pendingWrites++;
     const job = queue.then(async () => {
       const draft = structuredClone(current);
       const value = await change(draft);
@@ -124,7 +130,16 @@ export async function openConfig(directory = dataRoot(), before?: (phase: string
       () => {},
       () => {},
     );
-    return job;
+    return job.finally(() => {
+      pendingWrites--;
+    });
   }
-  return { file, root, close, readConfig: () => structuredClone(current), updateConfig };
+  return {
+    file,
+    root,
+    close,
+    writing: () => pendingWrites > 0,
+    readConfig: () => structuredClone(current),
+    updateConfig,
+  };
 }

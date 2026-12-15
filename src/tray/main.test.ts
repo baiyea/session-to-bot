@@ -37,6 +37,7 @@ vi.mock('@trayjs/trayjs', () => ({
 }));
 vi.mock('../core/backend/ipc/client.js', () => ({
   requestControl: mocks.requestControl,
+  controlPaths: () => ({ directory: process.cwd() }),
 }));
 vi.mock('./browser.js', () => ({
   openAdminBrowser: mocks.openAdminBrowser,
