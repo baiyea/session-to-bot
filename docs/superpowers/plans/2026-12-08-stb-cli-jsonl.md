@@ -118,10 +118,12 @@ expect(fixture.sendReply).not.toHaveBeenCalled()
 
 **文件**　`src/web/client/index.html`、`src/web/client/components/`、`src/web/server/{main,ready,bootstrap,control}.ts`、同目录会话和启动器模块、Vite 配置、`package.json`、`pnpm-lock.yaml`、`scripts/package.ts`。
 
-- [ ] 迁移 `src/web/app/` 页面和组件测试。先运行 `pnpm exec vitest run src/web`。断言添加成功但绑定冲突时机器人仍可查询，未绑定及换绑后均可按机器人查看历史。
-- [ ] React + Tailwind CSS 组合 shadcn/ui 的基础组件。`channel-form.tsx`、`channel-qrcode.tsx`、`channel-pin.tsx` 消费公开描述，新增同类模拟平台无需定制页面。保留错误提示、加载与取消状态，避免每个平台重复写表单。
-- [ ] 用 Hono 和 `@hono/node-server` 在 `127.0.0.1` 启动同源服务。实现设计第 7 节的三个路由，拒绝错误就绪签名、重放口令、非法来源、错误 CSRF、越权命令和缺少绑定 ID 的 Web 解绑。模拟 IPC 断言拒绝时调用次数为零。
-- [ ] Vite 输出 `dist/web/client/`，打包服务入口到 `dist/web/server/main.js`。更新开发、构建和安装版寻址，移除 Next.js 相关依赖与 standalone 复制。复跑 Web 测试及 `pnpm run build:web`，按管理页规则记录实际验证结果。提交 `feat: 复用接入组件并提供本机 Hono 管理页`。
+- [x] 迁移 `src/web/app/` 页面和组件测试。先运行 `pnpm exec vitest run src/web`。断言添加成功但绑定冲突时机器人仍可查询，未绑定及换绑后均可按机器人查看历史。
+- [x] React + Tailwind CSS 组合 shadcn/ui 的基础组件。`channel-form.tsx`、`channel-qrcode.tsx`、`channel-pin.tsx` 消费公开描述，新增同类模拟平台无需定制页面。保留错误提示、加载与取消状态，避免每个平台重复写表单。
+- [x] 用 Hono 和 `@hono/node-server` 在 `127.0.0.1` 启动同源服务。实现设计第 7 节的三个路由，拒绝错误就绪签名、重放口令、非法来源、错误 CSRF、越权命令和缺少绑定 ID 的 Web 解绑。模拟 IPC 断言拒绝时调用次数为零。
+- [x] Vite 输出 `dist/web/client/`，打包服务入口到 `dist/web/server/main.js`。更新开发、构建和安装版寻址，移除 Next.js 相关依赖与 standalone 复制。复跑 Web 测试及 `pnpm run build:web`，按管理页规则记录实际验证结果。提交 `feat: 复用接入组件并提供本机 Hono 管理页`。
+
+验证记录　两个新入口缺失时失败。Web 6 项、类型、构建、隔离 Chromium 多窗口、CLI 与 Web 添加绑定和历史回归通过。详见 12 月 15 日管理页清单。
 
 ## 9. 清理旧实现，核对安装产物
 

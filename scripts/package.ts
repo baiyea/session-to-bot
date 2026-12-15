@@ -109,22 +109,16 @@ try {
   mkdirSync(release, { recursive: true })
   mkdirSync(entryFolder, { recursive: true })
   mkdirSync(join(app, 'bin'), { recursive: true })
-  const standalone = join(repository, 'src', 'web', '.next', 'standalone')
-  if (!existsSync(join(standalone, 'src', 'web', 'server.js'))) throw new Error('缺少 Next.js standalone 构建')
-  cpSync(standalone, join(app, 'web'), { recursive: true })
-  writeFileSync(join(app, 'web', 'package.json'), JSON.stringify({ private: true, type: 'commonjs' }))
   cpSync(join(repository, 'dist'), join(app, 'dist'), { recursive: true })
   cpSync(join(repository, 'LICENSE'), join(app, 'LICENSE'))
   const runtime = await nodeDistribution()
   cpSync(runtime.license, join(app, 'LICENSE-Node'))
 
   const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
-  // Next traces its optional image optimizer even with images.unoptimized.
-  for (const name of ['sharp', '@img']) rmSync(join(app, 'web', 'node_modules', name), { recursive: true, force: true })
   const pnpm = process.env.npm_execpath
   if (!pnpm || !process.env.npm_config_user_agent?.startsWith('pnpm/')) throw new Error('请通过 pnpm run dist:mac 或 dist:win 打包')
   for (const name of ['package.json', 'pnpm-lock.yaml']) cpSync(name, join(app, name))
-  // Sign private copies, never hard links to the pnpm store. Web dependencies are in standalone.
+  // Sign private copies, never hard links to the pnpm store.
   writeFileSync(join(app, 'pnpm-workspace.yaml'), JSON.stringify({
     packages: ['.'], nodeLinker: 'hoisted', packageImportMethod: 'copy',
     supportedArchitectures: { os: [targetPlatform], cpu: [targetArch] },

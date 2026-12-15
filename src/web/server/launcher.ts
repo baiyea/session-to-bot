@@ -1,8 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from '../../lib/fs.js';
+
 import { createServer } from 'node:net';
-import { joinNative, nativePath } from '../../lib/path.js';
+
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { validProof } from '../../core/backend/ipc/client.js';
@@ -38,17 +38,6 @@ function loopbackPort() {
   });
 }
 
-function entryPoint() {
-  const root = nativePath(fileURLToPath(new URL('../../../', import.meta.url)));
-  const choices = [
-    joinNative(root, 'web', 'src', 'web', 'server.js'),
-    joinNative(root, 'src', 'web', '.next', 'standalone', 'src', 'web', 'server.js'),
-  ];
-  const entry = choices.find(existsSync);
-  if (!entry) throw new Error('Next.js standalone 产物不存在');
-  return entry;
-}
-
 export function createAdminWeb() {
   type Endpoint = { origin: string; secret: string };
   let child: ChildProcess | undefined;
@@ -57,7 +46,7 @@ export function createAdminWeb() {
   let closed = false;
 
   async function start() {
-    const entry = entryPoint();
+    const entry = fileURLToPath(new URL('./main.js', import.meta.url));
     for (let attempt = 0; attempt < 3; attempt++) {
       const port = await loopbackPort();
       if (closed) throw new Error('管理后台已关闭');
@@ -72,7 +61,6 @@ export function createAdminWeb() {
           PORT: String(port),
           SESSION_TO_BOT_WEB_SECRET: secret,
           SESSION_TO_BOT_WEB_ORIGIN: address,
-          NEXT_TELEMETRY_DISABLED: '1',
         },
       });
       child = processChild;
