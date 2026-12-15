@@ -35,6 +35,7 @@ SessionToBot 在本机将钉钉、飞书和可选的微信机器人接入 Codex 
 flowchart TD
     Tray["原生托盘"]
     CLI["session-to-bot CLI"]
+    Installer["独立升级助手"]
     Browser["默认浏览器"]
     Web["Next.js 管理服务"]
     Core["Node.js 后台 · runtime 与 dispatcher"]
@@ -42,6 +43,8 @@ flowchart TD
 
     Tray -->|"启动与控制 IPC"| Core
     CLI -->|"控制 IPC"| Core
+    Tray -->|"用户确认安装"| Installer
+    Installer -->|"升级锁 · 鉴权 IPC"| Core
     Tray -->|"打开管理页"| Browser
     Browser -->|"本机 HTTP · POST /api/control"| Web
     Web -->|"鉴权后转发控制 IPC"| Core
@@ -89,8 +92,10 @@ flowchart TD
     FS["飞书长连接<br/>真人单聊或群内 @ 本机器人"] --> Parse
     WX["微信 iLink 长轮询<br/>本人单聊文本"] --> Parse
     Parse -->|"不支持或不匹配"| Ignore["忽略并确认事件"]
-    Parse -->|"有效文本"| Save["SQLite 事务去重并记录投递和聊天信息"]
+    Parse -->|"有效文本"| Gate{"正在升级暂停？"}
+    Gate -->|"允许入库"| Save["SQLite 事务去重并记录投递和聊天信息"]
     Save -->|"失败"| Retry["钉钉不确认 · 飞书返回失败 · 微信不推进游标"]
+    Gate -->|"暂停收件"| Retry
     Save -->|"提交成功"| Ack["向来源平台确认接收"]
     Save -->|"仅新消息且已有绑定"| Queue["按 Agent 和原会话 ID 串行调度"]
     Queue --> Ready{"连接在线且绑定有效？"}
@@ -120,6 +125,8 @@ flowchart TD
 SQLite 按 `(robot_id, message_id)` 去重。重复消息不再执行，无绑定的新消息记为 `ignored`。事务提交后即可确认接收，不等待 Agent 完成。钉钉入库失败时不发 Stream 确认，飞书通过 SDK 返回失败。平台确认回复提交后，仍需在原聊天核对实际送达。
 
 后台重启后可继续处理未过期的待办。执行前保存尝试 ID 和检查点。Codex 按原关联 ID 查回，Claude 中断后标记结果未知。已存结果只回包，发送中断不重发。升级先备份数据库和密钥，参阅[迁移计划](docs/superpowers/plans/2026-12-05-channel-agent-decoupling.md)。
+
+升级暂停让已在执行的工作完成当前操作，保留 SQLite 中的待办和待回包结果。排空超时恢复原桥接。助手持有升级锁时，管理端仅能查看状态。候选版本先校验本机 IPC、数据库和加密凭据，确认安装后才恢复清理和原桥接状态。维护窗口回归见 [dispatcher.test.ts](src/application/dispatcher.test.ts)、[runtime.test.ts](src/application/runtime.test.ts) 和 [control.test.ts](src/infrastructure/ipc/control.test.ts)。
 
 微信将完整答复分段写入消息历史。共用调度器先处理重新就绪的答复，再执行新任务。补发失败停止当前答复，后续新消息继续执行。修改微信接入或补发前阅读并同步[微信渠道指南](src/channels/weixin/AGENTS.md)。
 

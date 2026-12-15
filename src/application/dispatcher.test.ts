@@ -146,6 +146,43 @@ it('executes Claude once without using the desktop queue and preserves its histo
   }
 });
 
+it('resumes an unfinished pause without replaying the active task or losing queued work', async () => {
+  const { store, bridge, execute } = fixture();
+  const active = Promise.withResolvers<TurnResult>();
+  execute.mockReturnValueOnce(active.promise);
+  try {
+    store.bindSession(chat.robotId, session, 'desktop-queue');
+    bridge.start();
+    await bridge.accept(message('active'));
+    await vi.waitFor(() => expect(store.deliveryStatus('robot', 'active')).toBe('executing'));
+    await bridge.accept(message('queued'));
+    const drained = bridge.quiesce();
+    try {
+      await expect(bridge.accept(message('retry'))).rejects.toThrow();
+      expect(store.deliveryStatus('robot', 'retry')).toBeUndefined();
+      bridge.start();
+      await expect(bridge.accept(message('retry'))).rejects.toThrow();
+      bridge.resume();
+      await bridge.accept(message('retry'));
+    } finally {
+      active.resolve({ kind: 'completed', text: 'original result' });
+      await drained;
+    }
+    await bridge.idle();
+    for (const id of ['active', 'queued', 'retry'])
+      expect(store.deliveryStatus('robot', id)).toBe('completed');
+    expect(execute.mock.calls).toEqual([
+      [session.sessionId, 'active'],
+      [session.sessionId, 'queued'],
+      [session.sessionId, 'retry'],
+    ]);
+  } finally {
+    active.resolve({ kind: 'completed', text: 'original result' });
+    await bridge.stop();
+    store.close();
+  }
+});
+
 describe('message bridge', () => {
   it('ignores_duplicate_events and discovers unbound chats', async () => {
     const { store, bridge, execute, sendText } = fixture();

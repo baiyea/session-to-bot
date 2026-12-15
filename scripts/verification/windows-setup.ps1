@@ -10,10 +10,12 @@ function Checksum($file) {
     }
 }
 Checksum $setup
-Checksum ($setup.Replace('-Setup.exe', '.zip'))
+$zip = $setup.Replace('-Setup.exe', '.zip')
+Checksum $zip
 if ($PreviousSetup) {
     $PreviousSetup = (Resolve-Path -LiteralPath $PreviousSetup).Path
-    Checksum $PreviousSetup
+    node "$PSScriptRoot/release.mjs" baseline "$PreviousSetup"
+    if ($LASTEXITCODE) { throw 'Previous Setup verification failed' }
 }
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\dev.session-to-bot.desktop'
 $retained = 'HKCU:\Software\dev.session-to-bot.desktop\RetainedDirectory'
@@ -39,7 +41,7 @@ function Uninstall {
         if (Test-Path -LiteralPath $entry) { throw "Uninstall left $entry" }
     }
 }
-function TestBridge([switch]$CheckLock) {
+function TestBridge([switch]$CheckLock, [switch]$CheckWeb) {
     $launcher = "$app\SessionToBot.exe"
     $shutdown = Join-Path $app 'shutdown-test.mjs'
     Set-Content $shutdown "import {requestControl} from './app/dist/infrastructure/ipc/control-client.js'; if (!(await requestControl({command:'shutdown'})).ok) process.exitCode = 1"
@@ -52,7 +54,7 @@ function TestBridge([switch]$CheckLock) {
             throw 'Unexpected bridge instance'
         }
         if ($CheckLock -and (Install) -eq 0) { throw 'Overwrote a running installation' }
-        if ($CheckLock) {
+        if ($CheckWeb) {
             # Only the candidate must pass. Older baselines may lack the working Web IPC route.
             $web = & $launcher "$PSScriptRoot\windows-web.mjs" $status.pid $version | Out-String
             if ($LASTEXITCODE -or !$web.Contains('Installed Windows management IPC OK')) {
@@ -67,6 +69,23 @@ function TestBridge([switch]$CheckLock) {
     }
 }
 try {
+    $installDir = $app
+    $profile = $env:SESSION_TO_BOT_HOME
+    try {
+        Expand-Archive -LiteralPath $zip -DestinationPath "$root/portable"
+        $app = Join-Path $root 'portable\SessionToBot'
+        $env:SESSION_TO_BOT_HOME = Join-Path $root 'portable-profile'
+        if ((& "$app\SessionToBot.exe" "$PSScriptRoot/release.mjs" keys | Out-String) -notmatch 'Embedded release keys verified' -or $LASTEXITCODE) {
+            throw 'Portable ZIP release keys verification failed'
+        }
+        if ((& "$app\session-to-bot.cmd" --version) -ne $version -or $LASTEXITCODE) { throw 'Portable ZIP CLI failed' }
+        TestBridge -CheckWeb
+        Write-Host 'Portable ZIP CLI and management IPC OK'
+    } finally {
+        $app = $installDir
+        $env:SESSION_TO_BOT_HOME = $profile
+        Remove-Item -LiteralPath "$root/portable", "$root/portable-profile" -Recurse -Force -ErrorAction SilentlyContinue
+    }
     New-Item -ItemType Directory $app | Out-Null
     Set-Content "$app\other.txt" 'unrelated'
     if ((Install) -eq 0) { throw 'Accepted an unrelated nonempty directory' }
@@ -94,6 +113,57 @@ try {
         }
         if ((& "$app\session-to-bot.cmd" --version) -ne $version -or $LASTEXITCODE) { throw 'Installed CLI failed' }
     }
+    # Simulate a live update lease while the bridge is stopped and the payload is writable.
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $created = $false
+    $lease = [Threading.EventWaitHandle]::new(
+        $false, [Threading.EventResetMode]::ManualReset,
+        "Global\dev.session-to-bot.desktop.Install.$sid", [ref]$created)
+    $privateUninstaller = Join-Path $root 'Uninstall.exe'
+    try {
+        if (!$created) { throw 'An installation transaction is already active' }
+        Copy-Item "$app\Uninstall.exe" $privateUninstaller
+        if ((Install) -eq 0) { throw 'Manual Setup ignored the active install lease' }
+        $env:SESSION_TO_BOT_SETUP_TOKEN = 'invalid-test-permit'
+        if ((Install) -eq 0) { throw 'Setup accepted an unissued transaction permit' }
+        $blocked = Start-Process $privateUninstaller "/S _?=$app" -WindowStyle Hidden -Wait -PassThru
+        if (!$blocked.ExitCode -or !(Test-Path -LiteralPath "$app\SessionToBot.exe")) {
+            throw 'Uninstall ignored the active install lease'
+        }
+        if ((Get-ItemProperty $key).DisplayVersion -ne $version) {
+            throw 'Blocked installer changed the registered version'
+        }
+        node --input-type=module -e @'
+import { withSetupLease } from './dist/infrastructure/update/install-windows.js';
+try {
+  await withSetupLease('c'.repeat(64), async () => {
+    throw new Error('Updater entered a held install lease');
+  });
+  throw new Error('Expected the updater to reject the active install lease');
+} catch (error) {
+  if (!error.message.includes('正在运行')) throw error;
+}
+'@
+        if ($LASTEXITCODE) { throw 'Updater ignored the shared install lease' }
+        $token = [Guid]::NewGuid().ToString('N')
+        $permit = [Threading.EventWaitHandle]::new(
+            $true, [Threading.EventResetMode]::AutoReset,
+            "Global\dev.session-to-bot.desktop.Install.$sid.setup.$token", [ref]$created)
+        try {
+            if (!$created) { throw 'Could not create the Setup test permit' }
+            $env:SESSION_TO_BOT_SETUP_TOKEN = $token
+            if ((Install) -ne 0) { throw 'Setup rejected its transaction permit or child uninstaller' }
+            if ((Install) -eq 0) { throw 'Setup reused its one-time transaction permit' }
+        } finally {
+            $permit.Dispose()
+        }
+    } finally {
+        $env:SESSION_TO_BOT_SETUP_TOKEN = $null
+        $lease.Dispose()
+        Remove-Item -LiteralPath $privateUninstaller -Force -ErrorAction SilentlyContinue
+    }
+    if ((Install) -ne 0) { throw 'Reinstall failed after the live lease closed' }
+    Write-Host 'Live Windows Setup/uninstall exclusion and release OK'
     Push-Location $root
     $options, $modulePath = $env:NODE_OPTIONS, $env:NODE_PATH
     try {
@@ -106,7 +176,7 @@ try {
         $env:NODE_PATH = $modulePath
         Pop-Location
     }
-    $archive = [IO.Compression.ZipFile]::OpenRead($setup.Replace('-Setup.exe', '.zip'))
+    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
         $count = 0
         $installed = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -137,7 +207,7 @@ try {
         Write-Host "Build $oldId -> $newId, removed $($obsolete.Count) obsolete files"
     }
     Set-Content "$app\app\other.txt" 'keep'
-    TestBridge -CheckLock
+    TestBridge -CheckLock -CheckWeb
     $before = (Get-FileHash $database).Hash
     Uninstall
     $userFiles = @("$app\app\other.txt")

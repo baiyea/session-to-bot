@@ -5,14 +5,15 @@ import { nativePath, type NativePath } from './path.ts';
 // Narrow the Node entry points without changing their IO behavior.
 export type { Stats } from 'node:fs';
 export const lstat: (path: NativePath) => Promise<fs.Stats> = io.lstat;
-export const open: (path: NativePath, flags: string) => Promise<io.FileHandle> = io.open;
+export const open: (path: NativePath, flags: string, mode?: number) => Promise<io.FileHandle> =
+  io.open;
 export const readFile: {
   (path: NativePath): Promise<Buffer>;
   (path: NativePath, encoding: 'utf8' | { encoding: 'utf8'; signal: AbortSignal }): Promise<string>;
 } = io.readFile;
 export const writeFile: (
   path: NativePath,
-  data: string | Buffer,
+  data: string | Uint8Array,
   options: fs.WriteFileOptions,
 ) => Promise<void> = io.writeFile;
 export const mkdir: (
@@ -34,7 +35,7 @@ export const readFileSync: {
 } = fs.readFileSync;
 export const writeFileSync: (
   path: NativePath,
-  data: string | Buffer,
+  data: string | Uint8Array,
   options: fs.WriteFileOptions,
 ) => void = fs.writeFileSync;
 export const linkSync: (source: NativePath, target: NativePath) => void = fs.linkSync;
@@ -43,3 +44,30 @@ export const rmSync: (path: NativePath, options: fs.RmOptions) => void = fs.rmSy
 
 export const readdir = (path: NativePath) => io.readdir(path, { withFileTypes: true });
 export const stat = (path: NativePath) => io.stat(path);
+
+export const createReadStream: (path: NativePath) => fs.ReadStream = fs.createReadStream;
+export const rename: (source: NativePath, target: NativePath) => Promise<void> = io.rename;
+
+export const copyFileSync = (source: NativePath, destination: NativePath) =>
+  fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
+export const copyTreeSync = (source: NativePath, destination: NativePath) =>
+  fs.cpSync(source, destination, {
+    recursive: true,
+    force: false,
+    errorOnExist: true,
+    verbatimSymlinks: true,
+  });
+export const syncPath = (path: NativePath, flags: 'r' | 'r+' = 'r') => {
+  const fd = fs.openSync(path, flags);
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+export const renameSync = (source: NativePath, destination: NativePath) =>
+  fs.renameSync(source, destination);
+export const lstatBigSync = (path: NativePath) => fs.lstatSync(path, { bigint: true });
+export const statfsBigSync = (path: NativePath) => fs.statfsSync(path, { bigint: true });
+export const readDirSync = (path: NativePath) => fs.readdirSync(path, { withFileTypes: true });
+export const realpathSync = (path: NativePath) => nativePath(fs.realpathSync.native(path));

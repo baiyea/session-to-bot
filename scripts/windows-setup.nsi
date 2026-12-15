@@ -35,6 +35,74 @@ VIAddVersionKey LegalCopyright "SessionToBot contributors"
   Abort
 !macroend
 
+Var LeaseName
+Var LeaseHandle
+!define SETUP_PERMIT "SESSION_TO_BOT_SETUP_TOKEN"
+!define UNINSTALL_PERMIT "SESSION_TO_BOT_UNINSTALL_TOKEN"
+
+; Each participant keeps an event handle until exit, even if its parent dies.
+!macro ReserveInstall prefix permit role
+Function ${prefix}ReserveInstall
+  ; TokenUser from the current process token, shared across the user's logon sessions.
+  System::Call 'advapi32::GetTokenInformation(p -4, i 1, p 0, i 0, *i .r0)'
+  ${If} $0 == 0
+    !insertmacro Fail "无法取得当前用户的安装锁。"
+  ${EndIf}
+  System::Alloc $0
+  Pop $1
+  System::Call 'advapi32::GetTokenInformation(p -4, i 1, p r1, i r0, *i .r0) i .r2'
+  ${If} $2 != 0
+    System::Call '*$1(p .r3)'
+    System::Call 'advapi32::ConvertSidToStringSidW(p r3, *p .r4) i .r2'
+    ${If} $2 != 0
+      System::Call '*$4(&w${NSIS_MAX_STRLEN} .r3)'
+      System::Call 'kernel32::LocalFree(p r4)'
+    ${EndIf}
+  ${EndIf}
+  System::Free $1
+  ${If} $2 == 0
+    !insertmacro Fail "无法取得当前用户的安装锁。"
+  ${EndIf}
+  StrCpy $LeaseName "Global\${APPID}.Install.$3"
+
+  ReadEnvStr $0 "${permit}"
+  System::Call 'kernel32::SetEnvironmentVariableW(w "${permit}", p 0)'
+  ${If} $0 == ""
+    System::Call 'kernel32::CreateEventW(p 0, i 1, i 0, w "$LeaseName") p .r3 ?e'
+    Pop $1
+    ${If} $3 == 0
+    ${OrIf} $1 == 183
+      System::Call 'kernel32::CloseHandle(p r3)'
+      !insertmacro Fail "另一个 SessionToBot 安装、卸载或更新正在运行。"
+    ${EndIf}
+    StrCpy $LeaseHandle $3
+  ${Else}
+    System::Call 'kernel32::OpenEventW(i 0x100000, i 0, w "$LeaseName") p .r3'
+    StrCpy $LeaseHandle $3
+    ${If} $LeaseHandle == 0
+      !insertmacro Fail "找不到当前安装事务。"
+    ${EndIf}
+    StrCpy $0 "$LeaseName.${role}.$0"
+    System::Call 'kernel32::OpenEventW(i 0x100000, i 0, w r0) p .r4'
+    ${If} $4 == 0
+      System::Call 'kernel32::CloseHandle(p $LeaseHandle)'
+      !insertmacro Fail "找不到当前安装事务。"
+    ${EndIf}
+    ; Auto-reset consumes the permission once.
+    System::Call 'kernel32::WaitForSingleObject(p r4, i 0) i .r1'
+    System::Call 'kernel32::CloseHandle(p r4)'
+    ${If} $1 != 0
+      System::Call 'kernel32::CloseHandle(p $LeaseHandle)'
+      !insertmacro Fail "安装事务授权已使用。"
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+FunctionEnd
+!macroend
+
+!insertmacro ReserveInstall "" "${SETUP_PERMIT}" "setup"
+!insertmacro ReserveInstall "un." "${UNINSTALL_PERMIT}" "uninstall"
+
 ; Never terminate another instance or silently skip an in-use executable.
 !macro CheckUnlocked file
   ${If} ${FileExists} "$INSTDIR\${file}"
@@ -70,6 +138,11 @@ Function .onInit
   ${IfNot} ${RunningX64}
     !insertmacro Fail "需要 64 位 Windows。"
   ${EndIf}
+  Call ReserveInstall
+FunctionEnd
+
+Function un.onInit
+  Call un.ReserveInstall
 FunctionEnd
 
 Section
@@ -100,7 +173,19 @@ Section
     ClearErrors
     CopyFiles /SILENT "$INSTDIR\Uninstall.exe" "$PLUGINSDIR"
     IfErrors upgrade_failed
+    System::Call 'ole32::CoCreateGuid(g .r2) i .r3'
+    StrCmp $3 0 +2
+    Goto upgrade_failed
+    System::Call 'kernel32::CreateEventW(p 0, i 0, i 1, w "$LeaseName.uninstall.$2") p .r3 ?e'
+    Pop $4
+    StrCmp $3 0 upgrade_failed
+    StrCmp $4 183 close_uninstall_permit
+    System::Call 'kernel32::SetEnvironmentVariableW(w "${UNINSTALL_PERMIT}", w r2) i .r4'
+    StrCmp $4 0 close_uninstall_permit
+    ClearErrors
     ExecWait '"$PLUGINSDIR\Uninstall.exe" /S _?=$INSTDIR' $1
+    System::Call 'kernel32::SetEnvironmentVariableW(w "${UNINSTALL_PERMIT}", p 0)'
+    System::Call 'kernel32::CloseHandle(p r3)'
     IfErrors upgrade_failed
     StrCmp $1 0 +2
     Goto upgrade_failed
@@ -135,6 +220,8 @@ check_payload:
   DeleteRegKey HKCU "${RETAINED}"
   DeleteRegKey /ifempty HKCU "Software\${APPID}"
   Goto installed
+close_uninstall_permit:
+  System::Call 'kernel32::CloseHandle(p r3)'
 upgrade_failed:
   !insertmacro Fail "无法清理旧版。请检查卸载器、目录权限和文件占用后重试。"
 collision:

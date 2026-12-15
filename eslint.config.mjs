@@ -4,6 +4,7 @@ const boundary = [
   'src/channels/dingtalk/name.ts',
   'src/agents/codex/windows-desktop.ts',
   'src/agents/claude/agent.ts', 'src/agents/codex/agent.ts', 'src/agents/codex/desktop-readiness.ts',
+  'src/infrastructure/update/install.ts', 'src/infrastructure/update/install-platform.ts', 'src/infrastructure/update/install-windows.ts', 'src/infrastructure/update/helper.ts',
   'src/infrastructure/ipc/control-protocol.ts', 'src/infrastructure/ipc/control.ts', 'src/infrastructure/web/web-server.ts', 'src/lib/fs.ts',
 ]
 const pathAdapters = [

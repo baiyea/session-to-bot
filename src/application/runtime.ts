@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { ChannelPort, AgentPort, Repository, CredentialVault, Robot } from '../core/ports.js';
 import type { WorkspacePlatform } from '../core/models.js';
 import { workerKey, BindingConflictError } from '../lib/identity.js';
@@ -15,12 +16,7 @@ import type {
   WorkspaceBinding,
   WorkspaceSessions,
 } from '../core/models.js';
-import type {
-  ControlHandler,
-  ControlRequest,
-  ControlResponse,
-  RobotInput,
-} from '../core/commands.js';
+import type { RuntimeRequest, ControlResponse, RobotInput } from '../core/commands.js';
 const errorResponse = (code: string, message: string): ControlResponse => ({
   ok: false,
   code,
@@ -64,6 +60,7 @@ export function createRuntime({
   const mode = (session: SessionRef) => agents.get(session.agent)!.mode;
   const failures = new Set<string>();
   let maintenance = false;
+  let upgradePaused = false;
   let state: BridgeState = 'stopped';
   let changing = Promise.resolve();
   const snapshots = new Map<
@@ -109,18 +106,19 @@ export function createRuntime({
 
   async function fillName(robot: Robot) {
     const port = providers.get(robot.channelId);
-    if (!port?.lookup || !port.needsName(robot.name) || lookingUp.has(robot.id)) return;
+    if (upgradePaused || !port?.lookup || !port.needsName(robot.name) || lookingUp.has(robot.id))
+      return;
     lookingUp.add(robot.id);
     nameErrors.delete(robot.id);
     try {
       const secret = await credentials.get(robot.id);
-      if (names.signal.aborted) return;
+      if (names.signal.aborted || upgradePaused) return;
       if (!secret || store.robotByAccount(port.account(secret), port.id)?.id !== robot.id) {
         nameErrors.set(robot.id, '应用凭据与机器人不匹配');
         return;
       }
       const name = await port.lookup(secret, names.signal);
-      if (names.signal.aborted) return;
+      if (names.signal.aborted || upgradePaused) return;
       if (!name) throw new Error();
       const current = store.robotByAccount(port.account(secret), port.id);
       if (current?.id === robot.id && current.name === robot.name)
@@ -525,9 +523,7 @@ export function createRuntime({
     });
   }
 
-  async function stop() {
-    state = 'stopping';
-    await bridge.stop();
+  async function disconnect() {
     await Promise.allSettled([...channels.values()].map(adapter => adapter.disconnect()));
     channels.clear();
     failures.clear();
@@ -535,7 +531,22 @@ export function createRuntime({
     return okay(status());
   }
 
-  const handle: ControlHandler = async request => {
+  async function stop() {
+    state = 'stopping';
+    await bridge.stop();
+    return disconnect();
+  }
+
+  const isRunning = () => state === 'running' || state === 'starting';
+
+  function resumeUpgrade() {
+    upgradePaused = false;
+    bridge.resume();
+  }
+
+  const handle = async (request: RuntimeRequest): Promise<ControlResponse> => {
+    if (upgradePaused && request.command !== 'status')
+      return errorResponse('maintenance', '后台维护中');
     if (
       maintenance &&
       !['status', 'quiesce', 'stop', 'shutdown', 'listBindings', 'listRobots'].includes(
@@ -727,6 +738,36 @@ export function createRuntime({
   };
   return {
     handle,
+    isRunning,
+    async pauseUpgrade(timeoutMs: number) {
+      if (maintenance || upgradePaused) return errorResponse('maintenance', '后台维护中');
+      upgradePaused = true;
+      const timer = new AbortController();
+      try {
+        const drained = Promise.all([bridge.quiesce(), changing]).then(() => true);
+        if (!(await Promise.race([drained, delay(timeoutMs, false, { signal: timer.signal })]))) {
+          resumeUpgrade();
+          return errorResponse('upgrade_timeout', '等待在途任务超时，已恢复桥接');
+        }
+        return okay({ wasRunning: isRunning() });
+      } catch (error) {
+        resumeUpgrade();
+        throw error;
+      } finally {
+        timer.abort();
+      }
+    },
+    resumeUpgrade,
+    async shutdownUpgrade() {
+      upgradePaused = true;
+      names.abort();
+      const results = await Promise.allSettled([
+        bridge.quiesce(),
+        ...[...managers.values()].map(p => p.close()),
+      ]);
+      await serialize(disconnect);
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
+    },
     async stop() {
       names.abort();
       await Promise.all([...managers.values()].map(p => p.close()));

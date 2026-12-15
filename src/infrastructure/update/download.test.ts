@@ -1,0 +1,192 @@
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { checkUpdate, preparePackage, cleanPartialDownloads } from './download.js';
+import { verifyReleaseIndex } from '../../lib/release-index.js';
+
+vi.mock('../../lib/release-index.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../lib/release-index.js')>()),
+  verifyReleaseIndex: vi.fn(),
+}));
+const data = 'complete binary';
+const asset = {
+  kind: 'zip' as const,
+  name: 'session-to-bot-0.2.0-win32-x64.zip',
+  size: Buffer.byteLength(data),
+  sha256: createHash('sha256').update(data).digest('hex'),
+};
+const index = 'https://github.com/baiyea/session-to-bot/releases/latest/download/update-v1.json';
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'stb-download-'));
+  vi.mocked(verifyReleaseIndex).mockReturnValue({
+    schema: 1,
+    repo: 'baiyea/session-to-bot',
+    version: '0.2.0',
+    assets: [asset],
+  });
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  await rm(dir, { recursive: true, force: true });
+});
+describe('release requests', () => {
+  it('uses the exact proxy URL only after direct failure', async () => {
+    const fetcher = vi
+      .fn()
+      .mockRejectedValueOnce(Error('offline'))
+      .mockResolvedValueOnce(new Response('{}'));
+    vi.stubGlobal('fetch', fetcher);
+    expect(await checkUpdate('0.1.9', 'zip', new Map())).toMatchObject({ version: '0.2.0', asset });
+    expect(fetcher.mock.calls.map(c => c[0])).toEqual([index, 'https://gh-proxy.com/' + index]);
+  });
+  it('returns latest and keeps invalid signatures distinct from network errors', async () => {
+    const fetcher = vi.fn().mockImplementation(() => Promise.resolve(new Response('{}')));
+    vi.stubGlobal('fetch', fetcher);
+    expect(await checkUpdate('0.2.0', 'zip', new Map())).toBeNull();
+    vi.mocked(verifyReleaseIndex).mockImplementationOnce(() => {
+      throw Error('签名错误');
+    });
+    await expect(checkUpdate('0.1.0', 'zip', new Map())).rejects.toThrow('签名错误');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it('reports both unavailable routes after two calls', async () => {
+    const fetcher = vi
+      .fn()
+      .mockImplementation(() => Promise.resolve(new Response('', { status: 503 })));
+    vi.stubGlobal('fetch', fetcher);
+    await expect(checkUpdate('0.1.0', 'zip', new Map())).rejects.toThrow(/代理/);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it('deduplicates downloads and validates cache bytes again before reuse', async () => {
+    const fetcher = vi.fn().mockImplementation(() => Promise.resolve(new Response(data)));
+    vi.stubGlobal('fetch', fetcher);
+    const [first, second] = await Promise.all([
+      preparePackage('0.2.0', asset, dir),
+      preparePackage('0.2.0', asset, dir),
+    ]);
+    expect(first).toBe(second);
+    expect(await preparePackage('0.2.0', asset, dir)).toBe(first);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await writeFile(first, 'changed');
+    await preparePackage('0.2.0', asset, dir);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(await readFile(first, 'utf8')).toBe(data);
+  });
+  it('discards a broken transfer without retrying until the next explicit download', async () => {
+    const truncated = () =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.error(Error('disconnect'));
+          },
+        }),
+      );
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(truncated())
+      .mockResolvedValueOnce(new Response(data));
+    vi.stubGlobal('fetch', fetcher);
+    await expect(preparePackage('0.2.0', asset, dir)).rejects.toThrow(/中断/);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(await readdir(dir)).toEqual(['.download-lock.sqlite']);
+    const path = await preparePackage('0.2.0', asset, dir);
+    expect(await readFile(path, 'utf8')).toBe(data);
+    const url = 'https://github.com/baiyea/session-to-bot/releases/download/v0.2.0/' + asset.name;
+    expect(fetcher.mock.calls.map(c => c[0])).toEqual([url, url]);
+    expect(fetcher.mock.calls.every(c => !new Headers(c[1]?.headers).has('Range'))).toBe(true);
+    expect((await readdir(dir)).filter(name => name !== '.download-lock.sqlite')).toEqual([
+      asset.name,
+    ]);
+  });
+  it('rejects corrupted contents without promoting a temp file or retrying a verification error', async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response('x'.repeat(asset.size)));
+    vi.stubGlobal('fetch', fetcher);
+    await expect(preparePackage('0.2.0', asset, dir)).rejects.toThrow(/校验/);
+    expect(await readdir(dir)).toEqual(['.download-lock.sqlite']);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it('uses a verified cached package without network and never retries an HTTP failure', async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response('', { status: 503 }));
+    vi.stubGlobal('fetch', fetcher);
+    await writeFile(join(dir, asset.name), data);
+    await preparePackage('0.2.0', asset, dir);
+    expect(fetcher).not.toHaveBeenCalled();
+    await writeFile(join(dir, asset.name), 'changed');
+    await expect(preparePackage('0.2.0', asset, dir)).rejects.toThrow(/503/);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+  it('cleans an abandoned partial without touching arbitrary user files', async () => {
+    await writeFile(
+      join(dir, 'download-2147483647-12345678-1234-1234-1234-123456789abc.part'),
+      'partial',
+    );
+    await writeFile(join(dir, 'notes.part'), 'save');
+    await cleanPartialDownloads(dir);
+    expect(await readdir(dir)).toEqual(['notes.part']);
+  });
+  it('does not start a proxy request after explicit cancellation', async () => {
+    const stop = new AbortController();
+    const fetcher = vi.fn().mockImplementation(async () => {
+      stop.abort();
+      throw Error('cancelled');
+    });
+    vi.stubGlobal('fetch', fetcher);
+    await expect(preparePackage('0.2.0', asset, dir, stop.signal)).rejects.toThrow();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(await readdir(dir)).toEqual(['.download-lock.sqlite']);
+  });
+  it('waits for another cache writer without downloading a second time', async () => {
+    const writer = new DatabaseSync(join(dir, '.download-lock.sqlite'));
+    writer.exec('BEGIN IMMEDIATE');
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    try {
+      const preparing = preparePackage('0.2.0', asset, dir);
+      await new Promise(resolve => setTimeout(resolve, 30));
+      expect(fetcher).not.toHaveBeenCalled();
+      await writeFile(join(dir, asset.name), data);
+      writer.exec('COMMIT');
+      expect(await preparing).toBe(join(dir, asset.name));
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally {
+      writer.close();
+    }
+  });
+  it('bounds total lookup time even if the origin sends occasional bytes', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi
+        .fn()
+        .mockImplementationOnce(async (_url, options) => {
+          return new Response(
+            new ReadableStream({
+              start(c) {
+                const tick = setInterval(() => c.enqueue(new Uint8Array([32])), 1000);
+                options.signal.addEventListener(
+                  'abort',
+                  () => {
+                    clearInterval(tick);
+                    c.error(Error('timeout'));
+                  },
+                  { once: true },
+                );
+              },
+            }),
+          );
+        })
+        .mockResolvedValueOnce(new Response('{}'));
+      vi.stubGlobal('fetch', fetcher);
+      const checking = checkUpdate('0.1.9', 'zip', new Map());
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(await checking).toMatchObject({ asset });
+      expect(fetcher.mock.calls.map(c => c[0])).toEqual([index, 'https://gh-proxy.com/' + index]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

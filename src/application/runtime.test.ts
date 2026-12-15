@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { assemble as createRuntime } from '../bootstrap/registry.js';
 import { openStore } from '../infrastructure/sqlite/store.js';
-import type { ProvisioningInvitation, SessionSummary } from '../core/models.js';
+import type { InboundMessage, ProvisioningInvitation, SessionSummary } from '../core/models.js';
 import { createRuntime as runtimeWithPorts } from './runtime.js';
-import type { ChannelPort } from '../core/ports.js';
+import type { AgentPort, ChannelPort, Outcome } from '../core/ports.js';
 
 it('restricts QR-only reauthorization to the selected identity and requires confirmation', async () => {
   const store = openStore(':memory:');
@@ -1016,3 +1016,153 @@ it.each(['missing', 'same', 'changed', 'session', 'discard', 'new-only'] as cons
     }
   },
 );
+
+it('times out an upgrade pause without aborting work, then preserves pending work on upgrade shutdown', async () => {
+  const store = openStore(':memory:');
+  const work = Promise.withResolvers<Outcome>();
+  let accept!: (message: InboundMessage) => Promise<void>;
+  const send = (messageId: string) =>
+    accept({
+      chat: { robotId: 'robot', chatId: 'owner' },
+      chatName: '单聊',
+      senderId: 'owner',
+      senderName: '本人',
+      messageId,
+      text: messageId,
+      replyTarget: { type: 'direct', id: 'owner' },
+    });
+  const agent: AgentPort = {
+    id: 'codex',
+    name: 'Codex',
+    mode: 'desktop-queue',
+    listSessions: async () => [workspaceSession],
+    prepare: () => ({}),
+    start: (task, context) => {
+      if (task.text === 'active') {
+        context.signal.addEventListener('abort', () => work.reject(new Error('cancelled')));
+        return work.promise;
+      }
+      return Promise.resolve({ status: 'completed', text: task.text });
+    },
+  };
+  const port: ChannelPort = {
+    id: 'fixture',
+    name: 'fixture',
+    pendingName: 'fixture',
+    needsName: () => false,
+    validate: value => value,
+    account: () => 'account',
+    publicId: () => 'account',
+    publicError: () => '失败',
+    connection: () => ({
+      connected: true,
+      async connect(receive) {
+        accept = receive;
+      },
+      async disconnect() {},
+      async sendText(_target, text, _current, onSent) {
+        onSent(0, text, Date.now());
+      },
+    }),
+  };
+  const robot = { id: 'robot', name: 'Bot', channelId: port.id };
+  const runtime = runtimeWithPorts({
+    store,
+    credentials: store.credentials,
+    providers: new Map([[port.id, port]]),
+    defaultChannel: port.id,
+    agents: new Map([[agent.id, agent]]),
+    defaultAgent: agent.id,
+    openWeb: vi.fn(),
+  });
+  try {
+    store.addRobot(robot, 'account', {});
+    store.bindSession(robot.id, workspaceSession, agent.mode);
+    expect(await runtime.handle({ command: 'start' })).toMatchObject({ ok: true });
+    await send('active');
+    await vi.waitFor(() => expect(store.deliveryStatus(robot.id, 'active')).toBe('executing'));
+    const pause = runtime.pauseUpgrade(10);
+    await expect(send('rejected')).rejects.toThrow();
+    await expect(runtime.handle({ command: 'start' })).resolves.toMatchObject({
+      code: 'maintenance',
+    });
+    await expect(pause).resolves.toMatchObject({ ok: false, code: 'upgrade_timeout' });
+    await send('retried');
+    expect(store.deliveryStatus(robot.id, 'active')).toBe('executing');
+    expect(store.deliveryStatus(robot.id, 'retried')).toBe('pending');
+
+    const ready = runtime.pauseUpgrade(1000);
+    work.resolve({ status: 'completed', text: 'original outcome' });
+    await expect(ready).resolves.toMatchObject({ ok: true, data: { wasRunning: true } });
+    await runtime.shutdownUpgrade();
+    expect(store.deliveryStatus(robot.id, 'active')).toBe('reply_ready');
+    expect(store.deliveryStatus(robot.id, 'retried')).toBe('pending');
+    expect(store.deliveryStatus(robot.id, 'rejected')).toBeUndefined();
+  } finally {
+    work.resolve({ status: 'completed', text: 'original outcome' });
+    await runtime.stop();
+    store.close();
+  }
+});
+
+it('keeps ingress and task execution paused when a robot save finishes reconnecting', async () => {
+  const store = openStore(':memory:');
+  const reconnecting = Promise.withResolvers<void>();
+  const reconnect = Promise.withResolvers<void>();
+  let accept!: (message: InboundMessage) => Promise<void>;
+  const sendText = vi.fn(async () => {});
+  let connections = 0;
+  const robot = { id: 'robot', name: 'Bot', channelId: 'dingtalk' };
+  const secret = { appKey: 'fixture', appSecret: 'secret' };
+  const runtime = createRuntime({
+    store,
+    credentials: store.credentials,
+    agent: { listSessions: async () => [workspaceSession] },
+    openWeb: vi.fn(),
+    channel: () => ({
+      connected: true,
+      async connect(receive) {
+        accept = receive;
+        if (++connections === 2) {
+          reconnecting.resolve();
+          await reconnect.promise;
+        }
+      },
+      async disconnect() {},
+      sendText,
+    }),
+  });
+  const message = {
+    chat: { robotId: robot.id, chatId: 'owner' },
+    chatName: '单聊',
+    senderId: 'owner',
+    senderName: '本人',
+    messageId: 'during-maintenance',
+    text: 'during-maintenance',
+    replyTarget: { type: 'direct', id: 'owner' },
+  } as const;
+  try {
+    store.addRobot(robot, createHash('sha256').update(secret.appKey).digest('hex'), secret);
+    store.bindSession(robot.id, workspaceSession, 'desktop-queue');
+    expect(await runtime.handle({ command: 'start' })).toMatchObject({ ok: true });
+    const save = runtime.handle({ command: 'saveRobot', robot: { ...robot, ...secret } });
+    await reconnecting.promise;
+    const pause = runtime.pauseUpgrade(1000);
+    reconnect.resolve();
+    await expect(save).resolves.toMatchObject({ ok: true });
+    await expect(pause).resolves.toMatchObject({ ok: true, data: { wasRunning: true } });
+    await expect(accept(message)).rejects.toThrow();
+    expect(store.deliveryStatus(robot.id, message.messageId)).toBeUndefined();
+    expect(sendText).not.toHaveBeenCalled();
+
+    runtime.resumeUpgrade();
+    await expect(accept(message)).resolves.toBeUndefined();
+    await vi.waitFor(() =>
+      expect(store.deliveryStatus(robot.id, message.messageId)).toBe('unsupported'),
+    );
+  } finally {
+    reconnect.resolve();
+    await runtime.stop();
+    store.close();
+  }
+});

@@ -51,6 +51,8 @@
 5. **原路回复。** `ReplyTarget.id` 使用原 `message_id`。调用 `POST /open-apis/im/v1/messages/{message_id}/reply`，有 `thread_id` 时设置 `reply_in_thread`。禁止改用聊天 ID 或向别处补发。按 Unicode 码点切分，每段最多 3000 个 UTF-8 字节，取令牌前后均复核绑定和连接。
 6. **记录结果。** HTTP 成功、业务码为 0 且返回有效的 `data.message_id`，才调用 `onSent` 记录该段。消息历史不单独保存回复 ID。中途解绑或发送结果不明时停止后续分段，保留已确认的内容，不盲目重发。
 
+升级暂停期间，新收到的有效消息返回失败确认，平台可重投。已开始的任务或回复分段可完成当前操作，已入库的待执行任务和待发送结果保留到桥接恢复。暂停前发起的保存或重连完成后，新消息仍返回失败确认。排空超时继续使用原连接。候选版本执行健康检查时不会建立飞书长连接。
+
 ## 打包与验证
 
 SDK 和 esbuild 是构建依赖。只在后台首次扫码或建立飞书连接时动态导入 `./sdk.js`。托盘、管理页和仅使用钉钉的后台不应加载 SDK。升级依赖或改动打包时，检查产物含精简模块和 `LICENSES.txt`，可脱离完整 SDK 运行，不含完整 API 客户端、类型声明或构建工具。
@@ -58,7 +60,7 @@ SDK 和 esbuild 是构建依赖。只在后台首次扫码或建立飞书连接�
 在仓库根目录运行下列命令，无需真实机器人。
 
 ```sh
-pnpm exec vitest run src/channels/feishu tests/feishu-bundle.test.ts src/application/combinations.test.ts src/application/runtime.test.ts
+pnpm exec vitest run src/channels/feishu tests/feishu-bundle.test.ts src/application/{combinations,dispatcher,runtime}.test.ts src/infrastructure/ipc/control.test.ts
 pnpm run check:boundaries
 pnpm run typecheck
 ```

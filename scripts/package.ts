@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { readReleaseKeys, RELEASE_KEYS_ASSET } from '../src/lib/release-index.ts'
 
 const identifier = 'dev.session-to-bot.desktop'
 const crossWin = process.argv.includes('--win-x64') && process.platform === 'darwin'
@@ -144,7 +145,15 @@ try {
 
   const blob = join(stage, 'launcher.blob')
   const config = join(stage, 'sea.json')
-  writeFileSync(config, JSON.stringify({ main: resolve('dist/tray/launch.cjs'), output: blob, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false }))
+  const keyFile = join(stage, RELEASE_KEYS_ASSET)
+  const releaseKeys = readReleaseKeys(process.env.STB_RELEASE_PUBLIC_KEYS || '{}')
+  if (process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF_TYPE === 'tag' && releaseKeys.size === 0) {
+    throw new Error('稳定标签打包需要配置发布公钥')
+  }
+  writeFileSync(keyFile, JSON.stringify(Object.fromEntries(
+    Array.from(releaseKeys, ([id, key]) => [id, key.export({ type: 'spki', format: 'pem' })]),
+  )))
+  writeFileSync(config, JSON.stringify({ main: resolve('dist/tray/launch.cjs'), output: blob, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false, assets: { [RELEASE_KEYS_ASSET]: keyFile } }))
   run(process.execPath, ['--experimental-sea-config', config])
   const launcher = join(entryFolder, appName + (win ? '.exe' : ''))
   cpSync(runtime.executable, launcher)
@@ -156,6 +165,7 @@ try {
   run(process.execPath, injection)
   rmSync(blob)
   rmSync(config)
+  rmSync(keyFile)
 
   let artifact: string
   const stem = 'session-to-bot-' + manifest.version + '-' + targetPlatform + '-' + targetArch

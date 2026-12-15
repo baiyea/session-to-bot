@@ -70,7 +70,7 @@
 
 ## 下载安装
 
-打开 [GitHub Actions 的 Package desktop apps](https://github.com/baiyea/session-to-bot/actions/workflows/dist.yml)，选择一次成功的运行，在 **Artifacts** 下下载并解压 `session-to-bot`，再按下表选择安装包。
+打开 [GitHub Actions 的 Package desktop apps](https://github.com/baiyea/session-to-bot/actions/workflows/dist.yml)，选择一次成功的运行，在 **Artifacts** 下下载并解压对应的 `session-to-bot-mac` 或 `session-to-bot-win`，再按下表选择安装包。
 
 | 你的电脑 | 安装包 | 如何启动 |
 | --- | --- | --- |
@@ -78,11 +78,21 @@
 | Windows x64 便携版 | `session-to-bot-<版本号>-win32-x64.zip` | 完整解压，双击 `SessionToBot.exe`。较早的包中名称为 `Session to Bot.exe`。 |
 | Apple Silicon Mac | `session-to-bot-<版本号>-darwin-arm64.dmg` | 打开 DMG，把 `SessionToBot.app` 拖到「应用程序」后启动。 |
 
-从 [Releases](https://github.com/baiyea/session-to-bot/releases) 下载维护者已公开的安装包和 SHA-256 校验文件。版本标签触发 CI 打包和双平台验证，自动生成草稿，实机验收后由维护者公开。详见[发版流程](docs/github-pr.md#5-按版本发布)。当前源码版本见 [package.json](package.json)。尚无公开版本时，可[从源码运行或打包](#从源码运行与打包)。
+从 [Releases](https://github.com/baiyea/session-to-bot/releases) 下载维护者已公开的安装包。从 v0.1.4 起，每个稳定版提供上表的三个包和 `update-v1.json`，其中记录三个包的大小和 SHA-256，并由发布方签名。v0.1.3 及更早版本沿用随包的 `.sha256`。版本标签触发双平台原生构建和验收，自动生成草稿，实机验收后由维护者公开。详见[发版流程](docs/github-pr.md#5-按版本发布)。当前源码版本见 [package.json](package.json)。尚无公开版本时，可[从源码运行或打包](#从源码运行与打包)。
 
-Windows 安装版仅为当前用户安装，默认目录为 `%LOCALAPPDATA%\Programs\SessionToBot Desktop`，可改为其他可写的空目录。无需管理员权限。两版默认共用 `%LOCALAPPDATA%\SessionToBot` 下的配置、凭据、消息和同一个后台。切换版本或升级前先在托盘退出旧版，升级时选原安装目录。在 Windows「已安装的应用」中卸载会保留用户数据。当前安装包未签名。
+Windows 安装版仅为当前用户安装，默认目录为 `%LOCALAPPDATA%\Programs\SessionToBot Desktop`，可改为其他可写的空目录。无需管理员权限。两版默认共用 `%LOCALAPPDATA%\SessionToBot` 下的配置、凭据、消息和同一个后台。手动切换版本或运行安装程序前，先在托盘退出旧版，升级时选原安装目录。在 Windows「已安装的应用」中卸载会保留用户数据。当前安装包未签名。
 
 覆盖升级会先运行旧卸载器，按旧包清单移除程序文件。卸载后若安装目录中仍有自建文件，会在当前用户的注册表中记住该目录，方便原地重装。重装时如果自建文件与新包中的路径冲突，安装器会停止，请先移走冲突文件。安装成功后会清除这条目录记录。
+
+带更新器的 Windows 安装包、卸载器和更新助手按当前账户互斥。已经发布的旧 Setup 和旧卸载器不识别这把锁。手动升级或降级前，请关闭已打开的安装向导和卸载器。若托盘更新中断，请先打开已安装应用完成恢复，再手动安装或卸载。
+
+### 从托盘更新
+
+客户端启动时自动检查一次 GitHub Releases，之后每 6 小时检查一次。发现新版本后，托盘会在当前版本号右侧显示新版号，并在下一行显示「立即更新」。检查时先访问 GitHub，网络失败后经 `https://gh-proxy.com/` 再查一次。两路都失败或索引验证失败时，托盘只显示当前版本号。
+
+点击「立即更新」后，客户端会按当前安装方式选择完整包，校验通过后自动重启安装。已缓存的完整包会先复验。下载失败时本次更新结束，旧版继续运行。网络恢复后可再次点击「立即更新」。
+
+使用 0.1.3 的用户需先手动安装一次带更新器的版本。下载期间可继续使用桥接。安装前，客户端等待在途任务结束，再进行备份和替换。Windows 便携版会保留原目录，便于取回自己放入的文件。
 
 ## 开始使用
 
@@ -244,7 +254,7 @@ pnpm run tray
 
 制作安装版需安装 [NSIS](https://nsis.sourceforge.io/Download)。macOS 可运行 `brew install nsis`。若未找到编译器，将环境变量 `MAKENSIS` 设为编译器的完整路径。Windows 上可运行 `pwsh -File scripts/verification/windows-setup.ps1` 验证安装、覆盖安装和卸载。测试使用临时目录和当前用户的快捷方式及卸载登记，发现同名入口会停止。
 
-跨构建验证时，先将旧安装包及其同名 `.sha256` 文件另存到其他目录。构建新版后，在没有安装 SessionToBot 的 Windows 测试账户下运行 `pwsh -File scripts/verification/windows-setup.ps1 -PreviousSetup "旧安装包的完整路径"`。脚本要求两个包的 Next.js 构建 ID 不同，并验证旧资源清理、用户文件保留和原目录重装。见[实测记录](docs/verification/2026-12-05-windows-upgrade.md)。
+跨构建验证时，先把旧安装包另存到其他目录。v0.1.3 及更早版本把对应的 `.sha256` 放在同一目录。从 v0.1.4 起，把 `update-v1.json` 放在旧安装包旁，并将发布公钥配置到 `STB_RELEASE_PUBLIC_KEYS`，格式见[发版流程](docs/github-pr.md#5-按版本发布)。构建新版后，在没有安装 SessionToBot 的 Windows 测试账户下运行 `pwsh -File scripts/verification/windows-setup.ps1 -PreviousSetup "旧安装包的完整路径"`。脚本要求两个包的 Next.js 构建 ID 不同，并验证旧资源清理、用户文件保留和原目录重装。见[实测记录](docs/verification/2026-12-05-windows-upgrade.md)。
 
 <details>
 <summary>命令行管理与隔离测试</summary>

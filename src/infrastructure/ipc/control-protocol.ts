@@ -136,6 +136,24 @@ export function parseControlRequest(payload: unknown): ControlRequest | undefine
   const body = record(payload);
   if (!body || typeof body.command !== 'string') return;
   const command = body.command;
+  if (typeof body.token === 'string' && noncePattern.test(body.token)) {
+    const { token } = body;
+    if (command === 'upgradeHealth' || command === 'shutdownUpgrade') return { command, token };
+    if (command === 'resumeUpgrade' && typeof body.wasRunning === 'boolean')
+      return { command, token, wasRunning: body.wasRunning };
+    if (command === 'pauseUpgrade') {
+      const { timeoutMs } = body;
+      if (timeoutMs === undefined) return { command, token };
+      if (
+        typeof timeoutMs === 'number' &&
+        Number.isInteger(timeoutMs) &&
+        timeoutMs > 0 &&
+        timeoutMs <= 60_000
+      )
+        return { command, token, timeoutMs };
+    }
+  }
+
   if (command === 'capabilities' || command === 'quiesce' || noPayload.has(command))
     return { command } as ControlRequest;
   if (command === 'listWorkspaceSessions' && nonempty(body.agent, 64)) {

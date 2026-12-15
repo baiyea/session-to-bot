@@ -199,6 +199,11 @@ export function openStore(path: NativePath | ':memory:') {
         credentials.write('cursor:' + robotId, { cursor });
       },
     },
+    verify() {
+      if (db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok')
+        throw new Error('桥接数据库校验失败');
+      credentials.verify();
+    },
     close() {
       db.close();
     },

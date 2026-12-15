@@ -2,12 +2,16 @@ import { version } from '../../version.js';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { existsSync } from '../../lib/fs.js';
+import { joinNative } from '../../lib/path.js';
 import { requestControl } from './control-client.js';
-import { errorResponse, type ControlResponse } from './control-protocol.js';
+import { controlPaths, errorResponse, type ControlResponse } from './control-protocol.js';
 
 let launching: Promise<ControlResponse> | undefined;
 
 async function launch() {
+  if (existsSync(joinNative(controlPaths().directory, 'upgrade.lock')))
+    return errorResponse('maintenance', '正在安装或恢复升级，请稍后再试');
   const status = await requestControl({ command: 'status' });
   if (status.ok || status.code !== 'unavailable') return status;
   const daemon = spawn(

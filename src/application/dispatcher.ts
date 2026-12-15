@@ -182,6 +182,11 @@ export function createDispatcher({
     }
   }
 
+  function resume() {
+    paused = false;
+    wake();
+  }
+
   async function withdrawRevoked() {
     const signal = AbortSignal.abort();
     await Promise.allSettled(
@@ -206,10 +211,11 @@ export function createDispatcher({
     },
     async quiesce() {
       paused = true;
-      await Promise.all(workers.values());
+      const results = await Promise.allSettled(workers.values());
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
     },
+    resume,
     start() {
-      paused = false;
       active ??= new AbortController();
       wake();
     },

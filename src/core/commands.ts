@@ -12,7 +12,7 @@ export type RobotInput = {
   fields?: Record<string, unknown>;
   [field: string]: unknown;
 };
-export type ControlRequest =
+export type RuntimeRequest =
   | {
       command:
         | 'status'
@@ -45,6 +45,13 @@ export type ControlRequest =
   | { command: 'retryProvisioning'; id: string; expectedCwd?: string; confirmation?: string }
   | { command: 'submitProvisioningPin'; id: string; pin: string }
   | { command: 'provisioningStatus' | 'cancelProvisioning' | 'discardProvisioning'; id: string };
+
+export type UpgradeControlRequest =
+  | { command: 'pauseUpgrade'; token: string; timeoutMs?: number }
+  | { command: 'upgradeHealth' | 'shutdownUpgrade'; token: string }
+  | { command: 'resumeUpgrade'; token: string; wasRunning: boolean };
+
+export type ControlRequest = RuntimeRequest | UpgradeControlRequest;
 
 export type ControlResponse =
   { ok: true; data?: unknown } | { ok: false; code: string; message: string };

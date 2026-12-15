@@ -47,6 +47,11 @@ export function credentialStore(db: DatabaseSync, path: NativePath | ':memory:')
     ).run(robotId, Buffer.concat([nonce, cipher.getAuthTag(), ciphertext, tail]));
   }
   return {
+    verify() {
+      if (Buffer.isBuffer(file) || existsSync(file)) key();
+      for (const { robot_id } of db.prepare('SELECT robot_id FROM robot_credentials').iterate())
+        read(String(robot_id));
+    },
     read,
     write,
     async get(id: string) {

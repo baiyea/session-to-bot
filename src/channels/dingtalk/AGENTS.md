@@ -60,12 +60,14 @@ SessionToBot 使用企业应用机器人。Node.js 通过钉钉 Stream 接收文
 
 按 Unicode 码点分段，每段最多 3000 个 UTF-8 字节。每段获取令牌前后都检查 `isCurrent()`。只有返回 `processQueryKey`、未明确失败且无无效或限流收件人时，才调用 `onSent` 记录该段。中途失败保留已提交分段，不盲目重发。平台确认提交后，仍需在原聊天核对实际送达。
 
+升级暂停期间，新的有效 Stream 消息会被拒绝入库，回调不确认，平台可重投。已经开始的任务或回复分段可完成当前操作，已入库的待执行任务和待发送结果在升级退出后继续保留。暂停前发起的保存或重连即使在暂停后完成，新消息仍不入库。排空超时恢复原连接并继续处理。候选版本通过健康检查时尚未连接钉钉。
+
 ## 验证
 
 在仓库根目录运行以下命令。单元测试使用模拟 Stream、HTTP 和 DWS，无需真实机器人。
 
 ```sh
-pnpm exec vitest run src/channels/dingtalk
+pnpm exec vitest run src/channels/dingtalk src/application/{dispatcher,runtime}.test.ts src/infrastructure/ipc/control.test.ts
 pnpm run check:boundaries
 pnpm run typecheck
 ```

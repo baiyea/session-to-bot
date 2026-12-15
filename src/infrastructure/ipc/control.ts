@@ -5,6 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  realpath,
   rmSync,
   unlinkSync,
   writeFileSync,
@@ -24,6 +25,7 @@ import {
 } from './control-protocol.js';
 
 export { controlPaths };
+export const controlExecutable = () => realpath(nativePath(process.execPath));
 const errno = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
 function privateDirectory(directory: NativePath) {

@@ -25,6 +25,8 @@
 
 同一应用、机器人和本人身份仍使用原绑定。其他应用 ID 的旧授权不能自动转换，需解绑并重新扫码。历史已记为未知的段保持原样，不回填、不重发。
 
+升级暂停时，包含新有效消息的批次因入库被拒绝而保留旧游标。已入库的待办、待发送结果和待补发分段留待桥接恢复。暂停前发起的重连完成后，新有效消息仍不能入库。排空超时恢复原桥接，未确认结果的段继续遵守原有回执规则。候选版本健康检查期间不进行长轮询或补发。
+
 ## 验证
 
-改动本渠道或影响微信接入、收发、补发时同步更新本指南。离线运行 `pnpm exec vitest run src/channels/weixin src/bootstrap/weixin.test.ts src/application/windowed-replies.test.ts tests/weixin-bundle.test.ts` 并执行根目录检查。测试必须模拟 HTTP。真实扫码和收发另需明确授权，使用独立 `SESSION_TO_BOT_HOME`，核对后台 PID、程序路径及原会话。Windows 正式适配器复用已有授权的 Codex 收发已通过。首次扫码、安装版收发等后续任务见[验收记录](../../../docs/verification/weixin-offline.md)。
+改动本渠道或影响微信接入、收发、补发时同步更新本指南。离线运行 `pnpm exec vitest run src/channels/weixin src/bootstrap/weixin.test.ts src/application/{dispatcher,runtime,windowed-replies}.test.ts src/infrastructure/ipc/control.test.ts tests/weixin-bundle.test.ts` 并执行根目录检查。测试必须模拟 HTTP。真实扫码和收发另需明确授权，使用独立 `SESSION_TO_BOT_HOME`，核对后台 PID、程序路径及原会话。Windows 正式适配器复用已有授权的 Codex 收发已通过。首次扫码、安装版收发等后续任务见[验收记录](../../../docs/verification/weixin-offline.md)。
