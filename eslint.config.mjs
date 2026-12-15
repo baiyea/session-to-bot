@@ -1,12 +1,12 @@
 import parser from '@typescript-eslint/parser'
 
 const boundary = [
-  'src/channels/dingtalk/name.ts',
+  'src/channels/dingtalk/name.ts','src/channels/dingtalk/auth.ts',
   'src/agents/codex/windows-desktop.ts',
   'src/agents/claude/agent.ts', 'src/agents/codex/agent.ts', 'src/agents/codex/desktop-readiness.ts',
   'src/infrastructure/ipc/control-protocol.ts', 'src/infrastructure/ipc/control.ts', 'src/infrastructure/web/web-server.ts', 'src/lib/fs.ts',
 ]
-const storage = ['src/core/backend/storage/config.ts','src/core/backend/storage/messages.ts']
+const storage = ['src/agents/codex/index.ts','src/core/backend/storage/config.ts','src/core/backend/storage/messages.ts']
 const pathAdapters = [...storage,
   'src/lib/path.ts', 'src/lib/path-rules.ts', 'src/infrastructure/ipc/control-protocol.ts',
   'src/tray/browser.ts', 'src/tray/launch.cts',

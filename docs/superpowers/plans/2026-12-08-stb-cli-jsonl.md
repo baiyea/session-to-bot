@@ -52,11 +52,13 @@ expect(controlRequest.safeParse({ command: 'channel.provision' }).success).toBe(
 
 **文件**　`src/channels/index.ts`、`src/agents/index.ts`，三个渠道各自的 `index.ts`、`schema.ts`、`auth.ts`、`connection.ts` 和私有适配器，`src/agents/{codex,claude}/`。测试在各模块旁边。
 
-- [ ] 用假模块测试重复注册、未启用 SDK 惰性加载和公开描述。运行 `pnpm exec vitest run src/channels src/agents`。完成后再用相同命令验证。
-- [ ] 两个 `index.ts` 手动列出模块，删除对自动发现步骤的需求。渠道公开名称、接入方式及序列化字段描述，私有 Schema 负责最终校验。授权通过 `start/status/submitPin/cancel` 中适用的方法完成。模拟扫码过期、取消、验证码错误、成功和凭据不外泄。
-- [ ] 钉钉验证应用凭据、Stream ACK 和群聊目标。飞书验证结构化 @、原消息话题和分段回调。微信验证本人、游标、回复窗口、未知回执及新入站不再补发。三个渠道各自维护重连、心跳或轮询。发送前逐段复核当前消息关联，成功后报告实际提交的段。用同一连接并发处理两个聊天，确认不会串用目标。
-- [ ] 按 `Agent` 契约实现本地 `listSessions/getSession` 与 `sendMessage`。模拟 Desktop 离线时仍能查到 Codex 原会话，执行时检查持锁者、入原队列并查回同轮结果。模拟 Claude 忙碌与返回错误会话 ID。失败只暴露安全的 `code/message`，并发策略由各自实现决定。
-- [ ] 同步三份渠道指南。增加模拟平台和 Agent，只改对应目录和手动注册项，确认能列出、调用且 `core` 不需要变化。提交 `feat: 将授权连接和执行策略归还各适配器`。
+- [x] 用假模块测试重复注册、未启用 SDK 惰性加载和公开描述。运行 `pnpm exec vitest run src/channels src/agents`。完成后再用相同命令验证。
+- [x] 两个 `index.ts` 手动列出模块，删除对自动发现步骤的需求。渠道公开名称、接入方式及序列化字段描述，私有 Schema 负责最终校验。授权通过 `start/status/submitPin/cancel` 中适用的方法完成。模拟扫码过期、取消、验证码错误、成功和凭据不外泄。
+- [x] 钉钉验证应用凭据、Stream ACK 和群聊目标。飞书验证结构化 @、原消息话题和分段回调。微信验证本人、游标、回复窗口、未知回执及新入站不再补发。三个渠道各自维护重连、心跳或轮询。发送前逐段复核当前消息关联，成功后报告实际提交的段。用同一连接并发处理两个聊天，确认不会串用目标。
+- [x] 按 `Agent` 契约实现本地 `listSessions/getSession` 与 `sendMessage`。模拟 Desktop 离线时仍能查到 Codex 原会话，执行时检查持锁者、入原队列并查回同轮结果。模拟 Claude 忙碌与返回错误会话 ID。失败只暴露安全的 `code/message`，并发策略由各自实现决定。
+- [x] 同步三份渠道指南。增加模拟平台和 Agent，只改对应目录和手动注册项，确认能列出、调用且 `core` 不需要变化。提交 `feat: 将授权连接和执行策略归还各适配器`。
+
+验证记录　注册表入口缺失时两组失败，补齐后 16 个文件 92 项通过。模拟注册、协议收发与离线会话通过，未实发。
 
 ## 4. 机器人与绑定独立管理
 

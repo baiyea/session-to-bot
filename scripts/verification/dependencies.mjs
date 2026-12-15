@@ -24,7 +24,7 @@ function allowed(file, id) {
       (group !== 'application' || ['node:crypto', 'node:timers/promises', 'qrcode'].includes(id))
     );
   return (
-    target === 'version.js' ||
+    (group==='channels'&&target==='channels/qr.js')||target === 'version.js' ||
     target.startsWith('lib/') ||
     target.startsWith(
       group + '/' + (['channels', 'agents'].includes(group) && sub !== 'index.ts' ? sub + '/' : ''),
