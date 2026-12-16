@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import {
   mkdtempSync,
   mkdirSync,
@@ -125,6 +126,13 @@ it('preserves the old backup when the target folder has been replaced by an unre
   await expect(restoreProgram(program)).rejects.toThrow();
   expect(readFileSync(join(program.root, 'unrelated'), 'utf8')).toBe('leave this here');
   expect(readFileSync(join(program.old, 'version'), 'utf8')).toBe('0.1.3');
+});
+
+it('allows the installer to continue after the original tray has exited', async () => {
+  const child = spawnSync(process.execPath, ['--version'], { windowsHide: true });
+  expect(child.status).toBe(0);
+  expect(child.pid).toBeGreaterThan(0);
+  expect(await processInstance(child.pid, nativePath(process.execPath))).toBeUndefined();
 });
 
 it('does not wait for an unrelated process that reused a previous PID', async () => {

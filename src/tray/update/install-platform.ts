@@ -123,8 +123,13 @@ export async function processInstance(pid: number, executable: NativePath) {
   if (windows) {
     const row = await powershell(
       `
-      $p = Get-Process -Id ([int]$env:STB_PROCESS) -ErrorAction SilentlyContinue
-      if ($p -and $p.Path) {
+      # A missing PID is the normal outcome of waiting for the tray to exit.
+      try {
+        $p = [Diagnostics.Process]::GetProcessById([int]$env:STB_PROCESS)
+      } catch [ArgumentException] {
+        exit 0
+      }
+      if ($p.Path) {
         $p.StartTime.ToFileTimeUtc()
         $p.Path
       }

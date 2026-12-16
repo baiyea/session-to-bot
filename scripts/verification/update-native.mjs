@@ -310,14 +310,18 @@ async function test(kind, from) {
       }, 'Timed out waiting for the native update helper');
       const label = 'dev.session-to-bot.update.' + dir.slice(-20);
       await until(
-        () =>
-          win
+        () => {
+          // Reopening the tray can still fail after the initial result was written.
+          const latest = load(result);
+          assert(!latest.message.startsWith('更新需要恢复'), latest.message);
+          return win
             ? powershell(
                 `$run = 'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
                  if ($null -ne [Microsoft.Win32.Registry]::GetValue($run, $env:STB_LABEL, $null)) { 'active' }`,
                 { STB_LABEL: label },
               ) === ''
-            : !existsSync(join(homedir(), 'Library', 'LaunchAgents', label + '.plist')),
+            : !existsSync(join(homedir(), 'Library', 'LaunchAgents', label + '.plist'));
+        },
         'The installer did not remove its login recovery entry',
         30_000,
       );
