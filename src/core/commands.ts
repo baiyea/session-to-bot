@@ -20,7 +20,8 @@ export const rowSchema = z.strictObject({
   time: z.int(),
   text: z.string(),
 });
-const setup = z.strictObject({ platform: id, input: z.record(z.string(), z.unknown()).optional() });
+const fields = z.record(z.string(), z.unknown());
+const setup = z.strictObject({ platform: id, input: fields.optional() });
 const auth = z.strictObject({ id });
 const plain = <T extends string>(command: T) => z.strictObject({ command: z.literal(command) });
 const withData = <T extends string, S extends z.ZodType>(command: T, data: S) =>
@@ -38,15 +39,20 @@ export const controlRequest = z.discriminatedUnion('command', [
   plain('channel.robot.list'),
   plain('channel.binding.list'),
   withData('channel.robot.add', setup),
+  withData('channel.robot.validate', setup.extend({ input: fields, robotId: id.optional() })),
   withData('channel.robot.update', setup.extend({ robotId: id })),
   withData('channel.robot.show', robotKey),
   withData('channel.robot.remove', robotKey),
   withData('channel.robot.test', robotKey),
-  withData('channel.bind', bindInput),
+  withData('channel.bind', bindInput.extend({ expectedCwd: z.string().optional() })),
   withData('channel.unbind', robotKey.extend({ bindingId: id.optional() })),
   withData(
     'channel.message.list',
-    robotKey.extend({ before: cursorSchema.optional(), limit: z.int().min(1).max(500).optional() }),
+    robotKey.extend({
+      bindingId: id.optional(),
+      before: cursorSchema.optional(),
+      limit: z.int().min(1).max(500).optional(),
+    }),
   ),
   withData('agents.session.list', z.strictObject({ agent: id })),
   withData('agents.session.show', sessionKey),
@@ -57,6 +63,7 @@ export const controlRequest = z.discriminatedUnion('command', [
 export type Request = z.infer<typeof controlRequest>;
 const robot = named.extend({
   channelId: id,
+  appId: id.optional(),
   status: z.enum(['stopped', 'connected', 'disconnected', 'error']),
 });
 const step = z.discriminatedUnion('state', [
@@ -64,9 +71,15 @@ const step = z.discriminatedUnion('state', [
   auth.extend({ state: z.enum(['waiting', 'pin_required']), url: id, expiresAt: z.number() }),
   z.strictObject({ state: z.enum(['failed', 'expired', 'cancelled']), message: id }),
 ]);
-const session = named.extend({ cwd: z.string().optional(), availability: z.string().optional() });
+const session = named.extend({
+  cwd: z.string().optional(),
+  availability: z.string().optional(),
+  source: id.optional(),
+});
 const description = named.extend({
   setup: z.enum(['manual', 'qr']),
+  setupHint: id.optional(),
+  webAuth: z.boolean().optional(),
   fields: z.array(
     z.strictObject({
       key: id,
@@ -92,13 +105,14 @@ export const responses = {
   ),
   'update.shutdown': done,
   'web.open': result(z.strictObject({ url: id })),
-  'agents.list': result(named.array()),
+  'agents.list': result(named.extend({ executionHint: id.optional() }).array()),
   'agents.session.list': result(session.array()),
   'agents.session.show': result(session),
   'channel.list': result(description.array()),
   'channel.robot.list': result(robot.array()),
   'channel.robot.show': result(robot),
   'channel.robot.add': result(step),
+  'channel.robot.validate': done,
   'channel.robot.update': result(step),
   'channel.robot.remove': done,
   'channel.robot.test': done,

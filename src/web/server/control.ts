@@ -13,6 +13,7 @@ const allowed = new Set([
   'channel.robot.list',
   'channel.robot.show',
   'channel.robot.update',
+  'channel.robot.validate',
   'channel.robot.test',
   'channel.robot.remove',
   'channel.robot.add',

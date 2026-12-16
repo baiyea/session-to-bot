@@ -1,40 +1,107 @@
-<div align="center">
+<h1 align="center">
+  <img src="docs/images/sessiontobot-logo.svg" width="48" height="48" align="absmiddle" alt="">
+  SessionToBot
+</h1>
 
-# <img src="docs/images/sessiontobot-logo.svg" width="40" height="40" align="absmiddle" alt=""> SessionToBot
+<p align="center"><strong>在钉钉或飞书里继续电脑上的 Codex 或 Claude Code 会话，直接收到回复。</strong></p>
 
-### 在钉钉或飞书里继续电脑上的 Codex 或 Claude Code 会话
+<p align="center">
+  <strong>简体中文</strong> · <a href="README.en.md" lang="en">English</a>
+</p>
 
-**把钉钉或飞书机器人绑定到已有会话。单聊发消息或在群里 @机器人，电脑上的 Agent 接着处理，答复回到原聊天。**
+<p align="center">
+  <a href="#为什么选择-sessiontobot">为什么选择</a> ·
+  <a href="#界面预览">界面预览</a> ·
+  <a href="#下载安装">下载安装</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#功能特性">功能特性</a> ·
+  <a href="#贡献开发与来源">贡献、开发与来源</a> ·
+  <a href="#license">License</a>
+</p>
 
-[![三组一对一绑定示例。钉钉「发布助手」连接 Codex「版本发布检查」，钉钉「代码助手」连接 Claude Code「代码审查」，飞书「文档助手」连接 Claude Code「文档校对」。](docs/images/sessiontobot-overview.png)](docs/images/sessiontobot-overview.png)
+## 为什么选择 SessionToBot？
 
-图中央的 SessionToBot 在本机把助手与 Agent 会话一对一绑定。每一行展示一组绑定，助手昵称和会话标题均为示例。
+你在电脑上和 Codex 讨论了两种上线方案。出门后，打开钉钉问「发布助手」一句 **「刚才那两个方案，哪个更方便回滚？」** 它就能接着原来的讨论回答。回到电脑前，你还可以在同一条 Codex 会话里继续。
 
-**钉钉、飞书均支持绑定 Codex 和 Claude Code 原会话。**
+- **保留原来的工作现场。** 机器人绑定的是你选定的那条会话。之前讨论过的取舍、项目目录和执行权限都能沿用，手机上不用重新贴代码和聊天记录。
+- **把不同任务交给不同机器人。** 让钉钉「发布助手」接着 Codex 的发布评审，让飞书「文档助手」接着 Claude Code 的文案校对。每个机器人只对应一个会话。
+- **一台电脑就能运行。** 托盘负责启停，用系统浏览器管理。钉钉和飞书通过长连接收消息，无需租服务器、申请域名或开放公网端口。
 
-</div>
+## 界面预览
 
-## 开始使用
+第一张展示飞书扫码接入，后三张以钉钉「发布助手」为例。截图使用模拟数据，二维码仅供演示。点击图片可放大。
 
-这是 `stb` 的首版数据格式。请使用空数据目录。程序不会导入旧版配置、凭据或聊天记录。请避免两个实例同时连接同一机器人。
+|                                            ① 扫码添加飞书机器人                                             |                                            ② 选择 Agent，核对项目和原会话                                             |
+| :---------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------------------------: |
+| [![飞书机器人授权二维码，提示在手机上确认授权](docs/images/create-robot.png)](docs/images/create-robot.png) |     [![在 Codex 会话列表中选中「发布方案评审」](docs/images/select-session.png)](docs/images/select-session.png)      |
+|                                            **③ 启动前测试连接**                                             |                                            **④ 启动桥接后查看提问和回复**                                             |
+|  [![连接测试通过，桥接仍处于停止状态](docs/images/check-connection.png)](docs/images/check-connection.png)  | [![发布助手已连接，聊天记录显示回滚方案的提问和答复](docs/images/robot-messages.png)](docs/images/robot-messages.png) |
 
-Windows 在安装目录执行 `.\stb.cmd`，macOS 在应用内执行 `Contents/Resources/app/bin/stb`。以下示例使用 `stb` 代指该入口。从源码运行时使用 `node dist/cli/main.js`。
+## 下载安装
 
-1. 从托盘选择「打开管理后台」，或运行 `stb web open`。浏览器只连接本机。打开页面和查询会话均不会开启收件。
-2. 添加机器人。[钉钉](src/channels/dingtalk/AGENTS.md)填写 App Key 和 App Secret，启用机器人、Stream 和发送权限。[飞书](src/channels/feishu/AGENTS.md)通过扫码授权并配置接收事件。可选的[微信](src/channels/weixin/AGENTS.md)需要在后台启动前设置 `SESSION_TO_BOT_WEIXIN=1`，仅支持扫码本人文字单聊。
-3. 选择机器人，点击「绑定会话」，核对 Agent、原会话 ID、目录和权限。机器人和会话一对一绑定。绑定冲突会保留已添加的机器人。更换会话前先解绑。
-4. 点击「启动桥接」。Codex 执行时需由官方 Desktop 打开并持有原会话。Claude Code 执行时需装好 CLI，原目录存在且会话空闲。平台可用范围内的成员共享原会话上下文和权限，群回复可被群成员看到。
-5. 「停止桥接」仅断开机器人。退出托盘会同时关闭后台和管理服务。
+**[下载最新正式版](https://github.com/baiyea/session-to-bot/releases/latest)** · [全部版本与校验文件](https://github.com/baiyea/session-to-bot/releases)
 
-## 客户端更新
+在发布页的 **Assets** 中按文件名末尾选择。可用同名 `.sha256` 文件核对下载包。
 
-首次使用新版架构时手动安装带更新器的版本（从 0.2.0 开始），使用空数据目录。托盘启动时检查一次 GitHub Releases，之后每 6 小时检查一次。只有版本索引请求失败时，才通过 `https://gh-proxy.com/` 再请求一次。检查失败或验签未通过时只显示当前版本。
+| 操作系统             | 选择的文件            | 安装与启动                                                       |
+| -------------------- | --------------------- | ---------------------------------------------------------------- |
+| macOS · Apple 芯片   | `darwin-arm64.dmg`    | 打开 DMG，将 `SessionToBot.app` 拖到「应用程序」，再从那里启动。 |
+| Windows x64 · 安装版 | `win32-x64-Setup.exe` | 运行安装向导，从开始菜单启动 SessionToBot。                      |
+| Windows x64 · 便携版 | `win32-x64.zip`       | 完整解压到可写目录，双击 `SessionToBot.exe`。                    |
 
-发现可用新版后，当前版本右侧会显示新版号。点击下方的「立即更新」，客户端会复验已有完整包，或直接从 GitHub 下载一次，核对大小和 SHA-256 后自动重启安装。下载期间可继续收发。下载或校验失败不会自动重试，旧版继续运行。
+**客户端和服务端一起安装。** 托盘程序自带本机桥接服务，管理页仅监听 `127.0.0.1`。使用时让这台电脑保持联网、唤醒并运行 SessionToBot。你还需要在电脑上准备好以下任意一种 Agent。
 
-若消息、授权或配置写入正在处理，等操作完成后再点击「立即更新」。安装助手替换程序，保留原配置和聊天历史。若安装中断，重新打开托盘或重新登录以恢复。更新成功或回滚后，点击「启动桥接」或执行 `stb start` 再收件。Windows 便携版更新后请按提示核对旧目录中的个人文件。
+- **Codex** — 在官方 Desktop 中打开目标会话，让它保持打开，避免其他进程占用该会话。
+- **Claude Code** — 安装并登录 Claude Code CLI，保留原项目目录，确保目标会话空闲。
 
-## 终端操作
+> 本页介绍 0.2.0 起的管理界面和 `stb` 命令。使用 v0.1.3 请看[对应版本说明](https://github.com/baiyea/session-to-bot/blob/v0.1.3/README.md)。首次切换到新版请退出旧版，手动安装并使用空数据目录。新版不会导入旧配置、凭据或历史。请勿让两个实例同时连接同一机器人。
+
+## 快速开始
+
+1. **打开管理页。** 点击菜单栏或系统托盘中的 SessionToBot，选择「打开管理后台」。
+2. **添加一个机器人。** [钉钉](src/channels/dingtalk/AGENTS.md)先启用机器人、Stream 和发送权限并发布，再填写 App Key 和 App Secret。[飞书](src/channels/feishu/AGENTS.md)按提示扫码，启用机器人并通过长连接订阅 `im.message.receive_v1`，按组织要求发布。
+3. **绑定原会话。** 从左栏打开 Codex 或 Claude，选中原会话，点击「绑定已有机器人」。核对会话 ID、项目目录和共享权限，选择空闲机器人并点击「确认绑定」。
+4. **发第一条消息。** 打开右上角桥接状态菜单，点击「启动桥接」，等机器人显示「已连接」。单聊发送「只回复 OK」，或将机器人加入群后 @它发送同样的内容。在原聊天里收到 `OK` 即可。
+
+> **绑定前请确认谁能使用机器人。** 能给它发消息的成员共享同一会话的上下文和本机执行权限。单聊和群聊也共用上下文，群里的回复对全群可见。建议先限制为仅自己可用。
+
+## 功能特性
+
+| 功能         | 对你有什么用                                                                                                                        |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| 原会话续接   | 按标题、目录或 ID 查找会话。Codex 核对 Desktop 持有的会话及本轮结果，Claude Code 在原目录续接。                                     |
+| 一对一绑定   | 一个机器人只绑定一个会话，同一会话也只绑定一个机器人。换绑前先解绑，旧任务的结果不会发给新绑定。                                    |
+| 原路回复     | 钉钉回复发起人或原群。飞书回复原消息，保留话题。                                                                                    |
+| 独立启停     | 打开管理页、查看会话或测试连接都不会启动桥接。只有已绑定的机器人才收件。「停止桥接」断开机器人，「退出」同时关闭本机后台。          |
+| 本机聊天记录 | 最近消息和只读对话仅显示当前绑定的收发记录。解绑后仍可在机器人「更多操作」中查看「机器人历史」。                                                                    |
+| 可选微信     | 在后台启动前设置 `SESSION_TO_BOT_WEIXIN=1`，用本人微信扫码。仅支持本人文字单聊，详见[微信接入限制](src/channels/weixin/AGENTS.md)。 |
+| 脚本与更新   | 用 `stb` 查询 JSON 状态、管理绑定和控制启停。托盘可检查新版并校验完整安装包。                                                       |
+
+<details>
+<summary>本机数据、权限与收发故障</summary>
+
+- 默认目录为 `~/.session-to-bot/`，可用 `SESSION_TO_BOT_HOME` 指定专用目录。`.session-to-bot.config.json` **明文保存机器人凭据**。仅允许当前用户访问，避免共享或同步该目录。
+- 历史写在 `channels/<平台>/<机器人摘要>/<聊天摘要>.jsonl`，不会自动过期。写入失败不影响桥接。平台确认提交后，请在原聊天核对实际送达。
+- 平台重复投递可能导致任务重复执行，并发回复可能乱序。发送失败或结果未知时停止发送，不自动补发。退出后不恢复在途任务。
+- 连接失败时，核对机器人状态、凭据、平台权限和发布范围，再执行 `stb start`。若配置损坏导致后台无法启动，请先备份原文件，再检查格式和目录权限。
+
+</details>
+
+<details>
+<summary>客户端更新与恢复</summary>
+
+托盘启动时检查一次 GitHub Releases，之后每 6 小时检查一次。仅在版本索引请求失败时通过 `https://gh-proxy.com/` 再请求一次。检查或验签失败时只显示当前版本。
+
+出现新版号后，等消息、授权及配置写入完成，再点「立即更新」。客户端复验已有完整包，或从 GitHub 下载并核对大小与 SHA-256。下载期间可继续收发。下载或校验失败不自动重试，旧版继续运行。
+
+安装助手自动重启程序，保留配置和聊天历史。若安装中断，重新打开托盘或重新登录以恢复。更新或回滚后需重新点击「启动桥接」或执行 `stb start`。Windows 便携版用户请按提示核对旧目录中的个人文件。
+
+</details>
+
+<details>
+<summary>终端操作与脚本示例</summary>
+
+Windows 在安装目录运行 `.\stb.cmd`，macOS 使用应用包内的 `Contents/Resources/app/bin/stb`。源码构建后运行 `node dist/cli/main.js`。下面用 `stb` 代指对应入口。按需选用命令，将 `R1`、`S1` 换成实际机器人和会话 ID。
 
 ```sh
 stb --version
@@ -56,24 +123,19 @@ stb channel unbind --robot R1
 stb daemon shutdown
 ```
 
-将 R1、S1 换成实际 ID。用 `stb channel robot add --platform dingtalk --config ./robot.json` 读取字段，示例为 `{"appKey":"example","appSecret":"example-only","name":"工作助手"}`。请保护配置文件，避免把密钥放入命令行或提交到仓库。更新凭据用 `stb channel robot update --robot R1 --platform dingtalk`，只接受原账户。删除用 `stb channel robot remove --robot R1`，同时解除绑定。翻页时将返回的 nextCursor 对象序列化为 JSON 传给 `--before`。
+用 `stb channel robot add --platform dingtalk --config ./robot.json` 读取字段，示例为 `{"appKey":"example","appSecret":"example-only","name":"工作助手"}`。请保护配置文件，避免把密钥放入命令行或提交到仓库。更新凭据用 `stb channel robot update --robot R1 --platform dingtalk`，只接受原账户。删除用 `stb channel robot remove --robot R1`，同时解除绑定。翻页时将返回的 `nextCursor` 对象序列化为 JSON 传给 `--before`。
 
-## 本机数据与故障处理
-
-- 默认根目录为 `~/.session-to-bot/`，可用 `SESSION_TO_BOT_HOME` 指定专用目录。配置文件 `.session-to-bot.config.json` **明文保存机器人凭据**。仅允许当前用户访问。不要在共享目录中运行。日志、备份和截图需要脱敏。
-- 历史保存于 `channels/<平台>/<机器人摘要>/<聊天摘要>.jsonl`，记录入站文本及平台已确认提交的分段。解绑和换绑后仍能按机器人查询。历史不自动过期，写入失败不阻断桥接。
-- 平台重复投递会重复执行，并发结果可能乱序。退出后不恢复在途任务。发送失败或结果未知时停止，后续新消息不会触发补发。请在原聊天核对实际送达。
-- 连接失败时通过机器人列表检查状态，核对凭据和授权后重新执行 `stb start`。配置损坏会阻止后台启动，请先备份原文件，再检查格式和目录权限。
+</details>
 
 ## 贡献、开发与来源
 
-欢迎在 [Issues](https://github.com/baiyea/session-to-bot/issues) 反馈问题或使用场景，也欢迎提交 Pull Request 改进代码和文档。反馈时请附上系统、SessionToBot 和 Desktop 版本、复现步骤及脱敏后的错误信息。请勿上传应用密钥、授权二维码或私人对话。
+欢迎在 [Issues](https://github.com/baiyea/session-to-bot/issues) 分享使用场景或报告问题。请附上系统、应用与 Agent 版本、复现步骤和脱敏后的错误信息。不要上传密钥、授权二维码或私人对话。
 
-SessionToBot 是非官方开源项目。[钉钉适配器](src/channels/dingtalk/) 通过 Stream 接收消息，通过机器人 HTTP API 回复。[Codex 适配器](src/agents/codex/) 调用 Desktop 自带的 Codex App Server，将任务提交给原会话。项目依赖和版本见 [package.json](package.json) 与 [pnpm-lock.yaml](pnpm-lock.yaml)。
+SessionToBot 是非官方开源项目。[渠道适配器](src/channels/)负责平台接入和回复，[Agent 适配器](src/agents/)通过 Codex Desktop 自带的 App Server 或 Claude Code CLI 续接会话。依赖及版本见 [package.json](package.json) 和 [pnpm-lock.yaml](pnpm-lock.yaml)。
 
 ### 从源码运行与打包
 
-使用 [.node-version](.node-version) 指定的 Node.js 和 pnpm 10.31.0。
+使用 [.node-version](.node-version) 指定的 Node.js 24 和 pnpm 10.31.0。在仓库根目录运行以下命令。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -82,8 +144,10 @@ pnpm run build:web
 pnpm run tray
 ```
 
-Windows x64 用 `pnpm run dist:win:setup` 生成 ZIP 和 NSIS 安装包。仅需 ZIP 时使用 `pnpm run dist:win`。macOS 用 `pnpm run dist:mac` 生成本机架构 DMG。产物和校验文件保存在 release 目录。参阅[开发指南](AGENTS.md)和[首版验收](docs/verification/stb-first.md)。
+macOS 用 `pnpm run dist:mac` 构建本机架构 DMG。Windows x64 用 `pnpm run dist:win:setup` 生成安装包和 ZIP，仅需 ZIP 用 `pnpm run dist:win`。产物和校验文件位于 `release/`。
+
+提交 Pull Request 前请阅读[开发指南](AGENTS.md)和[协作流程](docs/github-pr.md)。验收范围见[首版记录](docs/verification/stb-first.md)和[更新验证](docs/verification/github-release-update.md)。
 
 ## License
 
-本项目遵循 [MIT License](LICENSE)。Copyright © 2026 德高。分发时请保留版权与许可声明。桌面包内附 Node.js 的许可文件 `LICENSE-Node`。
+本项目遵循 [MIT License](LICENSE)。Copyright © 2026 德高。分发时请保留版权与许可声明。桌面包内附 Node.js 许可文件 `LICENSE-Node`。

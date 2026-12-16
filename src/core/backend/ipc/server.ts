@@ -252,6 +252,9 @@ export function dispatcher({
       case 'channel.robot.add':
       case 'channel.robot.update':
         return registry.setup(r.data);
+      case 'channel.robot.validate':
+        await registry.validate(r.data);
+        return null;
       case 'channel.robot.remove':
         await registry.remove(r.data.robotId);
         return null;
@@ -275,7 +278,11 @@ export function dispatcher({
       case 'channel.message.list':
         return history.listMessages(r.data);
       case 'agents.list':
-        return [...agents.values()].map(({ id, name }) => ({ id, name }));
+        return [...agents.values()].map(({ id, name, executionHint }) => ({
+          id,
+          name,
+          executionHint,
+        }));
       case 'agents.session.list':
         return agent(r.data.agent).listSessions();
       case 'agents.session.show':

@@ -1,0 +1,111 @@
+@import 'tw-animate-css';
+@custom-variant dark (&:where(.dark, .dark *));
+
+@font-face {
+  font-family: Geist;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: GeistMono;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2')
+    format('woff2');
+}
+:root {
+  color-scheme: light;
+  --radius: 0.625rem;
+  --background: white;
+  --foreground: #09090b;
+  --primary: #18181b;
+  --popover: var(--background);
+  --popover-foreground: var(--foreground);
+  --card: var(--background);
+  --card-foreground: var(--foreground);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--primary);
+  --accent: var(--muted);
+  --accent-foreground: var(--primary);
+  --input: var(--border);
+  --warning: #92400e;
+  --warning-bg: #fffbeb;
+  --warning-border: #fde68a;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --border: #e4e4e7;
+  --ring: #a1a1aa;
+  --destructive: #b91c1c;
+  --success: #08734e;
+  --success-dot: #16a36b;
+  --success-bg: #ecfdf5;
+  --success-border: #d1fae5;
+  --error-bg: #fef2f2;
+  --error-border: #fecaca;
+  --link-line: #c4c4ca;
+  --secondary-text: #52525b;
+  --sidebar-text: #3f3f46;
+  --sidebar: #fafafa;
+  --sidebar-accent: #eaeaec;
+}
+@theme inline {
+  --font-sans: Geist, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-mono: GeistMono, ui-monospace, monospace;
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: white;
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--primary);
+  --color-sidebar-border: var(--border);
+  --color-sidebar-ring: var(--ring);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--foreground);
+}
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply text-sm font-sans bg-background text-foreground antialiased;
+    overflow-wrap: anywhere;
+  }
+  button:not(:disabled),
+  summary,
+  label:has(input[type='checkbox']) {
+    cursor: pointer;
+  }
+  svg {
+    flex-shrink: 0;
+    stroke-width: 1.75;
+  }
+  button:active:not(:disabled) {
+    opacity: 0.83;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}

@@ -20,7 +20,15 @@ export function robots(
     work = Promise.resolve();
   const live = new Map<string, Source & { signature: string }>();
   const errors = new Set<string>();
-  const pending = new Map<string, { platform: string; robotId?: string; expires: number }>();
+  const pending = new Map<
+    string,
+    {
+      platform: string;
+      robotId?: string;
+      expires: number;
+      receipt?: Extract<AuthResult, { state: 'success' }>;
+    }
+  >();
   function find(id: string) {
     const robot = store.readConfig().robots.find(r => r.id === id);
     if (!robot) throw new ManagementError('robot_missing', '找不到机器人');
@@ -31,13 +39,20 @@ export function robots(
     if (!port) throw new ManagementError('channel_missing', '该渠道未启用');
     return port;
   }
-  function show(id: string): Data<'channel.robot.show'> {
-    const { name, channelId } = find(id);
+  function present(robot: StoredRobot): Data<'channel.robot.show'> {
+    const { id, name, channelId } = robot;
     const source = live.get(id);
+    let appId: string | undefined;
+    try {
+      appId = channels.get(channelId)?.publicAppId?.(robot);
+    } catch {
+      // A damaged credential must not hide the rest of the directory.
+    }
     return {
       name,
       channelId,
       id,
+      ...(appId && { appId }),
       status:
         errors.has(id) || source?.connection.failed?.()
           ? 'error'
@@ -48,6 +63,7 @@ export function robots(
               : 'disconnected',
     };
   }
+  const show = (id: string) => present(find(id));
   const signature = (robot: StoredRobot, binding: Binding) =>
     JSON.stringify([binding.id, robot.credentials]);
   function valid(id: string, key: string) {
@@ -118,6 +134,14 @@ export function robots(
     if (!running) for (const s of live.values()) s.current = () => false;
     await sync();
   }
+  function checkAccount(robots: StoredRobot[], { platform, robotId }: Setup, account: string) {
+    if (robots.some(r => r.id !== robotId && r.channelId === platform && r.account === account))
+      throw new ManagementError('duplicate', '机器人已添加');
+    const old = robotId ? robots.find(r => r.id === robotId) : undefined;
+    if (robotId && (!old || old.channelId !== platform || old.account !== account))
+      throw new ManagementError('account_changed', '更新必须使用原平台和原账户');
+    return old;
+  }
   async function finish(
     { platform, robotId }: Setup,
     result: AuthResult,
@@ -129,38 +153,62 @@ export function robots(
     if (result.state !== 'success') return result;
     const id = robotId ?? randomUUID();
     await store.updateConfig(c => {
-      const old = c.robots.find(r => r.id === id);
       const robot = { ...result.robot, id, channelId: platform };
-      if (robotId && (!old || old.channelId !== platform || old.account !== robot.account))
-        throw new ManagementError('account_changed', '更新必须使用原平台和原账户');
-      if (
-        c.robots.some(r => r.id !== id && r.channelId === platform && r.account === robot.account)
-      )
-        throw new ManagementError('duplicate', '机器人已添加');
+      const old = checkAccount(c.robots, { platform, robotId }, robot.account);
       if (old) Object.assign(old, robot);
       else c.robots.push(robot);
     });
     await sync();
     return { state: 'success', robot: show(id) };
   }
-  async function setup(request: Setup) {
-    const { platform, robotId, input } = request;
+  function prepare({ platform, robotId, input }: Setup) {
     if (robotId && find(robotId).channelId !== platform)
       throw new ManagementError('account_changed', '不能更换平台');
     const port = channel(platform);
     const fields = port.schema.safeParse(input ?? {});
     if (!fields.success) throw new ManagementError('invalid_input', '接入字段不完整或格式错误');
+    return { port, data: fields.data };
+  }
+  async function validate(request: Setup) {
+    const { port, data } = prepare(request);
+    const { setup, fields } = port.description;
+    if (setup !== 'manual' && !fields.some(field => Object.hasOwn(request.input ?? {}, field.key)))
+      throw new ManagementError('invalid_input', '该渠道需要扫码授权');
+    const result = await port.auth.start(data);
+    if (result.state !== 'success') {
+      if (result.state === 'waiting' || result.state === 'pin_required')
+        await port.auth.cancel?.(result.id);
+      throw new ManagementError('control_failed', '请检查应用凭据和网络');
+    }
+    checkAccount(store.readConfig().robots, request, result.robot.account);
+  }
+  async function setup(request: Setup) {
+    const { port, data } = prepare(request);
     for (const [id, p] of pending) if (p.expires <= Date.now()) pending.delete(id);
-    return finish(request, await port.auth.start(fields.data));
+    return finish(request, await port.auth.start(data));
   }
   async function step(id: string, pin?: string) {
     const p = pending.get(id);
-    if (!p) throw new ManagementError('expired', '授权已结束');
+    if (!p || p.expires <= Date.now()) throw new ManagementError('expired', '授权已结束');
     const auth = channel(p.platform).auth;
-    const result = await (pin === undefined ? auth.status?.(id) : auth.submitPin?.(id, pin));
+    const result =
+      p.receipt ?? (await (pin === undefined ? auth.status?.(id) : auth.submitPin?.(id, pin)));
     if (!result || pending.get(id) !== p) throw new ManagementError('expired', '授权已结束');
     pending.delete(id);
-    return finish(p, result);
+    try {
+      return await finish(p, result);
+    } catch (error) {
+      // Only an explicitly failed local write may reuse a confirmed receipt.
+      if (
+        result.state === 'success' &&
+        (error as NodeJS.ErrnoException).code === 'config_write_failed' &&
+        p.expires > Date.now()
+      ) {
+        pending.set(id, { ...p, receipt: result });
+        if (!p.receipt) setTimeout(() => pending.delete(id), p.expires - Date.now()).unref();
+      }
+      throw error;
+    }
   }
   async function cancel(id: string) {
     const p = pending.get(id);
@@ -177,6 +225,7 @@ export function robots(
   }
   return {
     setup,
+    validate,
     step,
     cancel,
     show,
@@ -185,7 +234,7 @@ export function robots(
     setRunning,
     authorizing: () => Array.from(pending.values()).some(p => p.expires > Date.now()),
     running: () => running,
-    list: () => store.readConfig().robots.map(r => show(r.id)),
+    list: () => store.readConfig().robots.map(present),
     test: async (id: string) => {
       const r = find(id);
       await channel(r.channelId).test(r);

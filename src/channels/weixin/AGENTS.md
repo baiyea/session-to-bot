@@ -33,7 +33,11 @@
 
 验证 bridge.test.ts 的在途换绑、重复并发和部分提交。入站历史异常不阻断转发，重启不恢复任务。
 
-管理页按公开字段或扫码步骤接入，保存成功后独立绑定。通过 scripts/verification/desktop.py 的模拟渠道验证绑定冲突和解绑后的历史查询。
+正式管理页按 `setup: qr` 提供本人扫码与按需验证码，不声明 `webAuth`，不使用手动凭据测试。机器人响应不提供 `appId`，禁止以插件身份、扫码人 ID、账户摘要或令牌代替。
+
+管理页「更多操作 → 机器人历史」按机器人读取跨绑定记录。创建成功后若绑定失败，只刷新并重试绑定，避免重复创建。扫码确认后若明确返回 `config_write_failed`，后台仅在原授权有效期内将回执保存在内存中。点击「重试保存」用原票据调用 `auth.status`，仅重试本机保存，成功、取消或过期即丢弃回执。用 `src/core/backend/robots.test.ts` 验证。
+
+从机器人列表创建只保存。从会话创建后另行绑定，`expectedCwd` 携带确认时的目录，目录变化或会话变为忙碌、不可用时拒绝新绑定。管理页按 `robotId` 和当前 `bindingId` 在分页前过滤对话，解绑和重绑均保留旧 JSONL。按机器人查询全部历史的行为不变，入站有效期和回复窗口不影响历史保留。使用 `src/channels/index.test.ts`、`src/core/backend/bind.test.ts`、`storage/messages.test.ts` 与 `scripts/verification/desktop.py` 的模拟渠道验证。
 
 断线重连后增加连接代次，阻止旧调用使用新连接提交。见[首版离线验收](../../../docs/verification/stb-first.md)。
 

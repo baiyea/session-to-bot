@@ -40,10 +40,12 @@ export function messages(root: string) {
   }
   async function listMessages({
     robotId,
+    bindingId,
     before,
     limit = 50,
   }: {
     robotId: string;
+    bindingId?: string;
     before?: Cursor;
     limit?: number;
   }) {
@@ -66,6 +68,7 @@ export function messages(root: string) {
             continue;
           }
           if (row.robotId !== robotId || row.channelId !== channel) continue;
+          if (bindingId !== undefined && row.bindingId !== bindingId) continue;
           const cursor = { time: row.time, file: name.slice(0, 64), offset: start };
           if (before && compare(cursor, before) <= 0) continue;
           page.push({ row, cursor });

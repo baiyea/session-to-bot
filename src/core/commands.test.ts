@@ -18,7 +18,8 @@ it('validates response per command and excludes private data', () => {
   const data = { id: 'R', channelId: 'c', name: 'demo', status: 'connected' };
   const schema = responses['channel.robot.show'];
   expect(schema.safeParse({ ok: true, data }).success).toBe(true);
-  for (const field of ['pin', 'credentials', 'replyTarget'])
+  expect(schema.safeParse({ ok: true, data: { ...data, appId: 'public' } }).success).toBe(true);
+  for (const field of ['pin', 'credentials', 'replyTarget', 'appSecret', 'account', 'token'])
     expect(schema.safeParse({ ok: true, data: { ...data, [field]: 'secret' } }).success).toBe(
       false,
     );

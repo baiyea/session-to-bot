@@ -1,9 +1,20 @@
 import { expect, it, vi } from 'vitest';
 import { channels } from './index.js';
+import { weixin } from './weixin/index.js';
 import { qrAuth } from './qr.js';
 import { z } from 'zod';
 vi.mock('./feishu/sdk.js', () => {
   throw Error('eager sdk');
+});
+it('exposes application IDs and web authorization only for supporting channels', () => {
+  const registry = channels();
+  const appKey = 'cli_0123456789abcdef';
+  const robot = { credentials: { appKey, appSecret: 'private' } };
+  expect(registry.get('dingtalk')!.publicAppId!(robot)).toBe(appKey);
+  expect(registry.get('feishu')!.publicAppId!(robot)).toBe(appKey);
+  expect(registry.get('feishu')!.description.webAuth).toBe(true);
+  expect(weixin().publicAppId).toBeUndefined();
+  expect(weixin().description.webAuth).toBeUndefined();
 });
 it('registers manually and rejects duplicates without loading SDK', async () => {
   const fake = {

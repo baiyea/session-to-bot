@@ -31,9 +31,15 @@ SessionToBot 使用企业应用机器人。Node.js 通过钉钉 Stream 接收文
 
 验证 bridge.test.ts 的在途换绑、重复并发和部分提交。入站历史异常不阻断转发，重启不恢复任务。
 
-管理页按公开字段或扫码步骤接入，保存成功后独立绑定。通过 scripts/verification/desktop.py 的模拟渠道验证绑定冲突和解绑后的历史查询。
+正式管理页按 `setup: manual` 只提供手动接入。机器人响应的 `appId` 来自渠道公开的 App Key，不返回 App Secret、令牌或账户摘要。`channel.robot.validate` 使用与保存相同的字段校验和身份检查，成功只返回空值，不保存或启动连接。保存仍需核验，写入时再次检查账户唯一性。同一应用更名后仍返回 `duplicate`，更新时必须使用原账户。
+
+管理页「更多操作 → 机器人历史」按机器人读取跨绑定记录。创建成功后若绑定失败，只刷新并重试绑定，避免重复创建。
+
+从机器人列表创建只保存。从会话创建后另行绑定，`expectedCwd` 携带确认时的目录，目录变化或会话变为忙碌、不可用时拒绝新绑定。管理页预览和只读对话按 `robotId` 和 `bindingId` 在分页前过滤。解绑或重新绑定保留 JSONL，未指定绑定的查询仍返回该机器人全部历史。使用 `src/core/backend/ipc/control.test.ts`、`bind.test.ts`、`storage/messages.test.ts` 与 `scripts/verification/desktop.py` 的模拟渠道验证。
 
 断线重连后增加连接代次，阻止旧调用使用新连接提交。见[首版离线验收](../../../docs/verification/stb-first.md)。
+
+桌面设计预览另用 `python3 docs/design/prototype/verify.py` 检查模拟二维码过期、网页授权、凭据重测、绑定冲突及解绑确认。另检查不同高度下的左右扫码布局、手动接入测试后的焦点、重复应用提示始终可见及更改应用标识后重测。预览只操作内存示例，未调用真实渠道。正式管理页的独立保存和绑定步骤仍按上文验证。
 
 ## 客户端整包更新
 
