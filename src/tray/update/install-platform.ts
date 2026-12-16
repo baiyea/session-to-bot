@@ -282,19 +282,23 @@ export async function detectInstallation(): Promise<Installation | undefined> {
 export async function restrictDirectory(path: NativePath) {
   checkPrivate(path);
   if (!windows) return;
+  // Windows PowerShell can inherit an incompatible Security module from pwsh.
+  // Use the framework ACL APIs without depending on module autoloading.
   await powershell(
     `
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
-    $acl = Get-Acl -LiteralPath $env:STB_PRIVATE
+    $acl = [IO.Directory]::GetAccessControl($env:STB_PRIVATE)
     $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier])
     if ($owner.Value -ne $sid.Value -and $owner.Value -ne 'S-1-5-32-544') {
       throw '更新目录不属于当前用户'
     }
     if ($owner.Value -ne $sid.Value) { $acl.SetOwner($sid) }
     $acl.SetAccessRuleProtection($true, $false)
-    foreach ($entry in @($acl.Access)) { $acl.RemoveAccessRuleSpecific($entry) }
+    foreach ($entry in $acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier])) {
+      $acl.RemoveAccessRuleSpecific($entry)
+    }
     $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
-    Set-Acl -LiteralPath $env:STB_PRIVATE -AclObject $acl
+    [IO.Directory]::SetAccessControl($env:STB_PRIVATE, $acl)
   `,
     { STB_PRIVATE: path },
   );

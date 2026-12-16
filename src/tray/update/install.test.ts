@@ -23,6 +23,7 @@ import {
   waitForProcessExit,
   restoreProgram,
   restoreProgramTree,
+  restrictDirectory,
   retainPortable,
   switchProgram,
 } from './install-platform.js';
@@ -64,19 +65,48 @@ it.each([
   'after moving new',
   'after quarantining new',
   'after restoring old',
-])('restores the old portable installation twice after interruption %s', async position => {
-  const program = fixture();
-  if (position === 'after moving old') renameSync(program.root, program.old);
-  if (['after moving new', 'after quarantining new', 'after restoring old'].includes(position)) {
-    await switchProgram(program);
-    if (position !== 'after moving new') renameSync(program.root, program.failed);
-    if (position === 'after restoring old') renameSync(program.old, program.root);
-  }
-  await restoreProgram(program);
-  await restoreProgram(program);
-  expect(readFileSync(join(program.root, 'version'), 'utf8')).toBe('0.1.3');
-  expect(readFileSync(join(program.root, 'user notes'), 'utf8')).toBe('portable data');
-});
+])(
+  'restores the old portable installation twice after interruption %s',
+  async position => {
+    const program = fixture();
+    if (position === 'after moving old') renameSync(program.root, program.old);
+    if (['after moving new', 'after quarantining new', 'after restoring old'].includes(position)) {
+      await switchProgram(program);
+      if (position !== 'after moving new') renameSync(program.root, program.failed);
+      if (position === 'after restoring old') renameSync(program.old, program.root);
+    }
+    await restoreProgram(program);
+    await restoreProgram(program);
+    expect(readFileSync(join(program.root, 'version'), 'utf8')).toBe('0.1.3');
+    expect(readFileSync(join(program.root, 'user notes'), 'utf8')).toBe('portable data');
+  },
+  process.platform === 'win32' ? 30_000 : undefined,
+);
+
+it.skipIf(process.platform !== 'win32')(
+  'restricts the Windows update directory and its children to the current user on retry',
+  async () => {
+    const { workspace } = fixture();
+    await restrictDirectory(workspace);
+    await restrictDirectory(workspace);
+    const permissions = await installerWindows.powershell(
+      `
+      $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+      $acl = [IO.Directory]::GetAccessControl($env:STB_PRIVATE)
+      $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+      [Console]::WriteLine($acl.AreAccessRulesProtected -and
+        $acl.GetOwner([Security.Principal.SecurityIdentifier]).Equals($sid) -and
+        $rules.Count -eq 1 -and $rules[0].IdentityReference.Equals($sid) -and
+        $rules[0].AccessControlType -eq 'Allow' -and $rules[0].FileSystemRights -eq 'FullControl' -and
+        $rules[0].InheritanceFlags -eq [Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit' -and
+        $rules[0].PropagationFlags -eq 'None')
+      `,
+      { STB_PRIVATE: workspace },
+    );
+    expect(permissions).toBe('True');
+  },
+  30_000,
+);
 
 it('keeps the complete old portable directory after commit and repeated cleanup', async () => {
   const program = fixture();

@@ -385,6 +385,9 @@ async function test(kind, from) {
     }
     throw Error('Timed out waiting for application replacement');
   }
+  const collision = join(payload, stageCollision);
+  const marker = 'User-owned collision';
+  let collisionCreated = false;
   let originalKeys;
   try {
     installSource(kind, join(sourceRelease, releaseAssetName(from, kind)), app, work);
@@ -393,11 +396,13 @@ async function test(kind, from) {
     await bridge(from, true);
     originalKeys = keys();
     const userNote = join(app, 'user-note.txt');
-    const collision = join(payload, stageCollision);
     const provokesRollback = kind !== 'zip' && from === previous[0];
     if (kind === 'zip')
       writeFileSync(userNote, 'Keep this outside the replacement', { flag: 'wx' });
-    if (provokesRollback && win) writeFileSync(collision, 'User-owned collision', { flag: 'wx' });
+    if (provokesRollback && win) {
+      writeFileSync(collision, marker, { flag: 'wx' });
+      collisionCreated = true;
+    }
     const before = handoff();
     assert.match(before, /Installation handed off/);
     if (provokesRollback && !win) await interruptAfterSwitch();
@@ -407,7 +412,7 @@ async function test(kind, from) {
       if (win) {
         assert.match(result.message, /Windows 安装器退出/);
         assert(result.backupPath, 'The failed installed tree should be quarantined');
-        assert.equal(readFileSync(collision, 'utf8'), 'User-owned collision');
+        assert.equal(readFileSync(collision, 'utf8'), marker);
       } else {
         assert.match(result.message, /更新中断/);
         command('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
@@ -415,7 +420,10 @@ async function test(kind, from) {
       assert(existsSync(cache), 'Rollback must preserve the verified cache for retry');
       assert.deepEqual(keys(), originalKeys);
       stopTray(app, await bridge(from));
-      if (win) rmSync(collision);
+      if (win) {
+        rmSync(collision);
+        collisionCreated = false;
+      }
       assert.match(handoff('cached-package'), /Installation handed off/);
       ({ result } = await observe(recorded));
       console.log(`${kind} ${from}: rollback and verified package reuse`);
@@ -451,7 +459,12 @@ async function test(kind, from) {
       await until(async () => !(await status()).ok, 'Fixture bridge did not shut down', 15_000);
     }
     stopTray(app);
-    if (kind === 'setup') uninstall(app);
+    if (kind === 'setup') {
+      // A failed handoff can leave our marker behind and trigger NSIS user-file retention.
+      if (collisionCreated && existsSync(collision) && readFileSync(collision, 'utf8') === marker)
+        rmSync(collision);
+      uninstall(app);
+    }
   }
   if (kind === 'setup') {
     assert(!existsSync(app), 'Clean uninstall left installation files');
