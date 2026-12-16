@@ -147,12 +147,11 @@ it.skipIf(process.platform !== 'win32').each(['complete', 'interrupted', 'stale 
   'discards untouched Windows Setup handoffs after installer contention (%s)',
   async scenario => {
     const program = fixture();
-    const profile = nativePath(join(realpathSync(temporary!), 'profile'));
+    // Match the installer's native paths even when Windows TEMP uses an 8.3 alias.
+    const directory = realpathSync.native(temporary!);
+    const profile = nativePath(join(directory, 'profile'));
     const cache = join(profile, 'updates', 'packages', 'session-to-bot-0.1.4-win32-x64-Setup.exe');
-    const state = join(
-      realpathSync(temporary!),
-      '.session-to-bot-update-' + updateLocationKey(profile),
-    );
+    const state = join(directory, '.session-to-bot-update-' + updateLocationKey(profile));
     const active = join(state, 'active');
     const journal = join(active, 'transaction.json');
     const token = 'a'.repeat(64);
@@ -173,7 +172,7 @@ it.skipIf(process.platform !== 'win32').each(['complete', 'interrupted', 'stale 
         schema: 1,
         token,
         kind: 'setup',
-        root: realpathSync(program.root),
+        root: realpathSync.native(program.root),
         data: profile,
         currentVersion: '0.1.3',
         targetVersion: '0.1.4',
