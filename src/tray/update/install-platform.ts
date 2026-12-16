@@ -653,8 +653,9 @@ export async function registerLogin(label: string, args: string[], remove = fals
       `
       $key = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
       if (-not (Test-Path -LiteralPath $key)) { [void](New-Item -Path $key -Force) }
-      $previous = Get-ItemPropertyValue -LiteralPath $key -Name $env:STB_LABEL -ErrorAction SilentlyContinue
-      if ($previous -and $previous -cne $env:STB_RUN) {
+      # A missing value is normal on first install and repeated cleanup.
+      $previous = (Get-Item -LiteralPath $key).GetValue($env:STB_LABEL, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+      if ($null -ne $previous -and ($previous -isnot [string] -or $previous -cne $env:STB_RUN)) {
         if ($env:STB_REMOVE -eq 'yes') { return }
         throw '恢复入口已被其他进程占用'
       }

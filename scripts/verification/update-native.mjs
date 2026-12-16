@@ -313,7 +313,8 @@ async function test(kind, from) {
         () =>
           win
             ? powershell(
-                `if (Get-ItemPropertyValue -LiteralPath 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name $env:STB_LABEL -ErrorAction SilentlyContinue) { 'active' }`,
+                `$run = 'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+                 if ($null -ne [Microsoft.Win32.Registry]::GetValue($run, $env:STB_LABEL, $null)) { 'active' }`,
                 { STB_LABEL: label },
               ) === ''
             : !existsSync(join(homedir(), 'Library', 'LaunchAgents', label + '.plist')),
