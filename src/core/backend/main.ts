@@ -8,18 +8,38 @@ import { robots } from './robots.js';
 import { bindings } from './bind.js';
 import { bridge } from './bridge.js';
 import { controlPaths } from './ipc/client.js';
-import { dispatcher, startControlServer } from './ipc/server.js';
+import { dispatcher, startControlServer, maintenanceGuard } from './ipc/server.js';
 export async function startDaemon(
   paths = controlPaths(),
   channels = registeredChannels(),
   agents = registeredAgents(),
   web = createAdminWeb(),
 ) {
-  const store = await openConfig(paths.directory);
+  const candidate = process.env.SESSION_TO_BOT_UPGRADE_TOKEN;
+  delete process.env.SESSION_TO_BOT_UPGRADE_TOKEN;
+  const { standby, ownsLock, checkStartup } = maintenanceGuard(paths, candidate);
+  checkStartup();
+  const store = await openConfig(paths.directory, undefined, standby);
+  // The helper can acquire the maintenance lock while the data writer is opening.
+  try {
+    checkStartup();
+  } catch (error) {
+    await store.close();
+    throw error;
+  }
   const history = messages(store.root);
-  const receive = bridge(agents, history.appendMessage);
+  let active = 0;
+  async function track<T>(operation: () => Promise<T>) {
+    active++;
+    try {
+      return await operation();
+    } finally {
+      active--;
+    }
+  }
+  const receive = bridge(agents, row => track(() => history.appendMessage(row)));
   const registry = robots(store, channels, (s, e) => {
-    void receive(s, e).catch(() => console.error('bridge_failed'));
+    void track(() => receive(s, e)).catch(() => console.error('bridge_failed'));
   });
   const links = bindings(store, channels, agents, registry.sync);
   let closing: Promise<void> | undefined;
@@ -43,6 +63,9 @@ export async function startDaemon(
     web,
     shutdown,
     version,
+    standby,
+    ownsLock,
+    busy: () => active > 0,
   });
   const server = await startControlServer(handle, paths).catch(async e => {
     await store.close();

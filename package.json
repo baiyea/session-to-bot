@@ -1,6 +1,6 @@
 {
   "name": "session-to-bot",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -24,7 +24,7 @@
     "format": "prettier --write",
     "format:check": "prettier --check",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.paths.json && tsc -p src/web",
-    "build:node": "node --input-type=module -e \"import {rmSync} from 'node:fs'; rmSync('dist',{recursive:true,force:true})\" && tsc && node scripts/bundle-feishu.ts && node scripts/bundle-weixin.ts && node --input-type=module -e \"import { cpSync } from 'node:fs'; cpSync('src/tray/assets', 'dist/tray/assets', { recursive: true })\"",
+    "build:node": "node --input-type=module -e \"import {rmSync} from 'node:fs'; rmSync('dist',{recursive:true,force:true})\" && tsc && esbuild src/tray/update/helper.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/tray/update/helper-bundle.js && node scripts/bundle-feishu.ts && node scripts/bundle-weixin.ts && node --input-type=module -e \"import { cpSync } from 'node:fs'; cpSync('src/tray/assets', 'dist/tray/assets', { recursive: true })\"",
     "build:web": "vite build --config scripts/vite.config.ts && tsc -p tsconfig.web-server.json",
     "dev:web": "pnpm run build:node && pnpm run build:web && node dist/cli/main.js web open",
     "tray": "node dist/tray/main.js",

@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
+  existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   unlinkSync,
   writeFileSync,
@@ -13,6 +15,7 @@ import { controlRequest, responses, type Request, type Response } from '../../co
 import { createConnection, createServer, type Server } from 'node:net';
 import {
   controlPaths,
+  executableGuard,
   errorResponse,
   frames,
   noncePattern,
@@ -22,6 +25,30 @@ import {
 } from './client.js';
 
 export { controlPaths };
+
+export function maintenanceGuard(paths: ControlPaths, candidate?: string) {
+  const executable = realpathSync.native(process.execPath);
+  function ownsLock(token: string) {
+    if (!noncePattern.test(token)) return false;
+    try {
+      const guard = JSON.parse(readFileSync(paths.updateGuard, 'utf8'));
+      return guard.token === token && guard.executable === executable;
+    } catch {
+      return false;
+    }
+  }
+  const standby = candidate !== undefined;
+  const programGuard = executableGuard(executable);
+  const checkStartup = () => {
+    if (
+      standby
+        ? !ownsLock(candidate)
+        : existsSync(paths.updateGuard) || (programGuard && existsSync(programGuard))
+    )
+      throw Error('正在安装更新');
+  };
+  return { standby, ownsLock, checkStartup };
+}
 const errno = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
 function privateDirectory(directory: string) {
@@ -160,7 +187,13 @@ export function dispatcher({
   channels,
   shutdown,
   version,
+  ownsLock,
+  standby = false,
+  busy,
 }: {
+  ownsLock?: (token: string) => boolean;
+  standby?: boolean;
+  busy?: () => boolean;
   registry: ReturnType<typeof robots>;
   links: ReturnType<typeof bindings>;
   store: Store;
@@ -177,8 +210,27 @@ export function dispatcher({
     return port;
   }
   const status = () => ({ pid: process.pid, running: registry.running(), version });
+  let operations = 0;
+  let exiting = false;
   async function dispatch(r: Request) {
     switch (r.command) {
+      case 'update.health':
+      case 'update.shutdown':
+        if (!ownsLock?.(r.data.token)) throw new ManagementError('unauthorized', '更新事务不匹配');
+        if (r.command === 'update.health')
+          return {
+            pid: process.pid,
+            executable: realpathSync.native(process.execPath),
+            version,
+            standby,
+          };
+        if (operations || busy?.() || store.writing() || registry.authorizing())
+          throw new ManagementError('busy', '仍有消息或管理操作正在处理，请稍后安装');
+        // Both the idle check and connection invalidation run before the first await.
+        exiting = true;
+        await registry.setRunning(false);
+        setImmediate(shutdown);
+        return null;
       case 'status':
         return status();
       case 'start':
@@ -231,6 +283,9 @@ export function dispatcher({
     }
   }
   return async (request: Request): Promise<Response> => {
+    const ordinary = request.command !== 'update.health' && request.command !== 'update.shutdown';
+    if (exiting || (standby && ordinary)) return errorResponse('maintenance', '正在安装更新');
+    if (ordinary) operations++;
     try {
       return responses[request.command].parse({ ok: true, data: await dispatch(request) });
     } catch (e) {
@@ -240,6 +295,8 @@ export function dispatcher({
       if ((e as { code?: string })?.code === 'session_missing')
         return errorResponse('session_missing', '原会话不存在');
       return errorResponse('control_failed', '操作失败，请检查配置、授权和网络');
+    } finally {
+      if (ordinary) operations--;
     }
   };
 }

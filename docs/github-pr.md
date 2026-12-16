@@ -114,7 +114,7 @@ gh pr merge <PR编号> --repo baiyea/session-to-bot --squash --match-head-commit
 
 ### 合并后复验
 
-Squash 会生成新的 SHA。进入 **Actions → Check desktop platforms**，确认 `main` 的 `push` 运行 SHA 等于合并后的 SHA，等待 Windows 和 macOS 均通过。`Package desktop apps` 不监听 `push`。需要复验合并后的安装包时，在 `main` 手动触发，核对同一 SHA 并等待 `Package verification` 通过。若 `main` 已前移，不把其他提交的检查计入本次验收。
+Squash 会生成新的 SHA。进入 **Actions → Check desktop platforms**，确认 `main` 的 `push` 运行 SHA 等于合并后的 SHA，等待 Windows 和 macOS 均通过。`Package desktop apps` 的推送触发范围是稳定版本标签。需要复验合并后的安装包时，在 `main` 手动触发，核对同一 SHA 并等待 `Package verification` 通过。若 `main` 已前移，不把其他提交的检查计入本次验收。
 
 把合并 SHA、运行链接、触发方式和未测项补回关联 Issue，即使它已自动关闭。没有 Issue 时写在 PR 中。
 
@@ -175,6 +175,8 @@ git merge --ff-only --no-overwrite-ignore origin/main
 
 [Package desktop apps](../.github/workflows/dist.yml) 只在推送新的稳定版本标签时自动生成 **Release 草稿**。PR 按范围验证，手动运行始终打包，两者都只保留 Actions 产物。合并到 `main` 不发版。公开发布始终由维护者确认。
 
+在 GitHub Actions 仓库变量 `STB_RELEASE_PUBLIC_KEYS` 中配置 JSON 对象。键为发布密钥 ID，值为 Ed25519 SPKI 公钥 PEM 字符串，换行写成 JSON 的 `\n`。两个平台把这组公钥嵌入启动器，并读取实包中的公钥复核。将活跃密钥 ID 配置为 `STB_RELEASE_KEY_ID` 仓库变量，把对应 Ed25519 PKCS#8 私钥 PEM 保存到 `release` 环境的 `STB_RELEASE_PRIVATE_KEY` 秘密。提前创建该环境并将部署标签限制为 `v*`，把环境管理权限交给发布负责人。轮换时先用旧密钥签发包含新公钥的版本。仍支持只内置旧公钥的版本直接升级期间，继续用旧密钥签名。Windows 基线验收也需要上一公开版本的公钥。
+
 1. **选定提交。** 建议单开一个发版 PR，同时更新 `package.json` 和 `docs/releases/vX.Y.Z.md`。根据上次发版以来的 PR 和关键改动写明用户可见变化、升级步骤和已知限制。合并后确认版本号与计划使用的标签一致，记录已通过主分支检查的完整 SHA。
 2. **推送标签。** 从下方命令读取选定提交的版本，不依赖当前工作区。确认该版本尚未使用。只推送一个新标签，不推送所有标签。仓库的 [Protect version tags](https://github.com/baiyea/session-to-bot/settings/rules/28867006) 允许有写权限的人创建 `v*`，禁止更新和删除，未配置绕过者。请只把写权限授予可信维护者，标签触发的工作流取自标签所指提交。
 
@@ -192,26 +194,26 @@ git merge --ff-only --no-overwrite-ignore origin/main
    git push origin "refs/tags/$tag"
    ```
 
-3. **等待草稿校验完成。** [发布脚本](../scripts/verification/release.mjs) 在打包前和写入前核对标签保护、版本、标签所指提交、`main` 历史及该 SHA 最近一次 `check.yml` 主分支推送的两个平台结果。只有本次完整的 `Package verification` 成功，`draft` 任务才用内置令牌的 `contents: write` 权限创建草稿。它只取本次的 `session-to-bot`，附上 macOS arm64 DMG、Windows x64 ZIP 和 Setup.exe 及各自的 SHA-256，逐项复核远端大小与摘要。运行摘要提供草稿链接，草稿含提交 SHA、两次运行链接和 GitHub 自动生成的变更记录。请补充发版 PR 中的升级步骤和已知限制。
+3. **等待草稿校验完成。** [发布脚本](../scripts/verification/release.mjs) 在打包前和写入前核对标签保护、版本、标签所指提交、`main` 历史及该 SHA 最近一次 `check.yml` 主分支推送的两个平台结果。只有本次完整的 `Package verification` 成功，`draft` 任务才用内置令牌的 `contents: write` 权限创建草稿。它只取当前运行的两份原生构建，核对平台、标签、提交、运行编号和已验收包的摘要。草稿包含 macOS arm64 DMG、Windows x64 ZIP 和 Setup.exe 以及 Ed25519 签名的 `update-v1.json`，逐项复核四个远端附件的大小与摘要。运行摘要提供草稿链接，草稿含提交 SHA、两次运行链接和 GitHub 自动生成的变更记录。请补充发版 PR 中的升级步骤和已知限制。
 4. **验收候选包。** 核对文件哈希、目标架构及签名状态。在对应系统验证安装、启动、托盘和管理页。升级要验证绑定和历史数据保留。把平台、SHA、Actions 运行链接、实测结果和未测项记入[验收记录](verification/)。
 5. **确认发布。** 维护者确认标签、安装包和验收记录一致后发布草稿。验收后不重新打包。若文件有变，重新校验并验收。发布后发现严重问题，标明受影响版本，修复后发新版本，不覆盖旧标签或安装包。
 
-**失败恢复。** 主分支检查未完成时，等同 SHA 检查成功再重跑失败任务。附件过期则重跑整个标签工作流，重新验收。已有同标签草稿或正式版时脚本停止，不覆盖附件。上传中断或远端校验失败时不要发布，先检查草稿和运行日志。确认是本次的不完整草稿后，仅删除草稿，保留标签，再重跑。若标签、版本或代码有误，通过新 PR 修正并使用新版本号。手动 Run workflow 不能补发草稿。
+**失败恢复。** 主分支检查未完成时，等同 SHA 检查成功再重跑失败任务。某个平台失败时可重跑失败任务，同一运行里已经验收的另一端产物可复用。附件过期时重跑整个标签工作流。已有同标签草稿或正式版时脚本停止，不覆盖附件。上传中断或远端校验失败时不要发布，先检查草稿和运行日志。确认是本次的不完整草稿后，仅删除草稿，保留标签，再重跑。若标签、版本或代码有误，通过新 PR 修正并使用新版本号。手动 Run workflow 不能补发草稿。
 
 ### Windows 覆盖升级
 
 候选安装版还须通过[管理页连接测试](../scripts/verification/windows-web.mjs)。用安装目录中的启动器和独立数据目录登录管理页，携带 Cookie 和 CSRF 查询状态，确认 PID、版本与 CLI 一致。只检查页面能打开或 HTTP 返回 200，无法发现后台连接失败。
 
-Actions 为 [Windows 安装验证脚本](../scripts/verification/windows-setup.ps1) 传入 `-PreviousSetup`。基准来自本仓库最新稳定 Release 的 `vX.Y.Z` 标签和配套 Setup.exe、`.sha256`。没有稳定 Release 时，从已验证的 [主分支提交 `37dca31`](https://github.com/baiyea/session-to-bot/actions/runs/47615592568) 在独立运行器构建基准包，只报告“两构建升级”。若正式版已发布但附件缺失或校验失败，停止验收。
+Actions 为 [Windows 安装验证脚本](../scripts/verification/windows-setup.ps1) 传入 `-PreviousSetup`。基准来自本仓库最新稳定 Release 的 `vX.Y.Z` 标签和配套 Setup.exe。v0.2.0 以前校验同名 `.sha256`，v0.2.0 起依据 `update-v1.json` 的签名、版本、文件大小与 SHA-256 校验。没有稳定 Release 时，从已验证的 [主分支提交 `37dca31`](https://github.com/baiyea/session-to-bot/actions/runs/47615592568) 在独立运行器构建基准包，只报告“两构建升级”。若正式版已发布但附件缺失或校验失败，停止验收。
 
-本机复验时，在干净的 Windows 测试账号或虚拟机中检出候选提交，把候选 Setup.exe、ZIP 和两份校验文件放入仓库根目录的 `release/`。旧版 Setup.exe 和同名 `.sha256` 放在另一目录。
+本机复验时，在干净的 Windows 测试账号或虚拟机中检出候选提交，把候选 Setup.exe、ZIP 和两份校验文件放入仓库根目录的 `release/`。把旧版 Setup.exe 和对应格式的校验文件放在另一目录。若旧版使用签名索引，设置 `STB_RELEASE_PUBLIC_KEYS` 为包含该版本签名公钥的 JSON 对象。
 
 ```powershell
 $previousSetup = Read-Host '上一正式版 Setup.exe 的完整路径'
 pwsh -NoProfile -File ./scripts/verification/windows-setup.ps1 -PreviousSetup $previousSetup
 ```
 
-脚本要求两个不同的 Web 构建。先用旧包初始化隔离数据库，升级后启动新版后台前核对数据库哈希，再检查旧资源清理、用户文件保留、卸载和原目录重装。发现已有安装登记或快捷方式时会拒绝覆盖。真实绑定和历史数据保留需单独验证。
+脚本要求两个不同的应用构建。安装旧包后在隔离目录预置 stb 配置，升级后启动新版后台前核对配置哈希，再检查旧资源清理、用户文件保留、卸载和原目录重装。发现已有安装登记或快捷方式时会拒绝覆盖。真实绑定和历史数据保留需单独验证。
 
 ## 6. 分两个 PR 完善 GitHub Actions
 
@@ -226,7 +228,7 @@ pwsh -NoProfile -File ./scripts/verification/windows-setup.ps1 -PreviousSetup $p
 | macOS 安装包   | [package.py](../scripts/verification/package.py) 验证候选 DMG 内应用的签名完整性、托盘、CLI、后台和管理页     | Apple 公证和真实桌面共享另验                       |
 | Windows 安装包 | [dist.yml](../.github/workflows/dist.yml) 验证 ZIP 和从可信旧包覆盖升级                                       | 使用生产数据的迁移与恢复另验                       |
 | 安装包汇总     | `Package verification` 报告全量验证或纯文档跳过                                                               | 调整范围规则后复验跳过与失败场景                   |
-| 版本发布 | 受保护的稳定版本标签触发双平台打包、验收和 Release 草稿 | 首次标签运行需核实草稿与六个附件，实机验收后人工公开 |
+| 版本发布 | 受保护的稳定版本标签触发双平台打包、验收和 Release 草稿 | 首次标签运行需核实草稿与四个附件，实机验收后人工公开 |
 
 2026-12-06 核对的 `main` 规则要求通过 PR 合并，必需审批数为 0。三项必需检查 `check (windows-latest)`、`check (macos-15)` 和 `Package verification` 均限定来源为 GitHub Actions。规则对管理员生效，禁止强推和删除，未强制 PR 分支与最新 `main` 同步。单平台失败及恢复结果见[验证 PR #3](https://github.com/baiyea/session-to-bot/pull/3)。调整矩阵或任务名称时，同步更新仓库中的必需检查。
 
@@ -291,7 +293,7 @@ PR #8 已合入，仓库已将 `Package verification` 设为必需。以后调�
 
 - [ ] 纯文档 PR 报告无需打包，常规检查照常运行。修改安装器、运行时依赖或打包脚本的 PR 自动跑两个平台。手动触发始终跑全量。
 - [ ] macOS 从候选 DMG 验证签名完整性、CLI 版本、托盘启动与退出、后台状态和管理页。日志能确认启动的是包内程序。签名完整性检查不代表通过 Apple 公证。
-- [ ] Windows 日志列出两个不同的 Web `BUILD_ID` 和清理的旧资源数量。覆盖升级、卸载及原目录重装通过，测试数据库与用户文件保留。用基准构建测试时，将结论标为“两构建升级”，不声称已验证上一正式版。
+- [ ] Windows 日志列出两个不同的应用构建标识 和清理的旧资源数量。覆盖升级、卸载及原目录重装通过，测试配置与用户文件保留。用基准构建测试时，将结论标为“两构建升级”，不声称已验证上一正式版。
 - [ ] 汇总任务设为必需后，在独立测试 PR 的 Windows 任务中，下载后临时改错候选 Setup.exe 的校验和。确认安装前即报错，汇总检查失败，无绕过权限的账号无法合并。移除测试改动后检查通过，关闭测试 PR。
 - [ ] 附运行链接、候选提交 SHA、安装包哈希和脱敏日志。若包含飞书 SDK，附离线加载结果。真实绑定、原会话回复和历史保留仍按第 2、5 节单独验收。
 

@@ -1,6 +1,13 @@
 import parser from '@typescript-eslint/parser';
 
 const boundary = [
+  'src/tray/update/fs.ts',
+  'src/tray/update/guard.ts',
+  'src/tray/update/helper.ts',
+  'src/tray/update/menu.ts',
+  'src/tray/update/install.ts',
+  'src/tray/update/install-platform.ts',
+  'src/tray/update/install-windows.ts',
   'src/web/server/launcher.ts',
   'src/channels/dingtalk/name.ts',
   'src/channels/dingtalk/auth.ts',
@@ -10,6 +17,7 @@ const boundary = [
   'src/agents/codex/desktop-readiness.ts',
 ];
 const storage = [
+  'src/tray/update/fs.ts',
   'src/agents/claude/agent.ts',
   'src/channels/dingtalk/name.ts',
   'src/cli/channel/robot/index.ts',
@@ -21,6 +29,8 @@ const storage = [
 ];
 const pathAdapters = [
   ...storage,
+  'src/tray/update/path-rules.ts',
+  'src/tray/update/path.ts',
   'src/agents/codex/path.ts',
   'src/agents/claude/path.ts',
   'src/channels/dingtalk/path.ts',
@@ -46,6 +56,7 @@ const pathBoundary = {
       if (
         /(^|\/)path-rules(\.[jt]s)?$/.test(source) &&
         !inFiles([
+          'src/tray/update/path.ts',
           'src/agents/codex/path.ts',
           'src/agents/claude/path.ts',
           'src/channels/dingtalk/path.ts',
@@ -72,6 +83,7 @@ const pathBoundary = {
     function checkAssertion(node) {
       if (
         !inFiles([
+          'src/tray/update/path.ts',
           'src/agents/codex/path.ts',
           'src/agents/claude/path.ts',
           'src/channels/dingtalk/path.ts',

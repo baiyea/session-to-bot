@@ -18,9 +18,7 @@ export function accepted(needs) {
   const build = needs.scope?.outputs?.build;
   if (needs.scope?.result !== 'success' || !['true', 'false'].includes(build)) return false;
   const expected = build === 'true' ? 'success' : 'skipped';
-  return ['dist', 'baseline', 'verify-mac', 'verify-installer'].every(
-    key => needs[key]?.result === expected,
-  );
+  return ['dist-mac', 'baseline', 'dist-win'].every(key => needs[key]?.result === expected);
 }
 
 if (fileURLToPath(import.meta.url) === process.argv[1]) {

@@ -183,6 +183,7 @@ export function robots(
     remove,
     sync,
     setRunning,
+    authorizing: () => Array.from(pending.values()).some(p => p.expires > Date.now()),
     running: () => running,
     list: () => store.readConfig().robots.map(r => show(r.id)),
     test: async (id: string) => {

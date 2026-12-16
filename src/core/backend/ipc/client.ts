@@ -1,17 +1,29 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import { createInterface } from 'node:readline';
 import type { Socket } from 'node:net';
 import { controlRequest, responses, type Request, type Response } from '../../commands.js';
-import { version } from '../../../version.js';
+
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 const hostPlatform = process.platform;
+export function installationGuard(root: string) {
+  const location = process.platform === 'win32' ? root.toLowerCase() : root;
+  const hash = createHash('sha256').update(location).digest('hex').slice(0, 20);
+  return join(dirname(root), '.session-to-bot-update-lock-' + hash);
+}
+export function executableGuard(executable: string) {
+  if (!/^SessionToBot(?:\.exe)?$/i.test(basename(executable))) return;
+  const root =
+    process.platform === 'darwin' ? dirname(dirname(dirname(executable))) : dirname(executable);
+  return installationGuard(root);
+}
+
 export function controlPaths(
   directory = process.env.SESSION_TO_BOT_HOME || join(homedir(), '.session-to-bot'),
 ) {
@@ -36,6 +48,7 @@ export function controlPaths(
     socket: address,
     socketDirectory: dirname(address),
     keyFile: join(home, 'control.key'),
+    updateGuard: join(home, 'upgrade.lock'),
   };
 }
 
@@ -157,8 +170,11 @@ export async function requestControl(
   if (!parsed.success) return errorResponse('invalid_request', '管理命令无效');
   const result = await exchange(parsed.data, paths);
   if (result !== absent) return result;
-  if (['stop', 'status', 'daemon.shutdown'].includes(request.command))
+  if (request.command.startsWith('update.')) return absent;
+  if (['stop', 'status', 'daemon.shutdown'].includes(request.command)) {
+    const { version } = await import('../../../version.js');
     return { ok: true, data: { running: false, pid: null, version } };
+  }
   try {
     const pending =
       launches.get(paths.socket) ?? start(paths).finally(() => launches.delete(paths.socket));

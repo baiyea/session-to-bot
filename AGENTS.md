@@ -17,6 +17,8 @@ SessionToBot 在本机将钉钉、飞书和可选的微信机器人接入 Codex 
 flowchart TD
   CLI[stb 终端] --> IPC[requestControl]
   Tray[原生托盘] --> IPC
+  Tray --> Update[整包更新助手]
+  Update -->|检查后台和空闲退出| IPC
   Browser[React 管理页] -->|同源 POST| Web[Hono 会话与 CSRF]
   Web --> IPC
   IPC -->|本机双向鉴权| Server[IPC 校验与直接分发]
@@ -39,6 +41,8 @@ flowchart TD
   Channel -->|独立确认或推进游标| Platform[来源平台]
   Channel --> Bridge[bridge 捕获绑定与连接代次]
   Bridge -.入站.-> History[按聊天追加 JSONL]
+  Bridge -.在途计数.-> Maintenance[安装前检查空闲]
+  History -.追加中.-> Maintenance
   Bridge --> Check{绑定与连接有效}
   Check -->|是| Agent[Agent 执行原会话]
   Agent --> Reply{逐段复核原绑定与连接}
@@ -50,6 +54,10 @@ flowchart TD
 ```
 
 渠道只连接已绑定且桥接开启的机器人。钉钉按单聊用户或原群回复，飞书按原消息回复并保留话题，微信核对本人、回复凭据和时间窗口。更换绑定不取消已交出的 Agent 调用，旧结果不可提交。重复投递独立执行。历史尽力写入，不去重、不恢复、不补发。Codex 在适配器内核对 Desktop 身份、持锁和同轮结果。Claude Code 核验原目录、占用与会话 ID。
+
+## 客户端整包更新
+
+更新器及其平台实现归 `src/tray/update/`。签名索引含 `dataFormat: stb-jsonl-v1`。安装助手在程序目录外运行，用 `requestControl` 提交 `update.health` 和 `update.shutdown`，两者仅供本机维护，要求匹配本次安装锁和可执行文件。后台忙时延期，候选后台只读核对配置，恢复仅切换程序和安装信息。升级后手动启动桥接。发布密钥和验收入口见[发版流程](docs/github-pr.md#5-按版本发布)和 [Mac 隔离升级验收](docs/verification/github-release-update.md)。
 
 ## 开发与验证
 
