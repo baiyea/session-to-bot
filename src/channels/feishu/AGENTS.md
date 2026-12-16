@@ -43,9 +43,15 @@ SDK 和 esbuild 是构建依赖。只在后台首次扫码或建立飞书连接�
 
 验证 bridge.test.ts 的在途换绑、重复并发和部分提交。入站历史异常不阻断转发，重启不恢复任务。
 
-管理页按公开字段或扫码步骤接入，保存成功后独立绑定。通过 scripts/verification/desktop.py 的模拟渠道验证绑定冲突和解绑后的历史查询。
+正式管理页按 `setup: qr` 和 `webAuth: true` 展示二维码与同一受信授权链接，不提供手动输入密钥。`channel.robot.validate` 不为飞书发起扫码。机器人响应的 `appId` 仅取公开 App ID，禁止返回密钥、账户摘要和令牌。扫码成功写入时检查账户唯一性，重复应用返回 `duplicate`，更新时必须使用原账户。
+
+管理页「更多操作 → 机器人历史」按机器人读取跨绑定记录。创建成功后若绑定失败，只刷新并重试绑定，避免重复创建。扫码确认后若明确返回 `config_write_failed`，后台仅在原授权有效期内将回执保存在内存中。点击「重试保存」用原票据调用 `auth.status`，仅重试本机保存，成功、取消或过期即丢弃回执。用 `src/core/backend/robots.test.ts` 验证。
+
+从机器人列表创建只保存。从会话创建后另行绑定，`expectedCwd` 携带确认时的目录，目录变化或会话变为忙碌、不可用时拒绝新绑定。管理页只按 `robotId` 和当前 `bindingId` 读取机器人收发记录，过滤先于分页。解绑和重绑保留 JSONL，原按机器人查询仍可查全部历史。使用 `src/channels/index.test.ts`、`src/core/backend/bind.test.ts`、`storage/messages.test.ts` 和 `scripts/verification/desktop.py` 的模拟渠道验证。
 
 断线重连后增加连接代次，阻止旧调用使用新连接提交。见[首版离线验收](../../../docs/verification/stb-first.md)。
+
+桌面设计预览另用 `python3 docs/design/prototype/verify.py` 检查模拟扫码回执待确认、目录变更、继续授权与选中会话绑定。另检查不同高度下的左右扫码布局、手动接入测试后的焦点、重复应用提示始终可见及更改应用标识后重测。预览只操作内存示例，未调用真实渠道。正式管理页的独立保存和绑定步骤仍按上文验证。
 
 ## 客户端整包更新
 

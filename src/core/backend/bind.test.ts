@@ -34,3 +34,31 @@ it('serializes two-way conflicts and keeps the same binding stable', async () =>
     await store.close();
   }
 });
+it('checks the confirmed directory and availability before creating a binding', async () => {
+  const store = await openConfig(mkdtempSync(join(tmpdir(), 'stb-')));
+  try {
+    await store.updateConfig(c => {
+      c.robots.push({ id: 'r', account: 'a', name: 'r', credentials: {}, channelId: 'fake' });
+    });
+    const session = { id: 's', name: 'session', cwd: '/new', availability: 'busy' };
+    const { bind } = bindings(
+      store,
+      new Map([['fake', {}]]),
+      new Map([['a', { getSession: async () => session }]]),
+      vi.fn(),
+    );
+    const input = { robotId: 'r', agent: 'a', sessionId: 's' };
+    for (const expectedCwd of ['/old', ''])
+      await expect(bind({ ...input, expectedCwd })).rejects.toMatchObject({ code: 'cwd_changed' });
+    const checked = { ...input, expectedCwd: session.cwd };
+    await expect(bind(checked)).rejects.toMatchObject({ code: 'session_unavailable' });
+    expect(store.readConfig().bindings).toEqual([]);
+    session.availability = 'available';
+    const binding = await bind(checked);
+    expect(binding).toEqual({ ...input, id: expect.any(String) });
+    session.availability = 'busy';
+    expect(await bind(checked)).toEqual(binding);
+  } finally {
+    await store.close();
+  }
+});

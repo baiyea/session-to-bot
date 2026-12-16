@@ -35,11 +35,15 @@ it('enforces origin, single use, CSRF, allow list and generation before IPC', as
     { command: 'web.open' },
     { command: 'unknown' },
     { command: 'channel.unbind', data: { robotId: 'r' } },
+    { command: 'channel.robot.validate', data: { platform: 'fake' } },
   ])
     expect((await post('control', r, headers)).ok).toBe(false);
   expect(ipc).not.toHaveBeenCalled();
   expect((await post('control', unbind, headers)).ok).toBe(true);
   expect(ipc).toHaveBeenCalledExactlyOnceWith(unbind);
+  const validate = { command: 'channel.robot.validate', data: { platform: 'fake', input: {} } };
+  expect((await post('control', validate, headers)).ok).toBe(true);
+  expect(ipc).toHaveBeenLastCalledWith(validate);
   expect((await app.request(origin + '/api/ready', { headers: { host } })).ok).toBe(false);
 });
 import { isOwnedAdmin } from './launcher.js';

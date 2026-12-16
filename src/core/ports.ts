@@ -5,6 +5,7 @@ import type { ZodType } from 'zod';
 export type AgentResult =
   { success: true; text: string } | { success: false; code: string; message: string };
 export interface Agent {
+  executionHint?: string;
   id: string;
   name: string;
   listSessions(): Promise<Session[]>;
@@ -30,6 +31,7 @@ export interface ChannelConnection {
 }
 export interface Channel {
   description: Data<'channel.list'>[number];
+  publicAppId?(robot: StoredRobot): string | undefined;
   schema: ZodType;
   auth: ChannelAuth;
   test(robot: StoredRobot): Promise<void>;

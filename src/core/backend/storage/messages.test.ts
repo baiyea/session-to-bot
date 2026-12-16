@@ -30,3 +30,26 @@ it('retains duplicate IDs across chats and binding generations indefinitely', as
   ]);
   await expect(store.appendMessage({ ...row, channelId: '../' })).rejects.toThrow();
 });
+
+it('filters by binding before paging while retaining the full robot history', async () => {
+  const store = messages(mkdtempSync(join(tmpdir(), 'stb-')));
+  const robotId = 'r';
+  for (let time = 1; time <= 12; time++)
+    await store.appendMessage({
+      robotId,
+      channelId: 'fake',
+      chatId: time % 2 ? 'direct' : 'group',
+      type: time % 2 ? 'in' : 'out',
+      bindingId: time % 3 ? 'old' : 'new',
+      time,
+      text: String(time),
+    });
+  const filter = { robotId, bindingId: 'new', limit: 2 };
+  const first = await store.listMessages(filter);
+  expect(first.items.map(r => r.time)).toEqual([12, 9]);
+  const last = await store.listMessages({ ...filter, before: first.nextCursor });
+  expect(last.items.map(r => r.time)).toEqual([6, 3]);
+  expect(last.nextCursor).toBeUndefined();
+  expect((await store.listMessages({ robotId, bindingId: 'missing' })).items).toEqual([]);
+  expect((await store.listMessages({ robotId })).items).toHaveLength(12);
+});

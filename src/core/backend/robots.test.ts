@@ -99,3 +99,36 @@ it('invalidates replies across transport reconnect and retains a saved binding o
     await store.close();
   }
 });
+
+it('retries only the local save after QR confirmation, then consumes the receipt', async () => {
+  let fail = false;
+  const store = await openConfig(mkdtempSync(join(tmpdir(), 'stb-')), () => {
+    if (fail) throw Error('write failed');
+  });
+  const auth = {
+    start: async () => ({
+      state: 'waiting',
+      id: 'ticket',
+      url: 'https://example.invalid',
+      expiresAt: Date.now() + 30000,
+    }),
+    status: vi.fn(async () => ({
+      state: 'success',
+      robot: { name: 'bot', account: 'app', credentials: { secret: 'private' } },
+    })),
+  };
+  const r = robots(store, new Map([['fake', { schema: z.strictObject({}), auth }]]), () => {});
+  try {
+    await r.setup({ platform: 'fake' });
+    fail = true;
+    await expect(r.step('ticket')).rejects.toMatchObject({ code: 'config_write_failed' });
+    expect(r.list()).toEqual([]);
+    fail = false;
+    expect(await r.step('ticket')).toMatchObject({ state: 'success' });
+    expect(auth.status).toHaveBeenCalledOnce();
+    await expect(r.step('ticket')).rejects.toMatchObject({ code: 'expired' });
+    expect(r.list()).toHaveLength(1);
+  } finally {
+    await store.close();
+  }
+});

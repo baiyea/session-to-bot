@@ -8,6 +8,7 @@ export function claude(adapter = createClaudeAgent()): Agent {
       name: s.title || s.sessionId,
       cwd: s.cwd,
       availability: s.availability,
+      source: s.source,
     }));
   }
   async function getSession(id: string) {

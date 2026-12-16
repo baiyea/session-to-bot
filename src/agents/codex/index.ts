@@ -45,7 +45,12 @@ async function discover(root: string) {
         meta.source?.subagent
       )
         continue;
-      sessions.push({ id: meta.id, cwd: meta.cwd, name: names.get(meta.id) || meta.id });
+      sessions.push({
+        id: meta.id,
+        cwd: meta.cwd,
+        name: names.get(meta.id) || meta.id,
+        source: typeof meta.source === 'string' ? meta.source.trim() || undefined : undefined,
+      });
     } finally {
       await handle.close();
     }
@@ -64,6 +69,7 @@ export function codex(
   return {
     id: 'codex',
     name: 'Codex',
+    executionHint: '桌面共享 · 请在官方 Desktop 中保持原会话打开。',
     listSessions: () => discover(root),
     getSession,
     async sendMessage(id, text) {

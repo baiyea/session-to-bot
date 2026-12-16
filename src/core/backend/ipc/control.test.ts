@@ -1,5 +1,6 @@
 import { startDaemon } from '../main.js';
 import { expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { mkdtempSync, existsSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,63 @@ import { createConnection } from 'node:net';
 import { startControlServer } from './server.js';
 import { controlPaths, requestControl, exchange } from './client.js';
 const paths = () => controlPaths(mkdtempSync(join(tmpdir(), 'stb-ipc-')));
+it('validates without saving, enforces account identity and only exposes the public app id', async () => {
+  const p = paths();
+  const start = vi.fn(async ({ key, secret, name }) => {
+    if (secret === 'invalid') throw Error(secret);
+    return { state: 'success', robot: { account: key, name, credentials: { key, secret } } };
+  });
+  const channel = {
+    description: { setup: 'manual', fields: [{ key: 'key' }] },
+    schema: z.strictObject({ key: z.string().trim(), secret: z.string(), name: z.string() }),
+    publicAppId: robot => robot.credentials.key,
+    auth: { start },
+  };
+  const daemon = await startDaemon(p, new Map([['fake', channel]]), new Map());
+  const input = { key: 'app', secret: 'private', name: 'test' };
+  const setup = { platform: 'fake', input };
+  const validate = (data = setup) => exchange({ command: 'channel.robot.validate', data }, p);
+  const list = () => exchange({ command: 'channel.robot.list' }, p);
+  try {
+    expect(await validate()).toEqual({ ok: true, data: null });
+    expect(await list()).toEqual({ ok: true, data: [] });
+    const failure = await validate({ ...setup, input: { ...input, secret: 'invalid' } });
+    expect(failure).toMatchObject({ ok: false, code: 'control_failed' });
+    expect(JSON.stringify(failure)).not.toContain('invalid');
+    const add = { command: 'channel.robot.add', data: setup };
+    const result = await exchange(add, p);
+    const robot = {
+      id: expect.any(String),
+      channelId: 'fake',
+      appId: 'app',
+      name: 'test',
+      status: 'stopped',
+    };
+    expect(result).toEqual({ ok: true, data: { state: 'success', robot } });
+    expect(await list()).toEqual({ ok: true, data: [robot] });
+    const robotId = result.data.robot.id;
+    expect(
+      await validate({ ...setup, input: { ...input, key: ' app ', name: 'other' } }),
+    ).toMatchObject({ code: 'duplicate' });
+    expect(await exchange(add, p)).toMatchObject({ code: 'duplicate' });
+    expect(await validate({ ...setup, robotId, input: { ...input, key: 'other' } })).toMatchObject({
+      code: 'account_changed',
+    });
+    channel.description.setup = 'qr';
+    expect(await validate({ ...setup, robotId, input: { ...input, name: 'edited' } })).toEqual({
+      ok: true,
+      data: null,
+    });
+    channel.description.fields = [];
+    start.mockClear();
+    expect(await validate()).toMatchObject({ code: 'invalid_input' });
+    expect(start).not.toHaveBeenCalled();
+    expect(await list()).toEqual({ ok: true, data: [robot] });
+  } finally {
+    await daemon.shutdown();
+    rmSync(p.directory, { recursive: true, force: true });
+  }
+});
 it('rejects unauthenticated and malformed inputs before dispatch', async () => {
   const p = paths(),
     handler = vi.fn();
