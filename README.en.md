@@ -51,7 +51,7 @@ Under **Assets**, choose a file ending in the suffix below. Use its companion `.
 
 **The desktop client includes the local server.** The management page listens only on `127.0.0.1`. Keep your computer awake, online and running SessionToBot. Prepare one of the following agents on that computer.
 
-- **Codex** — Open the original session in the official Desktop app. Keep it open and make sure another process doesn’t hold its write lock.
+- **Codex** — You can bind a session whose status is unknown. Before exchanging messages, open the original session in the official Desktop app, keep it open and ensure the session is free.
 - **Claude Code** — Install and sign in to the Claude Code CLI. Keep the original project folder in place and the target session idle.
 
 > This page covers the interface and `stb` CLI introduced in 0.2.0. For v0.1.3, see the [matching guide in Chinese](https://github.com/baiyea/session-to-bot/blob/v0.1.3/README.md). When switching to the new format, quit the old client, install manually and start with an empty data directory. Old settings, credentials and history are not imported. Only one instance should connect to a bot at a time.
@@ -59,11 +59,11 @@ Under **Assets**, choose a file ending in the suffix below. Use its companion `.
 ## Quick start
 
 1. **Open the management page.** On macOS, double-click SessionToBot to start the bridge and open the page in your default browser. Double-clicking the running app opens the page again and leaves a manually stopped bridge off. You can also choose **打开管理后台** from the menu bar or Windows system tray.
-2. **Add one bot.** For [DingTalk](src/channels/dingtalk/AGENTS.md), enter the App Key and App Secret, enable the bot, Stream and message sending permissions, then publish. For [Feishu](src/channels/feishu/AGENTS.md), scan the QR code, enable the bot, subscribe to `im.message.receive_v1` over a persistent connection and complete your organization’s approval process.
+2. **Add one bot.** For [DingTalk](src/channels/dingtalk/AGENTS.md), enter the App Key and App Secret, enable the bot, Stream and message sending permissions, then publish. To add a [Feishu](src/channels/feishu/AGENTS.md) app, scan the QR code or open the authorization page, enable the bot, subscribe to `im.message.receive_v1` over a persistent connection and complete your organization’s approval process. Editing and reauthorizing existing Feishu apps are currently unavailable.
 3. **Bind an existing session.** Open Codex or Claude in the sidebar, select the original session and click **绑定已有机器人**. Check the session ID, folder and shared permissions, select an available bot and click **确认绑定**.
-4. **Send a message.** If the bridge is stopped, click **启动桥接** in the status menu at the top right. Wait for **已连接**. Send “Reply only with OK” in a direct message, or add the bot to a group and @mention it with the same request. Look for `OK` in that chat.
+4. **Send a message.** If the bridge is stopped, click **启动桥接** in the status menu at the top right. Wait for **已连接**. Send “Reply only with OK” in a direct message. For DingTalk or Feishu, you can also add the bot to a group and @mention it with the same request. Look for `OK` in that chat.
 
-> **Check who can message the bot before binding.** Everyone with access shares the session’s context and local execution permissions across direct and group chats. Everyone in the group can read group replies. Start with a bot that only you can use.
+> **Check who can message the bot before binding.** On DingTalk and Feishu, direct and group chats share the original session’s context and local execution permissions. Group members can read group replies. On WeChat, only the account that scans the code can use the session and its local execution permissions in a direct text chat.
 
 ## Features
 
@@ -83,7 +83,10 @@ Under **Assets**, choose a file ending in the suffix below. Use its companion `.
 - The default data directory is `~/.session-to-bot/`. Override it with `SESSION_TO_BOT_HOME`. The file `.session-to-bot.config.json` stores bot credentials **in plain text**. Restrict access to your OS account and keep the directory out of shared or synced folders.
 - History in `channels/<platform>/<bot digest>/<chat digest>.jsonl` does not expire automatically. A failed history write does not stop the bridge. Verify delivery in the original chat.
 - Duplicate events can run the same task more than once. Concurrent replies may arrive out of order. A failed or uncertain send stops further parts without automatic retries. In-flight tasks are not recovered on exit.
-- If a bot fails to connect, check credentials, permissions and publication scope, then run `stb start`. Back up a damaged configuration before checking its format and permissions.
+- A DingTalk bot bound to Codex acknowledges the message in the original chat. If the turn remains unfinished 10 seconds after Desktop accepts the message, the bot sends one progress summary or says it is still monitoring. It reports confirmed failures and interruptions as soon as it detects them.
+- If a bot fails to connect, check credentials, permissions and publication scope. With the bridge running, choose **重试所有失败的连接** in the top-right menu or run `stb start`. Connections that are already reconnecting continue their automatic recovery.
+- If the session list fails to load, choose **重试**. After a failed refresh, the page labels the last successfully loaded list and keeps your search and selection. If a selected bot is removed in another window, the page keeps your search and prompts you to choose again.
+- Back up a damaged configuration before checking its format and permissions.
 
 </details>
 

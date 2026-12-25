@@ -5,7 +5,13 @@ import { create } from './connection.js';
 import { validate, request } from './http.js';
 export function weixin(): Channel {
   return {
-    description: { id: 'weixin', name: '微信', setup: 'qr', fields: [] },
+    description: {
+      id: 'weixin',
+      name: '微信',
+      setup: 'qr',
+      bindingHint: '仅扫码本人可通过微信文字单聊使用此会话，沿用原会话上下文和本机执行权限。',
+      fields: [],
+    },
     schema,
     auth: auth(),
     create,

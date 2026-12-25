@@ -5,6 +5,8 @@ const messages = {
   not_loaded: '请在 Codex Desktop 打开该会话后重发。',
   busy: '会话仍忙，请稍后重发。',
   failed: 'Codex 处理失败，请在电脑上查看原会话。',
+  connection_failed: 'Codex 执行失败，无法连接服务。请在 Codex Desktop 查看原会话。',
+  interrupted: 'Codex 本次执行已中断。请在 Codex Desktop 查看原会话。',
   unsupported: '当前平台或 Codex 版本暂不支持桌面共享。',
   uncertain: '本次结果未知，请在桌面查看。',
 };
@@ -15,9 +17,10 @@ export async function execute(
   q: DesktopQueueAdapter,
   ref: QueueRef,
   text: string,
+  onProgress?: (text: string) => void,
 ): Promise<AgentResult> {
   const signal = AbortSignal.timeout(30 * 60_000);
-  const wait = () => delay(700, undefined, { signal }).catch(() => {});
+  const wait = (ms = 700) => delay(ms, undefined, { signal }).catch(() => {});
   const deadline = Date.now() + 30000;
   while (!signal.aborted) {
     const r = await q.check(ref.session, signal).catch(() => 'unsupported' as const);
@@ -40,15 +43,52 @@ export async function execute(
         : (result.readiness as 'busy' | 'unsupported' | 'not_loaded'),
     );
   if (result.kind === 'accepted') ref.queueItemId = result.queueItemId;
+  let checkAt = onProgress && result.kind === 'accepted' ? performance.now() + 10_000 : undefined;
+  let checked = false;
   while (!signal.aborted) {
-    const seen = await q.observe(ref, signal).catch(() => ({ kind: 'unresolved' as const }));
+    const checkingProgress = !checked && checkAt !== undefined && performance.now() >= checkAt;
+    const seen = await q
+      .observe(ref, signal, checkingProgress)
+      .catch(() => ({ kind: 'unresolved' as const }));
+    if (signal.aborted) break;
     if (seen.kind === 'queued' && !ref.queueItemId) ref.queueItemId = seen.queueItemId;
-    if (seen.kind === 'completed' || seen.kind === 'failed') {
+    if (
+      seen.kind === 'completed' ||
+      (seen.kind === 'failed' && (!onProgress || seen.ended)) ||
+      (seen.kind === 'interrupted' && onProgress)
+    ) {
       const r = await q.check(ref.session, signal, seen.turnId).catch(() => 'unsupported');
-      if (r !== 'ready' && r !== 'busy') return outcome('uncertain');
-      return seen.kind === 'completed' ? { success: true, text: seen.text } : outcome('failed');
+      if (r !== 'ready' && r !== 'busy') {
+        if (!onProgress) return outcome('uncertain');
+        checked = true;
+        await wait();
+        continue;
+      }
+      if (seen.kind === 'completed') return { success: true, text: seen.text };
+      if (seen.kind === 'interrupted') return outcome('interrupted');
+      return outcome(onProgress && seen.connectionFailed ? 'connection_failed' : 'failed');
     }
-    await wait();
+    // A lost submission response starts the clock only when the exact receipt can be recovered.
+    if (
+      onProgress &&
+      checkAt === undefined &&
+      (seen.kind === 'queued' || seen.kind === 'incomplete')
+    )
+      checkAt = performance.now() + 10_000;
+    if (seen.kind === 'finished') checked = true;
+    if (checkingProgress && !checked) {
+      checked = true;
+      if (seen.kind !== 'failed') {
+        const summary = seen.kind === 'incomplete' && seen.summary;
+        onProgress?.(
+          summary
+            ? 'Codex 最新进度 · ' + summary
+            : 'Codex 已接收消息，暂未检测到执行进展，正在继续监测。',
+        );
+      }
+    }
+    const remaining = !checked && checkAt !== undefined ? checkAt - performance.now() : 700;
+    if (remaining > 0) await wait(Math.min(700, remaining));
   }
   return outcome('uncertain');
 }

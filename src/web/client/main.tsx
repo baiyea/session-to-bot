@@ -40,6 +40,7 @@ import { projectLabels } from './projects';
 import './style.css';
 type Robot = Data<'channel.robot.show'>;
 type Session = Data<'agents.session.show'>;
+type SessionRead = { items?: Session[]; error?: string };
 async function snapshot() {
   const [status, channels, agents, robots, bindings] = await Promise.all([
     call({ command: 'status' }),
@@ -52,9 +53,8 @@ async function snapshot() {
 }
 function App() {
   const [data, setData] = useState<Awaited<ReturnType<typeof snapshot>>>();
-  const [lists, setLists] = useState<Record<string, Session[]>>({});
+  const [lists, setLists] = useState<Record<string, SessionRead>>({});
   const [error, fail] = useState('');
-  const [listError, listFail] = useState('');
   const [busy, wait] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState('robot');
@@ -69,28 +69,36 @@ function App() {
   const isRobot = tab === 'robot';
   const { robots = [], channels = [], agents = [], bindings = [] } = data ?? {};
   const running = !!data?.status.running;
-  const selectedRobot = robots.find(r => r.id === selection.robot) ?? robots[0];
+  const selectedRobot = robots.find(r => r.id === selection.robot);
+  const robotRemoved = !!selection.robot && !selectedRobot;
   const binding = bindings.find(b =>
     isRobot ? b.robotId === selectedRobot?.id : b.agent === tab && b.sessionId === selection[tab],
   );
   const robot = isRobot ? selectedRobot : robots.find(r => r.id === binding?.robotId);
   const agent = isRobot ? (binding?.agent ?? '') : tab;
-  const agentName = agents.find(a => a.id === agent)?.name ?? agent;
-  const sessions = lists[agent] ?? [];
+  const agentDescription = agents.find(a => a.id === agent);
+  const agentName = agentDescription?.name ?? agent;
+  const sessionRead = lists[agent];
+  const sessions = sessionRead?.items ?? [];
+  const listError = sessionRead?.error;
+  const showDirectory = isRobot || !!sessionRead?.items;
   const session =
     sessions.find(s => s.id === (isRobot ? binding?.sessionId : selection[tab])) ??
     (binding
       ? { id: binding.sessionId, name: binding.sessionId, availability: 'unavailable' }
       : undefined);
-  const channelName = channels.find(c => c.id === robot?.channelId)?.name ?? robot?.channelId ?? '';
+  const platform = channels.find(c => c.id === robot?.channelId);
+  const executionHint = agentDescription?.executionHint;
+  const canBindSession = session && !['busy', 'unavailable'].includes(session.availability ?? '');
   const view = {
-    executionHint: agents.find(a => a.id === agent)?.executionHint,
+    executionHint: executionHint && (canBindSession ? '可先绑定。' : '') + executionHint,
+    platform,
     robot,
     session,
     running,
     agent,
     agentName,
-    channelName,
+    channelName: platform?.name ?? robot?.channelId ?? '',
     binding,
   };
   const version = useRef(0);
@@ -99,6 +107,12 @@ function App() {
     const next = await snapshot();
     if (v === version.current) {
       setData(next);
+      const first = next.robots[0];
+      if (first) select(old => (old.robot ? old : { ...old, robot: first.id }));
+      setDialog(current => {
+        const target = current && 'robot' in current ? current.robot : undefined;
+        return target && !next.robots.some(r => r.id === target.id) ? undefined : current;
+      });
       fail('');
     }
     return next;
@@ -111,7 +125,6 @@ function App() {
   }, []);
   const [revision, requestSessions] = useState(0);
   useEffect(() => {
-    listFail('');
     if (!agent) {
       setRefreshing(false);
       return;
@@ -122,11 +135,14 @@ function App() {
       try {
         const items = await call({ command: 'agents.session.list', data: { agent } });
         if (active) {
-          setLists(old => ({ ...old, [agent]: items }));
-          listFail('');
+          setLists(old => ({ ...old, [agent]: { items } }));
         }
       } catch (e) {
-        if (active) listFail((e as Error).message);
+        if (active)
+          setLists(old => ({
+            ...old,
+            [agent]: { ...old[agent], error: (e as Error).message },
+          }));
       } finally {
         if (active) {
           setRefreshing(false);
@@ -160,7 +176,7 @@ function App() {
   const peers = new Map(
     bindings.map(b => [
       b.robotId,
-      lists[b.agent]?.find(s => s.id === b.sessionId)?.name ?? b.sessionId,
+      lists[b.agent]?.items?.find(s => s.id === b.sessionId)?.name ?? b.sessionId,
     ]),
   );
   const groups = isRobot
@@ -212,7 +228,7 @@ function App() {
   }
   function open(id: string, editing = false) {
     const platform = channels.find(c => c.id === id);
-    if (platform)
+    if (platform && (!editing || (robot && !platform.editDisabledReason)))
       show({
         type: 'setup',
         platform,
@@ -232,7 +248,7 @@ function App() {
     select(prev => ({ ...prev, [next]: id }));
     if (next !== 'robot') pick(prev => ({ ...prev, [next]: !direct }));
     const target =
-      next === 'robot' ? robots.find(r => r.id === id) : lists[next]?.find(s => s.id === id);
+      next === 'robot' ? robots.find(r => r.id === id) : lists[next]?.items?.find(s => s.id === id);
     const q = queries[next]?.trim().toLowerCase();
     if (
       q &&
@@ -410,12 +426,12 @@ function App() {
             <DropdownMenuLabel>桥接服务</DropdownMenuLabel>
             <p className="muted px-2 pb-2">启停影响所有机器人，保留绑定关系。</p>
             <DropdownMenuSeparator />
-            {running && robots.some(x => ['error', 'disconnected'].includes(x.status)) && (
+            {running && robots.some(x => x.status === 'error') && (
               <DropdownMenuItem
                 onSelect={() => run(() => call({ command: 'start' }), '已请求重连，请查看渠道状态')}
               >
                 <RefreshCw />
-                重试失败的连接
+                重试所有失败的连接
               </DropdownMenuItem>
             )}
             <DropdownMenuItem
@@ -458,7 +474,9 @@ function App() {
         hidden={!directoryOpen}
         {...{ tab, items, groups, open, channels }}
         title={isRobot ? '机器人列表' : heading}
-        loading={!lists[tab] && !listError}
+        showResults={showDirectory}
+        loading={!showDirectory && !listError}
+        refreshing={refreshing}
         active={isRobot ? robot?.id : selection[tab]}
         query={queries[tab] ?? ''}
         setQuery={v => search({ ...queries, [tab]: v })}
@@ -475,13 +493,20 @@ function App() {
           {(error || listError) && (
             <Alert variant="destructive" className="mb-4">
               <AlertDescription>
-                {error || listError}
+                {error}
+                {listError && (
+                  <p>
+                    无法读取会话列表。{listError}
+                    {sessionRead.items && ' 当前显示上次成功读取的会话。'}
+                  </p>
+                )}
                 <Button
                   variant="outline"
                   size="sm"
+                  disabled={refreshing}
                   onClick={() => {
-                    void refresh().catch(e => fail(e.message));
-                    refreshSessions();
+                    if (error) void refresh().catch(e => fail(e.message));
+                    if (listError) refreshSessions();
                   }}
                 >
                   重试
@@ -498,19 +523,29 @@ function App() {
           {isRobot ? (
             <RobotView
               {...{ view, channels, show, open, run, busy }}
+              removed={robotRemoved}
               go={() => binding && navigate(binding.agent, binding.sessionId, true)}
             />
           ) : (
-            <SessionView
-              {...{ view, show, open, channels }}
-              fromList={!!picked[tab]}
-              go={() => robot && navigate('robot', robot.id, true)}
-            />
+            showDirectory &&
+            items.length > 0 && (
+              <SessionView
+                {...{ view, show, open, channels }}
+                fromList={!!picked[tab]}
+                go={() => robot && navigate('robot', robot.id, true)}
+              />
+            )
           )}
         </div>
       </main>
       {dialog?.type === 'setup' && (
-        <SetupDialog {...dialog} agentName={agentName} close={close} saved={saved} />
+        <SetupDialog
+          {...dialog}
+          agentName={agentName}
+          executionHint={view.executionHint}
+          close={close}
+          saved={saved}
+        />
       )}
       {dialog?.type === 'unbind' && (
         <UnbindDialog
@@ -540,6 +575,7 @@ function App() {
         <BindDialog
           {...dialog}
           {...{ robots, channels, peers, open, close }}
+          executionHint={view.executionHint}
           conflict={
             error ||
             listError ||

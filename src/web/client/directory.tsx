@@ -33,7 +33,9 @@ export function Directory({
   groups,
   channels,
   title,
+  showResults,
   loading,
+  refreshing,
   select,
   open,
   refresh,
@@ -48,7 +50,9 @@ export function Directory({
   groups: Map<string, string>;
   channels: Platform[];
   title: string;
+  showResults: boolean;
   loading: boolean;
+  refreshing: boolean;
   select: (id: string) => void;
   open: (id: string) => void;
   refresh: () => void;
@@ -104,16 +108,19 @@ export function Directory({
       <SidebarHeader className="gap-3 pt-4 px-3 pb-1">
         <div className="flex items-center gap-2 pl-1.5">
           <h2 className="text-[15px]">{title}</h2>
-          <Badge variant="secondary" className="rounded-sm px-1.5 bg-zinc-200/60 text-zinc-600">
-            {visible}
-          </Badge>
-          {!isRobot && (
+          {showResults && (
+            <Badge variant="secondary" className="rounded-sm px-1.5 bg-zinc-200/60 text-zinc-600">
+              {visible}
+            </Badge>
+          )}
+          {!isRobot && showResults && (
             <Hint text="刷新会话">
               <Button
                 className="ml-auto"
                 variant="ghost"
                 size="icon-sm"
                 aria-label="刷新会话"
+                disabled={refreshing}
                 onClick={refresh}
               >
                 <RefreshCw />
@@ -138,25 +145,27 @@ export function Directory({
             </DropdownMenu>
           )}
         </div>
-        <label className="relative">
-          <Search className="absolute left-2.5 top-2 size-4 text-muted-foreground" />
-          <SidebarInput
-            type="search"
-            className="pl-8"
-            placeholder={isRobot ? '搜索机器人' : '搜索会话或目录'}
-            aria-label={'搜索' + type}
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Escape') setQuery('');
-            }}
-          />
-        </label>
+        {showResults && (
+          <label className="relative">
+            <Search className="absolute left-2.5 top-2 size-4 text-muted-foreground" />
+            <SidebarInput
+              type="search"
+              className="pl-8"
+              placeholder={isRobot ? '搜索机器人' : '搜索会话或目录'}
+              aria-label={'搜索' + type}
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Escape') setQuery('');
+              }}
+            />
+          </label>
+        )}
       </SidebarHeader>
       <SidebarContent ref={entries} className="entries overflow-hidden">
         <ScrollArea className="min-h-0 h-full">
           <div className="px-3 pb-4">
-            {Array.from(groups).map(([id, label]) => {
+            {Array.from(showResults ? groups : []).map(([id, label]) => {
               const group = matches.get(id) ?? [];
               if (!isRobot && !group.length) return null;
               const expanded = query ? true : !collapsed[id];
@@ -222,20 +231,17 @@ export function Directory({
                           );
                         })}
                       </SidebarMenu>
-                      {!group.length && (
-                        <p className="muted ml-[34px]">
-                          {query ? '没有匹配的机器人' : '暂无机器人'}
-                        </p>
-                      )}
+                      {!group.length && !term && <p className="muted ml-[34px]">暂无机器人</p>}
                     </CollapsibleContent>
                   </SidebarGroup>
                 </Collapsible>
               );
             })}
-            {!isRobot && !visible && (
+            {loading && <p className="muted mt-8 text-center">正在读取会话…</p>}
+            {showResults && !visible && (!isRobot || term) && (
               <div className="muted mt-8 text-center">
-                {loading ? '正在读取会话…' : query ? '没有匹配的会话' : '暂无可选会话'}
-                {query && (
+                <p>{term ? '没有匹配的' + type : '暂无可选会话'}</p>
+                {term && (
                   <Button variant="link" size="sm" onClick={() => setQuery('')}>
                     清除搜索
                   </Button>

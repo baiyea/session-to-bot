@@ -24,26 +24,27 @@ import {
   AlertDialogCancel,
   AlertDialogAction,
   AlertDialogFooter,
-  Accordion,
-  AccordionItem,
-  AccordionContent,
-  AccordionTrigger,
   RadioGroup,
   RadioGroupItem,
 } from '../../../src/web/client/components/ui/new-york';
-import {
-  Plus,
-  ExternalLink,
-  CircleAlert,
-  CircleCheck,
-  KeyRound,
-  QrCode,
-  Clock3,
-  Link2,
-  Check,
-} from 'lucide-react';
+import { Plus, ExternalLink, CircleAlert, CircleCheck, Clock3, Link2, Check } from 'lucide-react';
 import { ChannelQRCode } from '../../../src/web/client/components/channel-qrcode';
-import { channels, demoKey, titleOf, permission, feishuSetup, logos, sessions } from './data';
+import {
+  channels,
+  demoKey,
+  titleOf,
+  permission,
+  feishuSetup,
+  sessions,
+  agentName,
+  codexHint,
+} from './data';
+import { ChannelIcon } from './controls';
+
+function ExecutionHint({ session }) {
+  if (session.agent === 'claude') return null;
+  return <p className="muted">{codexHint}</p>;
+}
 
 function Modal({ title, description, channel, children, footer, feedback, busy, close }) {
   return (
@@ -72,7 +73,7 @@ function Modal({ title, description, channel, children, footer, feedback, busy, 
       >
         <DialogHeader>
           <DialogTitle className="pr-6 flex items-center gap-2.5">
-            {channel && <img className="size-6" src={logos[channel]} alt="" />}
+            {channel && <ChannelIcon className="size-6" channel={channel} />}
             {title}
           </DialogTitle>
           <DialogDescription className="sr-only">{description}</DialogDescription>
@@ -105,8 +106,8 @@ export function Unbind({ close, robot, session, confirm }) {
         <AlertDialogTitle>解除绑定？</AlertDialogTitle>
         <div className="modal-body">
           <AlertDialogDescription>
-            「{robot.name}」将停止向 Codex 会话「{titleOf(session)}
-            」转发消息。机器人和会话都会保留。
+            「{robot.name}」将停止向 {agentName(session)} 会话「{titleOf(session)}
+            」转发消息。机器人、会话和历史记录都会保留。
           </AlertDialogDescription>
           <code className="muted">{session.sessionId}</code>
         </div>
@@ -132,12 +133,12 @@ export function CreateButtons({ pending, open, disabled, compact }) {
             disabled={disabled}
             onClick={() => open(c)}
           >
-            {compact ? <Plus /> : <img className="size-4" alt="" src={logos[c]} />}
+            {compact ? <Plus /> : <ChannelIcon className="size-4" channel={c} />}
             {pending ? '继续' + channels[c] + '授权' : '创建' + channels[c] + '机器人'}
           </Button>
         ))}
       {pending && (
-        <small className="basis-full">
+        <small className="basis-full col-span-full">
           已有{channels[pending.channel]}授权申请。更换渠道前请先取消或放弃本次授权。
         </small>
       )}
@@ -145,8 +146,10 @@ export function CreateButtons({ pending, open, disabled, compact }) {
   );
 }
 
-export function Bind({ robots, session, close, open, pending, save }) {
-  const [chosen, choose] = useState(null);
+export function Bind({ robots, session, close, open, pending, save, previewWeixin }) {
+  const [chosen, choose] = useState(() =>
+    previewWeixin ? robots.find(r => r.channel === 'weixin' && !r.sessionId) : null,
+  );
   const [busy, wait] = useState(false);
   const [error, fail] = useState('');
   const [conflict, simulateConflict] = useState(false);
@@ -227,7 +230,8 @@ export function Bind({ robots, session, close, open, pending, save }) {
       <p>
         <strong>{titleOf(session)}</strong>
       </p>
-      <p>{permission(chosen?.channel)}</p>
+      <p aria-live="polite">{permission(chosen?.channel)}</p>
+      <ExecutionHint session={session} />
       <p className="muted">
         {session.cwd} · {session.sessionId}
       </p>
@@ -265,7 +269,7 @@ export function Bind({ robots, session, close, open, pending, save }) {
       </RadioGroup>
       {!robots.some(x => !x.sessionId) && <p className="muted">暂无空闲机器人</p>}
       <div className="flex flex-wrap">
-        <CreateButtons compact pending={pending} open={open} disabled={busy} />
+        <CreateButtons compact pending={pending} open={open} disabled={busy || !!error} />
       </div>
       {chosen && !busy && !pending && (
         <Field orientation="horizontal" className="gap-2">
@@ -279,7 +283,7 @@ export function Bind({ robots, session, close, open, pending, save }) {
   );
 }
 
-function useCredentials({ edit, channel, session, appId, close, save }) {
+function useCredentials({ edit, session, appId, close, save }) {
   const id = useId();
   const [name, rename] = useState(edit?.name ?? '');
   const [key, setKey] = useState(edit ? '' : appId);
@@ -309,7 +313,7 @@ function useCredentials({ edit, channel, session, appId, close, save }) {
       keyInput.current?.closest('fieldset')?.scrollIntoView({ block: 'nearest' });
     } else if (tested && document.activeElement === testButton.current) saveButton.current?.focus();
   }, [phase, blocked]);
-  const label = channel === 'feishu' ? 'App ID' : 'App Key';
+  const label = 'App Key';
   function update(setValue, value) {
     setValue(value);
     setPhase('idle');
@@ -332,9 +336,7 @@ function useCredentials({ edit, channel, session, appId, close, save }) {
         <p>
           {edit
             ? '请重新填写应用凭据，并测试连接。'
-            : channel === 'feishu'
-              ? '请填写飞书自建应用的凭据。'
-              : '请先在钉钉开放平台启用机器人与 Stream 模式。'}
+            : '请先在钉钉开放平台启用机器人与 Stream 模式。'}
         </p>
         <FieldDescription className="text-xs mt-1">
           仅模拟连接测试。请勿填写真实密钥。
@@ -440,10 +442,10 @@ function useCredentials({ edit, channel, session, appId, close, save }) {
 
 export function Setup({ robots, channel, session, edit, close, pending, defer, discard, submit }) {
   const [step, stepTo] = useState('scan');
-  const [mode, setMode] = useState('scan');
+  const manual = channel === 'dingtalk';
+  const weixin = channel === 'weixin';
   const [error, fail] = useState('');
   const label = channels[channel];
-  const existing = robots.find(x => x.appId && x.channel === channel && (!session || !x.sessionId));
   let index = robots.length;
   while (
     robots.some(x => x.appId === demoKey(index)) ||
@@ -455,34 +457,34 @@ export function Setup({ robots, channel, session, edit, close, pending, defer, d
   function save(name, key, previous) {
     if (previous?.appId && key !== previous.appId)
       return '更换' + label + '应用请添加新的机器人，已有绑定会保留在原机器人。';
-    if (robots.some(x => x !== previous && x.channel === channel && x.appId === key))
+    if (!weixin && robots.some(x => x !== previous && x.channel === channel && x.appId === key))
       return '此' + label + '应用已经添加，请使用已有机器人或更换应用。';
     if (session && (previous?.sessionId || robots.some(x => x.sessionId === session.sessionId)))
       return '会话或机器人已被占用，请重新选择。';
     submit({
       ...previous,
-      id: previous?.id ?? 'demo-robot-' + (robots.length + 1),
+      id: previous?.id ?? crypto.randomUUID(),
       name: name || previous?.name || label + '助手 ' + (robots.length + 1),
-      appId: key,
+      appId: weixin ? undefined : key,
       channel,
       sessionId: session?.sessionId ?? previous?.sessionId,
       messages: session ? [] : (previous?.messages ?? []),
       status: previous?.status ?? 'connected',
     });
   }
-  function accept(key, previous) {
-    const reason = save('', key, previous);
+  function accept(key) {
+    const reason = save('', key, edit);
     if (reason) fail(reason);
   }
   const { fields, footer, feedback } = useCredentials({
     edit,
-    channel,
     session,
     appId,
     close,
     save,
   });
-  if (edit)
+  if (edit && channel === 'feishu') return null;
+  if (edit && manual)
     return (
       <Modal
         channel={channel}
@@ -495,67 +497,57 @@ export function Setup({ robots, channel, session, edit, close, pending, defer, d
         {fields}
       </Modal>
     );
-  const previous = receipt && robots.find(x => x.id === receipt.id);
+
   return (
     <Modal
       channel={channel}
       description={
         session ? '目标会话为「' + titleOf(session) + '」。' : '创建后可在会话中绑定机器人。'
       }
-      feedback={
-        error ? <FieldError>{error}</FieldError> : !receipt && mode === 'manual' ? feedback : null
-      }
-      footer={receipt || mode === 'scan' ? <Cancel close={close} /> : footer}
-      title={(receipt ? '确认' : '创建') + label + (receipt ? '授权' : '机器人')}
+      feedback={error ? <FieldError>{error}</FieldError> : manual ? feedback : null}
+      footer={!manual ? <Cancel close={close} /> : footer}
+      title={(receipt ? '确认' : edit ? '编辑' : '创建') + label + (receipt ? '授权' : '机器人')}
       close={close}
     >
       {session ? (
         <div className="grid gap-1">
           <strong>
-            {receipt ? '待确认绑定到' : '创建后自动绑定到'}「{titleOf(session)}」
+            {receipt ? '待确认绑定到' : '创建后自动绑定到'} {agentName(session)}「{titleOf(session)}
+            」
           </strong>
           <small>
             {session.cwd} · {session.sessionId}
           </small>
-          <small>{permission(channel)}</small>
+          <p>{permission(channel)}</p>
+          <ExecutionHint session={session} />
         </div>
       ) : (
         <p>
-          {previous
-            ? '更新密钥后，机器人名称和会话绑定保持不变。'
+          {edit
+            ? '请使用原微信账号重新扫码，已有绑定将保留。'
             : '创建后仅保存机器人，可稍后绑定会话。'}
+          {weixin && '仅支持扫码本人文字单聊。'}
         </p>
       )}
       {channel === 'feishu' && <p className="muted">{feishuSetup}</p>}
       {receipt ? (
         <section className="grid gap-3">
           <p className="warn" role="alert">
-            {previous
-              ? '已有机器人的密钥发生变化，请确认更新。'
-              : session
-                ? '项目目录已变更，请重新核对。'
-                : '机器人暂未保存，请重试。'}
+            {session ? '项目目录已变更，请重新核对。' : '机器人暂未保存，请重试。'}
           </p>
-          {previous && <strong>{previous.name}</strong>}
-          <small>AppID · {receipt.appId}</small>
+          {!weixin && <small>AppID · {receipt.appId}</small>}
           {session && (
             <>
               <small>
                 原目录 · {session.cwd}
-                {!previous && '-old'}
+                -old
               </small>
               <strong>目标目录 · {session.cwd}</strong>
             </>
           )}
           <small>离线演示 · 不会更新真实密钥或绑定</small>
-          <Button onClick={() => accept(receipt.appId, previous)}>
-            {previous
-              ? session
-                ? '确认更新密钥并绑定'
-                : '确认更新密钥'
-              : session
-                ? '确认绑定到此目录'
-                : '重试保存'}
+          <Button onClick={() => accept(receipt.appId)}>
+            {session ? '确认绑定到此目录' : '重试保存'}
           </Button>
           {session && (
             <Button variant="ghost" onClick={discard}>
@@ -563,109 +555,80 @@ export function Setup({ robots, channel, session, edit, close, pending, defer, d
             </Button>
           )}
         </section>
+      ) : manual ? (
+        fields
       ) : (
-        <>
-          <Accordion
-            type="single"
-            value={mode}
-            onValueChange={v => {
-              if (v) {
-                setMode(v);
-                fail('');
-              }
-            }}
-          >
-            <AccordionItem value="scan">
-              <AccordionTrigger className="py-3">
-                <span className="flex gap-2">
-                  <QrCode className="size-4" />
-                  扫码或网页授权
-                </span>
-              </AccordionTrigger>
-              <AccordionContent>
-                <section className="authorization" aria-label={label + '授权'}>
-                  {step === 'expired' ? (
-                    <div className="scan-options">
-                      <div className="grid place-items-center size-36 rounded-lg bg-muted">
-                        <Clock3 className="size-9" />
-                      </div>
-                      <div className="scan-instructions">
-                        <p role="status">二维码已过期，请重新获取。</p>
-                        <Button onClick={() => stepTo('scan')}>获取{label}二维码</Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="scan-options">
-                        <ChannelQRCode url={'SessionToBot offline preview: ' + channel} />
-                        <div className="scan-instructions">
-                          <strong role="status" className="flex gap-2 items-center">
-                            <Spinner aria-hidden="true" />
-                            {step === 'web'
-                              ? '等待网页授权'
-                              : step === 'scanned'
-                                ? '已扫码，等待手机确认'
-                                : '等待扫码'}
-                          </strong>
-                          <p className="muted text-balance">
-                            {step === 'web'
-                              ? '网页授权与扫码共用本次申请。'
-                              : '请用手机' + label + '扫码确认。完成后，页面会自动更新。'}
-                          </p>
-                          {step === 'scan' && (
-                            <Button onClick={() => stepTo('web')}>
-                              打开{label}授权页
-                              <ExternalLink />
-                            </Button>
-                          )}
-                          <small>离线演示 · 二维码和授权均为模拟</small>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 flex-wrap justify-center">
-                        {step === 'scan' && (
-                          <Button variant="outline" size="sm" onClick={() => stepTo('scanned')}>
-                            模拟已扫码
-                          </Button>
-                        )}
-                        <Button size="sm" variant="outline" onClick={() => accept(appId)}>
-                          {step === 'web' ? '模拟网页授权确认' : '模拟扫码确认'}
-                        </Button>
-                      </div>
-                      <details className="muted">
-                        <summary>模拟授权异常</summary>
-                        <Button variant="ghost" onClick={() => stepTo('expired')}>
-                          模拟二维码过期
-                        </Button>
-                        <Button variant="ghost" onClick={() => defer({ channel, appId })}>
-                          {session ? '模拟目录变更' : '模拟保存失败'}
-                        </Button>
-                        {existing && (
-                          <Button
-                            variant="ghost"
-                            onClick={() =>
-                              defer({ channel, appId: existing.appId, id: existing.id })
-                            }
-                          >
-                            模拟密钥变更 · {existing.name}
-                          </Button>
-                        )}
-                      </details>
-                    </>
+        <section className="authorization" aria-label={label + '授权'}>
+          {step === 'expired' ? (
+            <div className="scan-options">
+              <div className="grid place-items-center size-36 rounded-lg bg-muted">
+                <Clock3 className="size-9" />
+              </div>
+              <div className="scan-instructions">
+                <p role="status">二维码已过期，请重新获取。</p>
+                <Button onClick={() => stepTo('scan')}>获取{label}二维码</Button>
+              </div>
+            </div>
+          ) : step === 'pin' ? (
+            <div className="grid gap-3">
+              <strong role="status">已扫码，等待验证码</strong>
+              <p className="muted">离线演示，无需输入真实验证码。</p>
+              <Button onClick={() => accept(appId)}>模拟验证成功</Button>
+            </div>
+          ) : (
+            <>
+              <div className="scan-options">
+                <ChannelQRCode url={'SessionToBot offline preview: ' + channel} />
+                <div className="scan-instructions">
+                  <strong role="status" className="flex gap-2 items-center">
+                    <Spinner aria-hidden="true" />
+                    {step === 'web'
+                      ? '等待网页授权'
+                      : step === 'scanned'
+                        ? '已扫码，等待手机确认'
+                        : '等待扫码'}
+                  </strong>
+                  <p className="muted text-balance">
+                    {step === 'web'
+                      ? '网页授权与扫码共用本次申请。'
+                      : '请用手机' + label + '扫码确认。完成后，页面会自动更新。'}
+                  </p>
+                  {!weixin && step === 'scan' && (
+                    <Button onClick={() => stepTo('web')}>
+                      打开{label}授权页
+                      <ExternalLink />
+                    </Button>
                   )}
-                </section>
-              </AccordionContent>
-            </AccordionItem>
-            <AccordionItem value="manual">
-              <AccordionTrigger className="py-3">
-                <span className="flex gap-2 items-center">
-                  <KeyRound className="size-4" />
-                  手动填写 {channel === 'feishu' ? 'App ID' : 'App Key'}
-                </span>
-              </AccordionTrigger>
-              <AccordionContent className="px-1">{fields}</AccordionContent>
-            </AccordionItem>
-          </Accordion>
-        </>
+                  <small>离线演示 · 二维码和授权均为模拟</small>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap justify-center">
+                {step === 'scan' && (
+                  <Button variant="outline" size="sm" onClick={() => stepTo('scanned')}>
+                    模拟已扫码
+                  </Button>
+                )}
+                {weixin && (
+                  <Button size="sm" variant="outline" onClick={() => stepTo('pin')}>
+                    模拟需要验证码
+                  </Button>
+                )}
+                <Button size="sm" variant="outline" onClick={() => accept(appId)}>
+                  {step === 'web' ? '模拟网页授权确认' : '模拟扫码确认'}
+                </Button>
+              </div>
+              <details className="muted">
+                <summary>模拟授权异常</summary>
+                <Button variant="ghost" onClick={() => stepTo('expired')}>
+                  模拟二维码过期
+                </Button>
+                <Button variant="ghost" onClick={() => defer({ channel, appId })}>
+                  {session ? '模拟目录变更' : '模拟保存失败'}
+                </Button>
+              </details>
+            </>
+          )}
+        </section>
       )}
     </Modal>
   );

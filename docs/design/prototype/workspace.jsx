@@ -72,10 +72,16 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { CopyField, Hint, Status } from './controls';
+import { DingChat } from './ding-chat';
+import { ChannelIcon, CopyField, Hint, Status } from './controls';
 import { Bind, CreateButtons, Setup, Unbind } from './dialogs';
 import {
   logos,
+  scene,
+  scenes,
+  agentName,
+  codexHint,
+  isBlocked,
   channels,
   bindPreview,
   snapshot,
@@ -106,11 +112,13 @@ function Directory({
   refresh,
   query,
   setQuery,
+  firstFailure,
+  refreshing,
 }) {
   const isRobot = tab === 'robot';
   const type = isRobot ? '机器人' : '会话';
   const title = isRobot ? '机器人列表' : tab === 'codex' ? 'Codex 会话' : 'Claude Code 会话';
-  const items = isRobot ? robots : sessions;
+  const items = isRobot ? robots : sessions.filter(x => (x.agent ?? 'codex') === tab);
   const nameOf = isRobot ? x => x.name : titleOf;
   const visible = items.filter(x =>
     [nameOf(x), x.sessionId, x.cwd].some(v =>
@@ -136,18 +144,19 @@ function Directory({
       <SidebarHeader className="gap-3 pt-4 px-3 pb-1">
         <div className="flex items-center gap-2 pl-1.5">
           <h2 className="text-[15px]">{title}</h2>
-          {tab !== 'claude' && (
+          {!firstFailure && (
             <Badge variant="secondary" className="rounded-sm px-1.5 bg-zinc-200/60 text-zinc-600">
               {visible.length}
             </Badge>
           )}
-          {tab === 'codex' && (
+          {!isRobot && !firstFailure && (
             <Hint text="刷新会话">
               <Button
                 className="ml-auto"
                 variant="ghost"
                 size="icon-sm"
                 aria-label="刷新会话"
+                disabled={refreshing}
                 onClick={refresh}
               >
                 <RefreshCw />
@@ -164,7 +173,7 @@ function Directory({
               <DropdownMenuContent align="start">
                 {Object.entries(channels).map(([id, label]) => (
                   <DropdownMenuItem key={id} onSelect={() => open(id)}>
-                    <img alt="" src={logos[id]} className="size-4" />
+                    <ChannelIcon channel={id} className="size-4" />
                     {label}
                   </DropdownMenuItem>
                 ))}
@@ -172,7 +181,7 @@ function Directory({
             </DropdownMenu>
           )}
         </div>
-        {tab !== 'claude' && (
+        {!firstFailure && (
           <label className="relative">
             <Search className="absolute left-2.5 top-2 size-4 text-muted-foreground" />
             <SidebarInput
@@ -189,9 +198,7 @@ function Directory({
           </label>
         )}
       </SidebarHeader>
-      {tab === 'claude' ? (
-        <p className="muted p-4">尚未接入</p>
-      ) : (
+      {!firstFailure && (
         <SidebarContent ref={entries} className="entries overflow-hidden">
           <ScrollArea className="min-h-0 h-full">
             <div className="px-3 pb-4">
@@ -210,11 +217,7 @@ function Directory({
                       <div className="flex items-center mb-2">
                         <SidebarGroupLabel asChild className="gap-2.5 flex-1 min-w-0">
                           <CollapsibleTrigger disabled={!!query} title={isRobot ? label : id}>
-                            {isRobot ? (
-                              <img className="size-4" alt="" src={logos[id]} />
-                            ) : (
-                              <Folder />
-                            )}
+                            {isRobot ? <ChannelIcon channel={id} className="size-4" /> : <Folder />}
                             <span className="truncate">{label}</span>
                             {!query && (
                               <ChevronDown
@@ -271,20 +274,18 @@ function Directory({
                             );
                           })}
                         </SidebarMenu>
-                        {!group.length && (
-                          <p className="muted ml-[34px]">
-                            {query ? '没有匹配的机器人' : '暂无机器人'}
-                          </p>
+                        {!group.length && !query.trim() && (
+                          <p className="muted ml-[34px]">暂无机器人</p>
                         )}
                       </CollapsibleContent>
                     </SidebarGroup>
                   </Collapsible>
                 );
               })}
-              {!isRobot && !visible.length && (
+              {!visible.length && (!isRobot || query.trim()) && (
                 <div className="muted mt-8 text-center">
-                  {query ? '没有匹配的会话' : '暂无可选会话'}
-                  {query && (
+                  <p>{query.trim() ? '没有匹配的' + type : '暂无可选会话'}</p>
+                  {query.trim() && (
                     <Button variant="link" size="sm" onClick={() => setQuery('')}>
                       清除搜索
                     </Button>
@@ -300,7 +301,8 @@ function Directory({
 }
 
 function Facts({ session, robot, running, detail = false }) {
-  const source = { desktop: '桌面端', cli: 'Codex CLI' }[session.source] ?? '来源未确认';
+  const source =
+    { desktop: '桌面端', cli: agentName(session) + ' CLI' }[session.source] ?? '来源未确认';
   const state = session.detailStatus || session.availability;
   const id = ['会话 ID', <CopyField label="会话 ID" value={session.sessionId} />];
   const path = ['项目目录', <CopyField label="项目目录" value={session.cwd} />];
@@ -313,7 +315,6 @@ function Facts({ session, robot, running, detail = false }) {
       fields.push(
         ['机器人', robot.name],
         ['连接状态', <Connection robot={robot} running={running} />],
-        ['执行方式', '桌面共享'],
       );
     else fields.push(['绑定状态', '未绑定']);
   }
@@ -331,11 +332,18 @@ function Facts({ session, robot, running, detail = false }) {
           </Fragment>
         ))}
       </dl>
-      {detail && robot && (
+      {detail && (robot || session.agent !== 'claude') && (
         <section className="mt-4 pt-4 border-t border-(--border) grid gap-1">
-          <strong>桌面共享</strong>
-          <small>{readiness[session.readiness] ?? '快照未记录共享状态'}</small>
-          <p>{permission(robot.channel)}</p>
+          <strong>{agentName(session)} 原会话</strong>
+          {robot && <p>{permission(robot.channel)}</p>}
+          {session.agent !== 'claude' && (
+            <>
+              <p>{isBlocked(session) ? '收发前请在官方 Desktop 中保持原会话打开。' : codexHint}</p>
+              {readiness[session.readiness] && (
+                <small>桌面共享 · {readiness[session.readiness]}</small>
+              )}
+            </>
+          )}
         </section>
       )}
     </>
@@ -414,7 +422,22 @@ function Details(props) {
   );
 }
 
-function RobotView({ robot, session, running, go, show, open, retry }) {
+function RobotView({ robot, session, running, go, show, open, removed, reveal }) {
+  if (removed)
+    return (
+      <Empty className="min-h-80" role="status">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Bot />
+          </EmptyMedia>
+          <EmptyTitle>所选机器人已移除</EmptyTitle>
+          <EmptyDescription>请从机器人列表重新选择。</EmptyDescription>
+        </EmptyHeader>
+        <Button variant="outline" onClick={reveal}>
+          返回机器人列表
+        </Button>
+      </Empty>
+    );
   if (!robot)
     return (
       <Empty>
@@ -430,7 +453,13 @@ function RobotView({ robot, session, running, go, show, open, retry }) {
         <h1 tabIndex={-1}>{robot.name}</h1>
         <Connection robot={robot} running={running} />
         <div className="ml-auto flex items-center gap-2">
-          <Button size="sm" variant="outline" onClick={() => show('edit')}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={robot.channel === 'feishu'}
+            aria-describedby={robot.channel === 'feishu' ? 'edit-limit' : undefined}
+            onClick={() => show('edit')}
+          >
             <Pencil />
             编辑
           </Button>
@@ -446,6 +475,11 @@ function RobotView({ robot, session, running, go, show, open, retry }) {
           )}
         </div>
       </div>
+      {robot.channel === 'feishu' && (
+        <p className="muted mt-2" id="edit-limit">
+          飞书仅支持新建应用，暂不支持重新授权。
+        </p>
+      )}
       {session && running && ['error', 'disconnected'].includes(robot.status) && (
         <Alert
           variant={robot.status === 'error' ? 'destructive' : 'default'}
@@ -457,12 +491,10 @@ function RobotView({ robot, session, running, go, show, open, retry }) {
             {channels[robot.channel]}
             {robot.status === 'error' ? '连接失败' : '连接中断，正在重连'}
           </AlertTitle>
-          <AlertDescription className="flex! justify-between items-center! gap-3">
-            {session ? '绑定关系已保留。' : ''}恢复连接后才能收发消息。
-            <Button variant="outline" size="sm" onClick={retry}>
-              <RefreshCw />
-              重新连接
-            </Button>
+          <AlertDescription>
+            {robot.status === 'error'
+              ? '绑定关系已保留。请检查网络和授权，然后在右上角桥接菜单中重试所有失败的连接。'
+              : '绑定关系已保留。恢复连接后即可收发消息。'}
           </AlertDescription>
         </Alert>
       )}
@@ -483,22 +515,24 @@ function RobotView({ robot, session, running, go, show, open, retry }) {
         <CardContent>
           <div className="pair">
             <div className="endpoint">
-              <img alt="" src={logos[robot.channel]} />
+              <ChannelIcon channel={robot.channel} />
               <div>
                 <strong>{robot.name}</strong>
-                <small>
-                  AppID · <span>{robot.appId || '暂不可用'}</span>
-                </small>
+                {robot.appId && robot.channel !== 'weixin' && (
+                  <small>
+                    AppID · <span>{robot.appId}</span>
+                  </small>
+                )}
               </div>
             </div>
             <div className="joint">
               <Status state={session ? 'bound' : 'unbound'} />
             </div>
             <div className="endpoint flex-row-reverse text-right">
-              <img alt="" src={logos.codex} />
+              {session && <img alt="" src={logos[session.agent ?? 'codex']} />}
               <div>
                 <strong>{session ? titleOf(session) : '暂无会话'}</strong>
-                <small>Codex 会话</small>
+                <small>{session ? agentName(session) + ' 会话' : '尚未绑定'}</small>
               </div>
             </div>
           </div>
@@ -506,7 +540,7 @@ function RobotView({ robot, session, running, go, show, open, retry }) {
           {session ? (
             <Facts session={session} />
           ) : (
-            <p className="muted my-4">请在左栏打开 Codex，从中栏选中会话后绑定机器人。</p>
+            <p className="muted my-4">请在左栏打开 Codex 或 Claude，从中栏选中会话后绑定机器人。</p>
           )}
         </CardContent>
       </Card>
@@ -523,9 +557,8 @@ function RobotView({ robot, session, running, go, show, open, retry }) {
             {robot.messages.length ? (
               robot.messages.slice(-4).map((m, i) => (
                 <div className="event" key={i}>
-                  <img
-                    src={logos[!m.incoming && m.who === 'Codex' ? 'codex' : robot.channel]}
-                    alt=""
+                  <ChannelIcon
+                    channel={!m.incoming && m.who === 'Codex' ? 'codex' : robot.channel}
                   />
                   <strong className="truncate">
                     {m.incoming ? robot.name : m.who || robot.name}
@@ -632,7 +665,7 @@ function History({ robot }) {
                     : 'flex items-center gap-2'
                 }
               >
-                <img alt="" className="size-6 rounded-md" src={logos[logo]} />
+                <ChannelIcon className="size-6 rounded-md" channel={logo} />
                 <strong>{author}</strong>
                 <small>
                   {m.chat ? '经' + robot.name + '回复' + m.chat : m.meta}　{m.time}
@@ -656,14 +689,14 @@ function History({ robot }) {
   );
 }
 
-function SessionView({ robot, session, running, go, show, open, pending }) {
+function SessionView({ robot, session, running, go, show, open, pending, tab, stale }) {
   if (!session)
     return (
-      <p className="empty-state muted">{sessions.length ? '请从中栏选择会话' : '暂无可选会话。'}</p>
+      <p className="empty-state muted">
+        {sessions.some(s => (s.agent ?? 'codex') === tab) ? '请从中栏选择会话' : '暂无可选会话'}
+      </p>
     );
-  const disabled =
-    (session.detailStatus || session.availability) !== 'available' ||
-    ['busy', 'unavailable'].includes(session.availability);
+  const disabled = isBlocked(session) || stale;
   return (
     <>
       <div className="flex items-start justify-between gap-3">
@@ -691,11 +724,17 @@ function SessionView({ robot, session, running, go, show, open, pending }) {
           </>
         )}
       </div>
-      {disabled && (
+      {!robot && !stale && !isBlocked(session) && session.agent !== 'claude' && (
+        <div className="flex items-center gap-2 mt-3">
+          <Status state={session.detailStatus || session.availability} />
+          <p className="muted">{codexHint}</p>
+        </div>
+      )}
+      {isBlocked(session) && (
         <Alert data-tone="warning" className="mt-5">
           <CircleAlert />
           <AlertTitle>
-            {session.availability === 'busy' ? 'Codex 会话正忙' : '会话暂不可用'}
+            {session.availability === 'busy' ? agentName(session) + ' 会话正忙' : '会话暂不可用'}
           </AlertTitle>
           <AlertDescription>请在任务结束或会话恢复后刷新列表。</AlertDescription>
         </Alert>
@@ -724,7 +763,7 @@ function SessionView({ robot, session, running, go, show, open, pending }) {
               </EmptyDescription>
             </EmptyHeader>
             {!robot && (
-              <div className="flex justify-center flex-wrap gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 <Button disabled={disabled} onClick={() => show('bind')}>
                   <Link2 />
                   绑定已有机器人
@@ -740,12 +779,27 @@ function SessionView({ robot, session, running, go, show, open, pending }) {
 }
 
 function App() {
-  const [robots, setRobots] = useState(initialRobots);
+  const [robots, setRobots] = useState(() =>
+    scene === 'removed' ? initialRobots.filter(r => r.name !== '报告助手') : initialRobots,
+  );
   const [running, setRunning] = useState(snapshot?.running ?? true);
-  const [tab, setTab] = useState(bindPreview ? 'codex' : 'robot');
-  const [selectedRobot, setRobot] = useState(robots[0]?.id);
-  const [selectedSession, setSession] = useState(bindPreview ? sessions[0].sessionId : null);
-  const [dialog, setDialog] = useState(bindPreview ? 'bind' : null);
+  const sessionPreview = ['codex', 'weixin', 'refresh-error'].includes(scene);
+  const [tab, setTab] = useState(
+    scene === 'list-error' ? 'claude' : bindPreview || sessionPreview ? 'codex' : 'robot',
+  );
+  const [selectedRobot, setRobot] = useState(() => {
+    if (scene === 'removed' || scene === 'feishu')
+      return initialRobots.find(r => r.channel === 'feishu')?.id;
+    if (scene === 'reconnect') return robots.find(r => r.status === 'disconnected')?.id;
+    return robots[0]?.id;
+  });
+  const [selected, setSelected] = useState({
+    codex: bindPreview ? sessions[0].sessionId : sessionPreview ? sessions[2].sessionId : null,
+  });
+  const selectedSession = selected[tab];
+  const [dialog, setDialog] = useState(
+    scene === 'weixin' ? 'preview-weixin' : bindPreview ? 'bind' : null,
+  );
   const opener = useRef(null);
   const main = useRef(null);
   const focusResult = useRef(false);
@@ -808,9 +862,19 @@ function App() {
     }, 0);
     return () => clearTimeout(timer);
   }, [dialog]);
-  const [queries, search] = useState({ robot: '', codex: '', claude: '' });
+  const [queries, search] = useState({
+    robot: scene === 'removed' ? '报告助手' : '',
+    codex: scene === 'refresh-error' ? '绑定' : '',
+    claude: '',
+  });
   const [pending, setPending] = useState({});
-  const [refreshing, setRefreshing] = useState(false);
+  const [failure, setFailure] = useState(
+    scene === 'list-error' ? 'claude' : scene === 'refresh-error' ? 'codex' : null,
+  );
+  const [loading, setLoading] = useState({});
+  const refreshing = !!loading[tab];
+  const firstFailure = failure === tab && scene === 'list-error';
+  const stale = failure === tab && !firstFailure;
   const isRobot = tab === 'robot';
   const robot = robots.find(x =>
     isRobot ? x.id === selectedRobot : selectedSession && x.sessionId === selectedSession,
@@ -839,7 +903,7 @@ function App() {
     toast.dismiss();
     if (!id) return;
     if (next === 'robot') setRobot(id);
-    else setSession(id);
+    else setSelected(old => ({ ...old, [next]: id }));
     const q = queries[next].trim().toLowerCase();
     const target =
       next === 'robot' ? robots.find(x => x.id === id) : sessions.find(x => x.sessionId === id);
@@ -861,23 +925,23 @@ function App() {
     show(null);
     toast.success(message);
   }
-  function retry() {
-    focusHeading();
-    setRobots(robots.map(x => (x.id === robot.id ? { ...x, status: 'connected' } : x)));
-    toast.success('已模拟恢复连接');
-  }
   function refresh() {
     if (refreshing) return;
-    setRefreshing(true);
+    setLoading(old => ({ ...old, [tab]: true }));
     setTimeout(() => {
-      setRefreshing(false);
-      toast('已刷新离线列表，未连接 Codex。');
+      setLoading(old => ({ ...old, [tab]: false }));
+      setFailure(old => (old === tab ? null : old));
+      toast('已刷新离线列表，未连接 ' + (tab === 'claude' ? 'Claude Code' : 'Codex') + '。');
     }, 550);
   }
-  const props = { robot, session, running, open, show, retry };
+  function reveal() {
+    setDirectoryOpen(true);
+    requestAnimationFrame(() => document.querySelector('#directory input')?.focus());
+  }
+  const props = { robot, session, running, open, show };
   const last = snapshot?.lastDelivery;
   const heading = isRobot ? '机器人' : tab === 'codex' ? 'Codex 会话' : 'Claude Code 会话';
-  const current = isRobot ? robot?.name : tab === 'codex' && session ? titleOf(session) : null;
+  const current = isRobot ? robot?.name : session ? titleOf(session) : null;
   return (
     <div className="preview" data-directory={directoryOpen ? 'open' : 'closed'}>
       <header className="topbar">
@@ -926,9 +990,36 @@ function App() {
             </BreadcrumbList>
           </Breadcrumb>
         </div>
-        <small className="whitespace-nowrap">
-          {snapshot && !bindPreview ? '本机快照 · ' + snapshot.date : '示例数据'}
-        </small>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground"
+              aria-label="切换演示场景"
+            >
+              {snapshot && !bindPreview ? '本机快照 · ' + snapshot.date : '示例数据'}
+              <ChevronDown />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-52">
+            <DropdownMenuLabel>离线演示</DropdownMenuLabel>
+            <p className="muted px-2 pb-2">切换后重置示例数据。</p>
+            <DropdownMenuSeparator />
+            {Object.entries(scenes).map(([key, label]) => (
+              <DropdownMenuItem
+                key={key}
+                aria-current={key === (scene || 'demo')}
+                className="aria-[current=true]:bg-muted"
+                onSelect={() => {
+                  location.search = key;
+                }}
+              >
+                {label}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="sm" variant="outline" className="mr-6">
@@ -950,21 +1041,19 @@ function App() {
                   : ''}
             </p>
             <DropdownMenuSeparator />
-            {running && robots.some(x => ['error', 'disconnected'].includes(x.status)) && (
+            {running && robots.some(x => x.sessionId && x.status === 'error') && (
               <DropdownMenuItem
                 onSelect={() => {
                   setRobots(
                     robots.map(x =>
-                      ['error', 'disconnected'].includes(x.status)
-                        ? { ...x, status: 'connected' }
-                        : x,
+                      x.sessionId && x.status === 'error' ? { ...x, status: 'connected' } : x,
                     ),
                   );
-                  toast.success('已模拟重试失败的连接');
+                  toast.success('已模拟重试所有失败的连接');
                 }}
               >
                 <RefreshCw />
-                重试失败的连接
+                重试所有失败的连接
               </DropdownMenuItem>
             )}
             <DropdownMenuItem
@@ -988,7 +1077,7 @@ function App() {
             key={id}
             variant="ghost"
             aria-current={id === tab}
-            aria-label={id === 'claude' ? 'Claude Code，尚未接入' : name}
+            aria-label={id === 'claude' ? 'Claude Code' : name}
             onClick={() => {
               setDirectoryOpen(true);
               navigate(id);
@@ -1000,8 +1089,9 @@ function App() {
         ))}
       </nav>
       <Directory
+        key={tab}
         hidden={!directoryOpen}
-        {...{ robots, robot, session, tab, open }}
+        {...{ robots, robot, session, tab, open, firstFailure, refreshing }}
         query={queries[tab]}
         setQuery={v => search({ ...queries, [tab]: v })}
         select={id => navigate(tab, id)}
@@ -1014,30 +1104,45 @@ function App() {
         key={tab + (isRobot ? selectedRobot : selectedSession)}
       >
         <div className="paper">
-          {refreshing && tab === 'codex' && (
+          {refreshing && (
             <div role="status" className="flex items-center gap-2 text-muted-foreground mb-4">
               <Spinner aria-hidden="true" />
               正在刷新会话…
             </div>
           )}
+          {failure === tab && !refreshing && (
+            <Alert variant="destructive" data-tone="error" className="mb-5">
+              <CircleAlert />
+              <AlertTitle>{firstFailure ? '无法读取会话列表' : '会话列表刷新失败'}</AlertTitle>
+              <AlertDescription className="flex! justify-between items-center! gap-3">
+                {firstFailure
+                  ? '请检查本机服务后重试。'
+                  : '当前显示上次成功读取的会话，请重试后再绑定。'}
+                <Button variant="outline" size="sm" onClick={refresh}>
+                  <RefreshCw />
+                  重试
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
           {isRobot ? (
-            <RobotView {...props} go={() => navigate('codex', session.sessionId)} />
-          ) : tab === 'claude' ? (
-            <div className="empty-state">
-              <img src={logos.claude} alt="" className="size-12 rounded-xl" />
-              <h1 tabIndex={-1}>Claude Code 尚未接入</h1>
-              <p className="muted">当前可查看 Codex 会话。</p>
-              <Button variant="outline" onClick={() => navigate('codex')}>
-                返回 Codex
-              </Button>
-            </div>
-          ) : (
-            <SessionView
-              key={selectedSession}
+            <RobotView
               {...props}
-              pending={receipt}
-              go={() => navigate('robot', robot.id)}
+              removed={!!selectedRobot && !robot}
+              reveal={reveal}
+              go={() => navigate(session.agent ?? 'codex', session.sessionId)}
             />
+          ) : (
+            !firstFailure && (
+              <SessionView
+                key={selectedSession}
+                tab={tab}
+                stale={stale}
+                {...props}
+                pending={receipt}
+                go={() => navigate('robot', robot.id)}
+              />
+            )
           )}
         </div>
       </main>
@@ -1047,8 +1152,9 @@ function App() {
           confirm={() => save({ ...robot, sessionId: null, messages: [] }, '会话已解绑')}
         />
       )}
-      {dialog === 'bind' && (
+      {(dialog === 'bind' || dialog === 'preview-weixin') && (
         <Bind
+          previewWeixin={dialog === 'preview-weixin'}
           {...{ close, robots, session, open }}
           pending={receipt}
           save={chosen =>
@@ -1076,7 +1182,7 @@ function App() {
 const root = document.getElementById('root');
 createRoot(root).render(
   <TooltipProvider delayDuration={350}>
-    <App />
+    {scene === 'ding-chat' ? <DingChat /> : <App />}
     <Toaster closeButton />
   </TooltipProvider>,
 );

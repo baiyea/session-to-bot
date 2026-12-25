@@ -1,6 +1,8 @@
+import { logos } from './data';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import {
+  Bot,
   Check,
   Copy,
   CircleCheck,
@@ -97,5 +99,14 @@ export function Status({ state, prefix = '', variant = 'plain' }) {
     </Badge>
   ) : (
     content
+  );
+}
+
+export function ChannelIcon({ channel, className }) {
+  const src = logos[channel];
+  return src ? (
+    <img src={src} alt="" className={className} />
+  ) : (
+    <Bot aria-hidden className={className} />
   );
 }

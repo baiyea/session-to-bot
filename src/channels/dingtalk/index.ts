@@ -6,7 +6,13 @@ import { dingTalkPort } from './adapter.js';
 
 export function dingtalk(): Channel {
   return {
-    description: { id: 'dingtalk', name: '钉钉', setup: 'manual', fields: fields },
+    description: {
+      id: 'dingtalk',
+      name: '钉钉',
+      setup: 'manual',
+      bindingHint: '能使用机器人的成员共享原会话上下文和本机执行权限。群聊回复对群成员可见。',
+      fields,
+    },
     publicAppId: robot => dingTalkPort().publicId(robot.credentials),
     schema,
     auth: auth,

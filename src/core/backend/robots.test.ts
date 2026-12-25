@@ -12,6 +12,7 @@ it('separates setup, test, binding and connection lifetime', async () => {
     disconnect = vi.fn(async () => {}),
     test = vi.fn();
   const channel = {
+    description: { id: 'fake', name: 'Fake', setup: 'manual', fields: [] },
     schema: z.strictObject({ account: z.string() }),
     auth: {
       start: async ({ account }) => ({
@@ -95,6 +96,31 @@ it('invalidates replies across transport reconnect and retains a saved binding o
     expect(receive.mock.calls[1][0].current()).toBe(true);
     await registry.setRunning(false);
     expect(receive.mock.calls[1][0].current()).toBe(false);
+  } finally {
+    await store.close();
+  }
+});
+
+it('rejects changes to a create-only channel before authorizing', async () => {
+  const store = await openConfig(mkdtempSync(join(tmpdir(), 'stb-')));
+  try {
+    const robot = { id: 'r', name: 'Demo', account: 'x', credentials: {}, channelId: 'fake' };
+    const binding = { id: 'b', robotId: robot.id, agent: 'a', sessionId: 's' };
+    await store.updateConfig(c => {
+      c.robots.push(robot);
+      c.bindings.push(binding);
+    });
+    const start = vi.fn();
+    const registry = robots(
+      store,
+      new Map([['fake', { description: { editDisabledReason: 'Create only' }, auth: { start } }]]),
+      () => {},
+    );
+    const update = { platform: 'fake', robotId: robot.id };
+    await expect(registry.setup(update)).rejects.toMatchObject({ code: 'not_supported' });
+    await expect(registry.validate(update)).rejects.toMatchObject({ code: 'not_supported' });
+    expect(start).not.toHaveBeenCalled();
+    expect(store.readConfig()).toMatchObject({ robots: [robot], bindings: [binding] });
   } finally {
     await store.close();
   }
