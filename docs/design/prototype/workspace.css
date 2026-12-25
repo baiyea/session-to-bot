@@ -246,7 +246,7 @@ main {
   gap: clamp(8px, 1.4cqw, 12px);
   min-width: 0;
 }
-.endpoint img {
+.endpoint :is(img, svg) {
   width: clamp(32px, 4.5cqw, 40px);
   aspect-ratio: 1;
   flex: none;
@@ -339,7 +339,7 @@ main {
 .event time {
   font-variant-numeric: tabular-nums;
 }
-.event img {
+.event :is(img, svg) {
   width: 20px;
   height: 20px;
 }
@@ -388,15 +388,6 @@ main {
 .modal [data-slot='dialog-footer'] {
   align-items: center;
   flex-wrap: wrap;
-}
-.modal [data-slot='accordion-trigger'] {
-  align-items: center;
-}
-.modal [data-slot='accordion-content'] {
-  padding: 4px;
-}
-.modal [data-slot='accordion-content'] > div {
-  padding-bottom: 8px;
 }
 .modal [data-invalid='true'] input {
   color: var(--foreground);
@@ -476,9 +467,6 @@ main {
   text-align: left;
 }
 
-.modal [data-slot='accordion-trigger'] {
-  padding-block: clamp(8px, 1.4dvh, 12px);
-}
 .modal [aria-busy='true'] {
   cursor: wait;
   opacity: 0.7;
@@ -487,4 +475,9 @@ main {
   outline: 2px solid var(--ring);
   outline-offset: 4px;
   border-radius: 4px;
+}
+.modal-body > [data-slot='radio-group'] {
+  flex-shrink: 1;
+  min-height: 92px;
+  scrollbar-width: thin;
 }

@@ -1,0 +1,383 @@
+.ding-sim {
+  --blue: #165dce;
+  --soft: #eef5ff;
+  display: grid;
+  grid-template-rows: 60px minmax(0, 1fr) 36px;
+  height: 100dvh;
+  min-width: 900px;
+  min-height: 560px;
+  background: var(--sidebar);
+}
+.ding-sim header {
+  background: white;
+}
+.ding-sim h1,
+.ding-sim h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+.ding-offline {
+  color: var(--secondary-text);
+  font-size: 12px;
+  background: var(--muted);
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+.ding-modes {
+  padding: 3px;
+  background: var(--muted);
+  border-radius: 9px;
+}
+.ding-modes button {
+  padding: 5px 16px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--secondary-text);
+}
+.ding-modes button[aria-pressed='true'] {
+  background: white;
+  color: var(--foreground);
+  font-weight: 600;
+  box-shadow: 0 1px 3px #0002;
+}
+.ding-modes button:hover {
+  color: var(--blue);
+}
+.ding-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(350px, 33vw, 460px);
+  gap: 16px;
+  padding: 16px 20px 0;
+}
+.ding-columns section {
+  display: grid;
+  min-height: 0;
+  grid-template-rows: 68px minmax(0, 1fr) auto;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.ding-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border);
+}
+.ding-heading h2 span {
+  vertical-align: 2px;
+  margin-left: 9px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 400;
+  border: 1px solid #ccc;
+  color: var(--muted-foreground);
+  border-radius: 12px;
+}
+.ding-log,
+.ding-events {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.ding-log {
+  padding: 6px 22px 20px;
+}
+.ding-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 22px;
+}
+.ding-message > div {
+  max-width: 80%;
+}
+.ding-message > img,
+.ding-me {
+  margin-top: 22px;
+}
+.ding-me {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  background: #f4e6da;
+  color: #85552d;
+  border-radius: 10px;
+}
+.ding-message p {
+  padding: 10px 15px;
+  font-size: 15px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  border-radius: 4px 16px 16px 16px;
+  background: #f3f3f5;
+  color: #191c21;
+}
+.ding-message[data-mine='true'] {
+  flex-direction: row-reverse;
+}
+.ding-message[data-mine='true'] time {
+  text-align: right;
+}
+.ding-message[data-mine='true'] p {
+  background: #cfe1ff;
+  border-radius: 16px 4px 16px 16px;
+}
+.ding-sim time,
+.ding-offset {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  line-height: 18px;
+  display: block;
+  margin-bottom: 4px;
+}
+.ding-compose {
+  margin: 12px 18px 18px;
+  border: 1px solid #d6d9df;
+  padding: 14px;
+  border-radius: 18px;
+}
+.ding-compose:focus-within {
+  border-color: #70a1f5;
+}
+.ding-compose textarea {
+  display: block;
+  width: 100%;
+  height: clamp(54px, 9vh, 120px);
+  padding: 0 4px;
+  outline: none;
+  font-size: 15px;
+  resize: none;
+}
+.ding-compose textarea::placeholder {
+  color: #848890;
+}
+.ding-compose .ding-send {
+  background: var(--blue);
+  color: white;
+  padding: 0 18px;
+}
+.ding-compose .ding-send:hover {
+  background: #104da9;
+}
+.ding-compose .ding-send:disabled {
+  background: #eff0f2;
+  color: #808692;
+  opacity: 1;
+}
+.ding-sim select {
+  font-size: 13px;
+  background: white;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+.ding-sim header select {
+  min-width: 144px;
+}
+.ding-trace .ding-heading select {
+  min-width: 0;
+  max-width: 55%;
+}
+.ding-events {
+  padding: 16px 12px 6px;
+}
+.ding-stamp {
+  padding: 0 12px 6px 54px;
+}
+.ding-step {
+  position: relative;
+  display: grid;
+  width: 100%;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  gap: 12px;
+  text-align: left;
+  padding: 10px 12px 14px;
+  border-radius: 10px;
+}
+.ding-step:hover {
+  background: var(--sidebar);
+}
+.ding-step[aria-current] {
+  background: var(--soft);
+}
+.ding-step[aria-current] strong {
+  color: var(--blue);
+}
+.ding-step strong,
+.ding-step small {
+  display: block;
+}
+.ding-step strong {
+  font-weight: 600;
+  font-size: 14px;
+}
+.ding-step small {
+  margin-top: 2px;
+  color: var(--secondary-text);
+}
+.ding-node {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #e5efff;
+  color: var(--blue);
+}
+.ding-events li:not(:last-child) .ding-step::after {
+  position: absolute;
+  content: '';
+  left: 26px;
+  top: 40px;
+  height: calc(100% - 30px);
+  border-left: 2px solid #d9e6fa;
+}
+.ding-offset {
+  color: var(--secondary-text);
+}
+.ding-sim [data-tone='success'] {
+  --blue: var(--success);
+  --soft: var(--success-bg);
+}
+.ding-sim [data-tone='wait'] {
+  --blue: var(--warning);
+  --soft: var(--warning-bg);
+}
+.ding-sim [data-tone='error'] {
+  --blue: var(--destructive);
+  --soft: var(--error-bg);
+}
+.ding-step[data-tone] .ding-node {
+  background: var(--soft);
+}
+.ding-step[aria-current] .ding-node {
+  background: var(--blue);
+  color: white;
+}
+.ding-step[data-future='true'] :is(time, strong, small, .ding-offset) {
+  color: var(--muted-foreground);
+}
+.ding-step[data-future='true'] .ding-node {
+  color: var(--muted-foreground);
+  background: var(--muted);
+}
+.ding-step[data-future='true'] small {
+  visibility: hidden;
+}
+.ding-trace {
+  container: trace / size;
+}
+@container trace (height < 725px) {
+  .ding-step {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .ding-events li:not(:last-child) .ding-step::after {
+    top: 36px;
+  }
+}
+@container trace (height < 625px) {
+  .ding-step:not([aria-current]) small {
+    display: none;
+  }
+}
+.ding-play {
+  padding: 16px 20px 18px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.ding-play [role='status'] {
+  color: var(--blue);
+  font-weight: 500;
+}
+.ding-play input {
+  display: block;
+  cursor: pointer;
+  width: 100%;
+  margin: 9px 0 14px;
+  accent-color: var(--blue);
+}
+.ding-sim footer {
+  padding: 0 22px;
+  align-content: center;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+@media (max-height: 760px) {
+  .ding-sim {
+    grid-template-rows: 52px minmax(0, 1fr) 30px;
+  }
+  .ding-columns {
+    padding: 10px 12px 0;
+    gap: 12px;
+  }
+  .ding-columns section {
+    grid-template-rows: 56px minmax(0, 1fr) auto;
+  }
+  .ding-compose {
+    margin: 6px 12px 12px;
+    padding: 9px;
+  }
+  .ding-message {
+    margin-top: 10px;
+  }
+  .ding-message p {
+    padding: 8px 13px;
+    font-size: 14px;
+  }
+  .ding-events {
+    padding-top: 6px;
+  }
+  .ding-step {
+    padding-top: 5px;
+    padding-bottom: 5px;
+  }
+  .ding-step time,
+  .ding-step small {
+    margin: 0;
+  }
+  .ding-events li:not(:last-child) .ding-step::after {
+    top: 35px;
+  }
+  .ding-play {
+    padding: 9px 16px;
+  }
+  .ding-play input {
+    margin: 4px 0 8px;
+  }
+}
+@media (max-height: 675px) {
+  .ding-log {
+    padding: 0 16px 8px;
+  }
+  .ding-message {
+    margin-top: 6px;
+  }
+  .ding-message p {
+    padding: 6px 12px;
+  }
+  .ding-message > div {
+    max-width: calc(100% - 52px);
+  }
+  .ding-compose textarea {
+    height: 42px;
+  }
+}
+@container trace (height < 805px) {
+  .ding-events:has(li:nth-child(7)) .ding-step:not([aria-current]) small {
+    display: none;
+  }
+}
+@container trace (height < 590px) {
+  .ding-events:has(li:nth-child(7)) .ding-step {
+    padding-block: 2px;
+  }
+  .ding-events:has(li:nth-child(7)) .ding-step::after {
+    top: 32px;
+  }
+}

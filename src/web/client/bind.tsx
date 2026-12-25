@@ -37,6 +37,7 @@ export function CreateButtons({ channels, open, disabled, compact }: CreateProps
 }
 type Props = CreateProps & {
   session: Data<'agents.session.show'>;
+  executionHint?: string;
   robots: Data<'channel.robot.list'>;
   peers: Map<string, string>;
   chosen?: string;
@@ -48,6 +49,7 @@ type Props = CreateProps & {
 };
 export function BindDialog({
   session,
+  executionHint,
   robots,
   channels,
   peers,
@@ -72,6 +74,7 @@ export function BindDialog({
     conflict ||
     (selected && !available(selected) ? '所选机器人已被占用或不可用，请刷新列表。' : '');
   const options = robots.toSorted((a, b) => Number(available(b.id)) - Number(available(a.id)));
+  const platform = channels.find(c => c.id === robots.find(r => r.id === selected)?.channelId);
   useLayoutEffect(() => {
     choices.current
       ?.querySelector('[aria-checked="true"]')
@@ -119,7 +122,10 @@ export function BindDialog({
           <DialogDescription>选择空闲机器人，绑定到「{session.name}」。</DialogDescription>
         </DialogHeader>
         <div className="modal-body">
-          <p>能使用机器人的成员将共享原会话上下文和本机执行权限，群聊回复对群成员可见。</p>
+          <p aria-live="polite">
+            {platform?.bindingHint ?? '选择机器人后，请核对使用范围与本机执行权限。'}
+          </p>
+          {executionHint && <p>{executionHint}</p>}
           <p className="muted">
             {session.cwd} · {session.id}
           </p>

@@ -15,11 +15,34 @@ const mocks = vi.hoisted(() => ({
   requestControl: vi.fn<(request: ControlRequest) => Promise<ControlResponse>>(),
   openAdminBrowser: vi.fn(),
   quit: vi.fn(),
+  packaged: false,
+  reopen: undefined as (() => void) | undefined,
+  unsubscribe: vi.fn(),
+}));
+
+vi.mock('node:sea', () => ({ isSea: () => mocks.packaged }));
+vi.mock('./mac-reopen.js', () => ({
+  listenForReopen(callback: () => void) {
+    mocks.reopen = callback;
+    return mocks.unsubscribe;
+  },
+}));
+vi.mock('./update/install.js', () => ({
+  recoverInstallOnLaunch: () => {
+    delete process.env.SESSION_TO_BOT_UPDATE_REOPEN;
+    return false;
+  },
+  isInstallInProgress: () => false,
+}));
+vi.mock('./update/menu.js', () => ({
+  createUpdateMenu: () => ({ start() {}, state: () => ({}), close() {} }),
 }));
 
 vi.mock('@trayjs/trayjs', () => ({
   Tray: class {
     constructor(options: TrayOptions) {
+      if (mocks.packaged && process.platform === 'darwin')
+        expect(mocks.reopen).toBeTypeOf('function');
       mocks.click = options.onClicked!;
       mocks.menuRequested = options.onMenuRequested;
     }
@@ -56,8 +79,75 @@ beforeEach(async () => {
 
 afterEach(() => {
   mocks.close();
+  mocks.packaged = false;
+  mocks.reopen = undefined;
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
+
+async function launchMac(updating = false) {
+  mocks.close();
+  vi.resetModules();
+  mocks.packaged = true;
+  vi.stubEnv('SESSION_TO_BOT_UPDATE_REOPEN', updating ? 'test' : undefined);
+  await import('./main.js');
+  mocks.ready();
+  await setImmediate();
+}
+
+it.runIf(process.platform === 'darwin')(
+  'starts the bridge and opens the page without waiting for connections, then only opens on reopen',
+  async () => {
+    const bridge = Promise.withResolvers<ControlResponse>();
+    const url = 'http://127.0.0.1:32100/#bootstrap=first';
+    mocks.requestControl.mockImplementation(async request =>
+      request.command === 'start' ? bridge.promise : { ok: true, data: { url } },
+    );
+    await launchMac();
+    expect(mocks.openAdminBrowser).toHaveBeenCalledExactlyOnceWith(url);
+    bridge.resolve(success);
+    await setImmediate();
+    mocks.reopen!();
+    await setImmediate();
+    expect(mocks.requestControl.mock.calls.flat()).toEqual([
+      { command: 'start' },
+      { command: 'web.open' },
+      { command: 'web.open' },
+    ]);
+    expect(mocks.openAdminBrowser).toHaveBeenCalledTimes(2);
+    mocks.close();
+    expect(mocks.unsubscribe).toHaveBeenCalledOnce();
+  },
+);
+
+it.runIf(process.platform === 'darwin')(
+  'leaves update relaunch idle and allows manual reopen',
+  async () => {
+    await launchMac(true);
+    expect(mocks.requestControl).not.toHaveBeenCalled();
+    mocks.reopen!();
+    await setImmediate();
+    expect(mocks.requestControl).toHaveBeenCalledExactlyOnceWith({ command: 'web.open' });
+  },
+);
+
+it.runIf(process.platform === 'darwin')(
+  'allows retry after automatic browser launch fails',
+  async () => {
+    mocks.requestControl.mockResolvedValueOnce({
+      ok: false,
+      code: 'unavailable',
+      message: '启动失败',
+    });
+    mocks.requestControl.mockResolvedValue({ ok: true, data: { url: 'http://127.0.0.1:32100/' } });
+    mocks.openAdminBrowser.mockRejectedValueOnce(new Error('failed'));
+    await launchMac();
+    expect(mocks.openAdminBrowser).toHaveBeenCalledOnce();
+    mocks.reopen!();
+    await setImmediate();
+    expect(mocks.openAdminBrowser).toHaveBeenCalledTimes(2);
+  },
+);
 
 it.runIf(process.platform === 'win32')(
   'prepares the first popup and preserves its native handle across unchanged polls',

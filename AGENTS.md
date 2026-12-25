@@ -17,6 +17,8 @@ SessionToBot 在本机将钉钉、飞书和可选的微信机器人接入 Codex 
 flowchart TD
   CLI[stb 终端] --> IPC[requestControl]
   Tray[原生托盘] --> IPC
+  Mac[macOS 应用正常启动] -->|start 和 web.open| Tray
+  Reopen[macOS 再次双击] -->|仅 web.open| Tray
   Tray --> Update[整包更新助手]
   Update -->|检查后台和空闲退出| IPC
   Browser[React 管理页] -->|同源 POST| Web[Hono 会话与 CSRF]
@@ -45,6 +47,8 @@ flowchart TD
   History -.追加中.-> Maintenance
   Bridge --> Check{绑定与连接有效}
   Check -->|是| Agent[Agent 执行原会话]
+  Check -.渠道和 Agent 均支持时发接收回执.-> Reply
+  Agent -.确认转发满 10 秒时检查一次进度.-> Reply
   Agent --> Reply{逐段复核原绑定与连接}
   Reply -->|通过| Send[原路提交]
   Send --> Platform
@@ -54,6 +58,8 @@ flowchart TD
 ```
 
 渠道只连接已绑定且桥接开启的机器人。钉钉按单聊用户或原群回复，飞书按原消息回复并保留话题，微信核对本人、回复凭据和时间窗口。更换绑定不取消已交出的 Agent 调用，旧结果不可提交。重复投递独立执行。历史尽力写入，不去重、不恢复、不补发。Codex 在适配器内核对 Desktop 身份、持锁和同轮结果。Claude Code 核验原目录、占用与会话 ID。
+
+分阶段回执由渠道连接与 Agent 共同启用。目前仅用于钉钉绑定 Codex。接收回执独立于转发。确认提交后满 10 秒检查本轮保存的进展，结果优先。终态与网络错误的判定留在 Agent 适配器。
 
 ## 客户端整包更新
 

@@ -79,6 +79,8 @@ const session = named.extend({
 const description = named.extend({
   setup: z.enum(['manual', 'qr']),
   setupHint: id.optional(),
+  editDisabledReason: id.optional(),
+  bindingHint: id.optional(),
   webAuth: z.boolean().optional(),
   fields: z.array(
     z.strictObject({

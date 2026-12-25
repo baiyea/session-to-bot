@@ -15,6 +15,7 @@ export const create: Channel['create'] = (robot, receive, state) => {
     },
   );
   return {
+    executionReceipts: true,
     connect: () =>
       adapter.connect(async message => {
         receive(message);

@@ -17,7 +17,11 @@ if (process.argv.includes('--mac') && !mac) throw new Error('dist:mac 需要 mac
 if (process.argv.includes('--win-x64') && targetArch !== 'x64') throw new Error('dist:win 需要 macOS 或 Windows x64')
 const appName = 'SessionToBot'
 const repository = process.cwd()
-const release = resolve('release')
+const developerId = process.argv.includes('--developer-id')
+const identity = process.env.STB_MAC_SIGNING_IDENTITY
+if (developerId && (!mac || !identity || !/^[A-F0-9]{40}$/i.test(identity) || !process.env.STB_MAC_STAGE))
+  throw new Error('请通过 pnpm run dist:mac:notarized 构建公证包')
+const release = developerId ? resolve(process.env.STB_MAC_STAGE!) : resolve('release')
 const stage = mkdtempSync(join(tmpdir(), 'session-to-bot-package-'))
 const bundle = join(stage, mac ? appName + '.app' : appName)
 const entryFolder = mac ? join(bundle, 'Contents', 'MacOS') : bundle
@@ -165,6 +169,12 @@ try {
   let artifact: string
   const stem = 'session-to-bot-' + manifest.version + '-' + targetPlatform + '-' + targetArch
   if (mac) {
+    const reopen = join(app, 'dist', 'tray', 'mac-reopen.node')
+    const headers = resolve(dirname(runtime.executable), '..', 'include', 'node')
+    run('/usr/bin/clang', ['-arch', targetArch === 'x64' ? 'x86_64' : targetArch,
+      '-mmacosx-version-min=13.5', '-bundle', '-fobjc-arc', '-framework', 'AppKit', '-undefined', 'dynamic_lookup',
+      '-I', headers, 'src/tray/mac-reopen.m', '-o', reopen])
+    if (!developerId) run('codesign', ['--sign', '-', '--force', reopen])
     writeFileSync(join(app, 'bin', 'stb'), [
       '#!/bin/sh',
       'app_dir="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"',
@@ -185,11 +195,25 @@ try {
       '<key>LSUIElement</key><true/>',
       '</dict></plist>',
     ].join('\n'))
-    run('codesign', ['--sign', '-', '--force', '--deep', bundle])
+    const verifyIdentity = (file: string) => run('/usr/bin/codesign', [
+      '--verify', '--strict', '-R=anchor apple generic and certificate leaf = H"' + identity + '"', file,
+    ])
+    if (developerId) {
+      const flags = ['--force', '--timestamp', '--options', 'runtime', '--sign', identity!]
+      const tray = join(app, 'node_modules', '@trayjs', 'darwin-' + targetArch, 'bin', 'tray')
+      for (const file of [tray, reopen]) run('/usr/bin/codesign', [...flags, file])
+      run('/usr/bin/codesign', [...flags, '--entitlements', 'scripts/mac-entitlements.plist', bundle])
+      // Hardened runtime validates the native module against the launcher's team.
+      for (const file of [tray, reopen, bundle]) verifyIdentity(file)
+    } else run('codesign', ['--sign', '-', '--force', '--deep', bundle])
     run('codesign', ['--verify', '--deep', '--strict', bundle])
     symlinkSync('/Applications', join(stage, 'Applications'))
     artifact = join(release, stem + '.dmg')
     run('hdiutil', ['create', '-ov', '-format', 'UDZO', '-fs', 'HFS+', '-volname', appName, '-srcfolder', stage, artifact])
+    if (developerId) {
+      run('/usr/bin/codesign', ['--timestamp', '--sign', identity!, artifact])
+      verifyIdentity(artifact)
+    }
   } else {
     writeFileSync(join(bundle, 'stb.cmd'),
       '@echo off\r\n"%~dp0SessionToBot.exe" "%~dp0app\\dist\\cli\\main.js" %*\r\n')
@@ -204,7 +228,8 @@ try {
     console.log(file)
     console.log('SHA-256 ' + digest)
   }
-  await record(artifact)
+  // Stapling changes the disk image. Only publish the digest of its final bytes.
+  if (!developerId) await record(artifact)
   if (win && process.argv.includes('--setup')) await record(windowsSetup(version, stem))
 } finally {
   rmSync(stage, { recursive: true, force: true })

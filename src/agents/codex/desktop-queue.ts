@@ -4,13 +4,21 @@ import type {
   QueueRef,
   QueueSubmission,
 } from './contracts.js';
-import type {SessionRef} from '../../core/models.js';
+import type { SessionRef } from '../../core/models.js';
 import { CodexRpcResponseError, openAppServer, type Rpc } from './app-server.js';
 import { desktopWriter } from './desktop-readiness.js';
 import { initializeCodex } from './agent.js';
+import { summarizeProgress } from './progress.js';
 
 type Item = { type: string; clientId?: string; phase?: string; text?: string };
-type Turn = { id: string; status: string; items: Item[] };
+type Turn = {
+  id: string;
+  status: string;
+  items: Item[];
+  startedAt?: number | null;
+  completedAt?: number | null;
+  error?: { codexErrorInfo?: unknown } | null;
+};
 type QueueItem = { id: string; clientUserMessageId: string };
 type Page<T> = { data: T[]; nextCursor: string | null };
 
@@ -44,9 +52,11 @@ export function createDesktopQueue(
         ? { kind: 'blocked', readiness: adapter }
         : adapter.submit(ref, text, maySubmit, signal);
     },
-    async observe(ref, signal) {
+    async observe(ref, signal, includeProgress) {
       const adapter = await current(ref.session, signal);
-      return typeof adapter === 'string' ? { kind: 'unresolved' } : adapter.observe(ref, signal);
+      return typeof adapter === 'string'
+        ? { kind: 'unresolved' }
+        : adapter.observe(ref, signal, includeProgress);
     },
     async withdraw(ref, signal) {
       let adapter = await current(ref.session, signal);
@@ -145,7 +155,9 @@ function queue(
             input: [{ type: 'text', text, text_elements: [] }],
           })) as { queuedSubmission?: QueueItem };
           const item = response.queuedSubmission;
-          return item?.clientUserMessageId === ref.clientUserMessageId && item.id
+          return item?.clientUserMessageId === ref.clientUserMessageId &&
+            typeof item.id === 'string' &&
+            item.id
             ? { kind: 'accepted', queueItemId: item.id }
             : { kind: 'uncertain' };
         });
@@ -159,7 +171,7 @@ function queue(
         };
       }
     },
-    async observe(ref, signal): Promise<QueueObservation> {
+    async observe(ref, signal, includeProgress): Promise<QueueObservation> {
       return useRpc(signal, async rpc => {
         const turn = await find<Turn>(
           rpc,
@@ -171,22 +183,61 @@ function queue(
             ),
         );
         if (turn) {
-          if (turn.items.filter(item => item.type === 'userMessage').length !== 1)
+          if (
+            typeof turn.id !== 'string' ||
+            !turn.id ||
+            turn.items.filter(item => item.type === 'userMessage').length !== 1
+          )
             return { kind: 'unresolved' } as const;
-          if (turn.status === 'inProgress' || turn.status === 'interrupted')
-            return { kind: 'running', turnId: turn.id } as const;
-          if (turn.status === 'failed') return { kind: 'failed', turnId: turn.id } as const;
-          const answers = turn.items.filter(
-            item =>
-              item.type === 'agentMessage' && item.phase === 'final_answer' && item.text?.trim(),
-          );
-          if (turn.status === 'completed' && answers.length === 1) {
-            return { kind: 'completed', turnId: turn.id, text: answers[0].text! } as const;
+          const { id: turnId, completedAt, startedAt } = turn;
+          const ended =
+            typeof completedAt === 'number' &&
+            Number.isSafeInteger(completedAt) &&
+            completedAt > 0 &&
+            (startedAt == null || completedAt >= startedAt);
+          if (turn.status === 'failed') {
+            const info = turn.error?.codexErrorInfo;
+            const connectionFailed =
+              ended &&
+              !!info &&
+              typeof info === 'object' &&
+              Object.hasOwn(info, 'httpConnectionFailed');
+            return { kind: 'failed', turnId, ended, connectionFailed } as const;
+          }
+          if (turn.status === 'completed') {
+            const answers = turn.items.filter(
+              item =>
+                item.type === 'agentMessage' && item.phase === 'final_answer' && item.text?.trim(),
+            );
+            return answers.length === 1
+              ? ({ kind: 'completed', turnId, text: answers[0].text! } as const)
+              : ({ kind: 'finished', turnId } as const);
+          }
+          if (turn.status === 'interrupted' && ended)
+            return { kind: 'interrupted', turnId } as const;
+          if (ended) return { kind: 'finished', turnId } as const;
+          if (turn.status === 'inProgress' || turn.status === 'interrupted') {
+            // An independent reader may show an unfinished turn as interrupted.
+            if (includeProgress)
+              for (let i = turn.items.length - 1; i >= 0; i--) {
+                const item = turn.items[i];
+                if (
+                  item.type !== 'agentMessage' ||
+                  item.phase !== 'commentary' ||
+                  typeof item.text !== 'string'
+                )
+                  continue;
+                const summary = summarizeProgress(item.text);
+                if (summary) return { kind: 'incomplete', turnId, summary } as const;
+              }
+            return { kind: 'incomplete', turnId } as const;
           }
           return { kind: 'unresolved' } as const;
         }
         const pending = await queued(rpc, ref);
-        return pending?.id && (!ref.queueItemId || ref.queueItemId === pending.id)
+        return typeof pending?.id === 'string' &&
+          pending.id &&
+          (!ref.queueItemId || ref.queueItemId === pending.id)
           ? ({ kind: 'queued', queueItemId: pending.id } as const)
           : ({ kind: 'unresolved' } as const);
       }).catch(() => ({ kind: 'unresolved' }));

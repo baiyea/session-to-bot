@@ -43,6 +43,7 @@ type SetupProps = {
   robot?: Robot;
   session?: Data<'agents.session.show'>;
   agentName?: string;
+  executionHint?: string;
   close(): void;
   saved(robot: Robot): Promise<void>;
 };
@@ -201,7 +202,15 @@ function ScanPanel({
   );
 }
 
-export function SetupDialog({ platform, robot, session, agentName, close, saved }: SetupProps) {
+export function SetupDialog({
+  platform,
+  robot,
+  session,
+  agentName,
+  executionHint,
+  close,
+  saved,
+}: SetupProps) {
   const id = useId();
   const [confirmed, accept] = useState(!session);
   const [manual, setManual] = useState(platform.setup === 'manual');
@@ -512,7 +521,8 @@ export function SetupDialog({ platform, robot, session, agentName, close, saved 
               <small>
                 {session.cwd || '目录未提供'} · {session.id}
               </small>
-              <p>可使用机器人的成员将共享原会话上下文和本机权限。在群聊中，回复对群成员可见。</p>
+              {platform.bindingHint && <p>{platform.bindingHint}</p>}
+              {executionHint && <p>{executionHint}</p>}
               <Field orientation="horizontal" className="gap-2">
                 <Checkbox
                   ref={checkbox}
@@ -521,7 +531,7 @@ export function SetupDialog({ platform, robot, session, agentName, close, saved 
                   disabled={busy || !!pending || locked}
                   onCheckedChange={v => accept(v === true)}
                 />
-                <FieldLabel htmlFor={id + '-permission'}>我已核对会话目录和共享权限</FieldLabel>
+                <FieldLabel htmlFor={id + '-permission'}>我已核对会话目录和使用权限</FieldLabel>
               </Field>
             </div>
           ) : robot ? (

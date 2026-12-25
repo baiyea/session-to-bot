@@ -29,7 +29,6 @@ import {
   ChevronRight,
   Folder,
   Link2,
-  RefreshCw,
   Info,
   Pencil,
   ArrowUpRight,
@@ -53,6 +52,7 @@ type Session = Data<'agents.session.show'>;
 type Binding = Data<'channel.bind'>;
 type View = {
   executionHint?: string;
+  platform?: Platform;
   robot?: Robot;
   session?: Session;
   running: boolean;
@@ -106,10 +106,10 @@ function Facts({ detail = false, ...view }: View & { detail?: boolean }) {
           </Fragment>
         ))}
       </dl>
-      {detail && robot && (
+      {detail && (view.platform?.bindingHint || view.executionHint) && (
         <section className="mt-4 pt-4 border-t border-(--border) grid gap-1">
           <strong>{agentName} 原会话</strong>
-          <p>能使用机器人的成员共享原会话上下文和本机执行权限。群聊中的回复对群成员可见。</p>
+          {view.platform?.bindingHint && <p>{view.platform.bindingHint}</p>}
           {view.executionHint && <small>{view.executionHint}</small>}
         </section>
       )}
@@ -197,6 +197,7 @@ export function RobotView({
   open,
   run,
   busy,
+  removed,
 }: {
   view: View;
   channels: Platform[];
@@ -205,9 +206,15 @@ export function RobotView({
   open: (id: string, editing?: boolean) => void;
   run: (action: () => Promise<unknown>, message: string) => void;
   busy: boolean;
+  removed: boolean;
 }) {
-  const { robot, session, running, channelName, binding, agent, agentName } = view;
-  const platform = channels.find(c => c.id === robot?.channelId);
+  const { robot, session, running, channelName, binding, agent, agentName, platform } = view;
+  if (removed)
+    return (
+      <p className="empty-state muted" role="status">
+        机器人已移除，请重新选择机器人。
+      </p>
+    );
   if (!robot)
     return (
       <Empty>
@@ -226,7 +233,8 @@ export function RobotView({
           <Button
             size="sm"
             variant="outline"
-            disabled={!platform}
+            disabled={!platform || !!platform.editDisabledReason}
+            aria-describedby={platform?.editDisabledReason ? 'robot-edit-reason' : undefined}
             onClick={() => open(robot.channelId, true)}
           >
             <Pencil />
@@ -283,6 +291,11 @@ export function RobotView({
           </DropdownMenu>
         </div>
       </div>
+      {platform?.editDisabledReason && (
+        <p id="robot-edit-reason" className="muted mt-3">
+          {platform.editDisabledReason}
+        </p>
+      )}
       {session && running && ['error', 'disconnected'].includes(robot.status) && (
         <Alert
           variant={robot.status === 'error' ? 'destructive' : 'default'}
@@ -294,17 +307,10 @@ export function RobotView({
             {channelName}
             {robot.status === 'error' ? '连接失败' : '连接中断，正在重连'}
           </AlertTitle>
-          <AlertDescription className="flex! justify-between items-center! gap-3">
-            {session ? '绑定关系已保留。' : ''}恢复连接后才能收发消息。
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => run(() => call({ command: 'start' }), '已请求重连，请查看渠道状态')}
-            >
-              <RefreshCw />
-              重新连接
-            </Button>
+          <AlertDescription>
+            {robot.status === 'error'
+              ? '绑定关系已保留。请核对网络和授权，再从桥接菜单重试。'
+              : '绑定关系已保留。恢复连接后才能收发消息。'}
           </AlertDescription>
         </Alert>
       )}
@@ -328,9 +334,11 @@ export function RobotView({
               <Logo id={robot.channelId} />
               <div>
                 <strong>{robot.name}</strong>
-                <small>
-                  AppID · <span>{robot.appId || '暂不可用'}</span>
-                </small>
+                {robot.appId && (
+                  <small>
+                    AppID · <span>{robot.appId}</span>
+                  </small>
+                )}
               </div>
             </div>
             <div className="joint">
@@ -416,6 +424,12 @@ export function SessionView({
           </>
         )}
       </div>
+      {!robot && !disabled && view.executionHint && (
+        <div className="flex items-center gap-2 mt-3">
+          <Status state={session.availability} />
+          <p className="muted">{view.executionHint}</p>
+        </div>
+      )}
       {disabled && (
         <Alert data-tone="warning" className="mt-5">
           <CircleAlert />

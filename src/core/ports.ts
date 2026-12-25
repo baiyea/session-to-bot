@@ -6,11 +6,16 @@ export type AgentResult =
   { success: true; text: string } | { success: false; code: string; message: string };
 export interface Agent {
   executionHint?: string;
+  intakeReceipt?: string;
   id: string;
   name: string;
   listSessions(): Promise<Session[]>;
   getSession(id: string): Promise<Session>;
-  sendMessage(sessionId: string, text: string): Promise<AgentResult>;
+  sendMessage(
+    sessionId: string,
+    text: string,
+    onProgress?: (text: string) => void,
+  ): Promise<AgentResult>;
 }
 export type AuthResult =
   | Exclude<Data<'channel.robot.add'>, { state: 'success' }>
@@ -22,6 +27,7 @@ export interface ChannelAuth {
   cancel?(id: string): Promise<void>;
 }
 export interface ChannelConnection {
+  executionReceipts?: boolean;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
   isConnected(): boolean;

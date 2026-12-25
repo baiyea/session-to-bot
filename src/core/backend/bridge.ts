@@ -35,18 +35,39 @@ export function bridge(
       },
     };
     if (!current()) return;
+    async function send(text: string, isCurrent = current) {
+      if (!isCurrent()) return;
+      try {
+        await connection.sendMessage({ ...target, isCurrent }, text);
+      } catch {
+        log('reply_failed');
+      }
+    }
+    const worker = agents.get(agent);
+    const receipt = connection.executionReceipts && worker?.intakeReceipt;
+    const intake = receipt ? send(receipt) : undefined;
+    if (!current()) {
+      await intake;
+      return;
+    }
+    let progress: Promise<void> | undefined;
+    let finished = false;
     let result: AgentResult;
     try {
-      result = await agents.get(agent)!.sendMessage(sessionId, event.text);
+      result = await worker!.sendMessage(
+        sessionId,
+        event.text,
+        receipt
+          ? text => {
+              if (!finished && !progress) progress = send(text, () => !finished && current());
+            }
+          : undefined,
+      );
     } catch {
       result = { success: false, code: 'agent_failed', message: '执行失败，请在本机查看原会话。' };
     }
+    finished = true;
     if (!result.success) log(result.code);
-    if (!current()) return;
-    try {
-      await connection.sendMessage(target, result.success ? result.text : result.message);
-    } catch {
-      log('reply_failed');
-    }
+    await Promise.all([send(result.success ? result.text : result.message), intake, progress]);
   };
 }

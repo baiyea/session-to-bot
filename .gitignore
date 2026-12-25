@@ -38,6 +38,7 @@ node_modules/
 dist/
 *.tsbuildinfo
 release/
+release-notarized/
 
 # Older checkouts can leave generated files and private bridge data behind.
 .next/

@@ -69,10 +69,11 @@ export function codex(
   return {
     id: 'codex',
     name: 'Codex',
-    executionHint: '桌面共享 · 请在官方 Desktop 中保持原会话打开。',
+    executionHint: '收发前请在官方 Desktop 中保持原会话打开。',
+    intakeReceipt: '桥接器已收到消息，正在转交 Codex。',
     listSessions: () => discover(root),
     getSession,
-    async sendMessage(id, text) {
+    async sendMessage(id, text, onProgress) {
       try {
         const s = await getSession(id),
           attemptId = randomUUID();
@@ -83,6 +84,7 @@ export function codex(
             clientUserMessageId: attemptId,
           },
           text,
+          onProgress,
         );
       } catch {
         return { success: false, code: 'failed', message: 'Codex 执行失败，请检查原会话。' };

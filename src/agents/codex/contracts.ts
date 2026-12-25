@@ -7,7 +7,10 @@ export type QueueSubmission =
   | { kind: 'blocked'; readiness: DesktopQueueReadiness | 'revoked' };
 export type QueueObservation =
   | { kind: 'queued'; queueItemId: string }
-  | { kind: 'running' | 'failed'; turnId: string }
+  | { kind: 'incomplete'; turnId: string; summary?: string }
+  | { kind: 'finished'; turnId: string }
+  | { kind: 'interrupted'; turnId: string }
+  | { kind: 'failed'; turnId: string; ended?: boolean; connectionFailed?: boolean }
   | { kind: 'completed'; turnId: string; text: string }
   | { kind: 'unresolved' };
 export interface DesktopQueueAdapter {
@@ -18,6 +21,6 @@ export interface DesktopQueueAdapter {
     maySubmit: () => boolean,
     signal: AbortSignal,
   ): Promise<QueueSubmission>;
-  observe(ref: QueueRef, signal: AbortSignal): Promise<QueueObservation>;
+  observe(ref: QueueRef, signal: AbortSignal, includeProgress?: boolean): Promise<QueueObservation>;
   withdraw(ref: QueueRef, signal: AbortSignal): Promise<'withdrawn' | 'unconfirmed'>;
 }

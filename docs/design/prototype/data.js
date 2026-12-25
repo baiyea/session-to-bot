@@ -4,7 +4,27 @@ import claude from './claude.png';
 import codex from './codex.png';
 
 export const logos = { dingtalk, feishu, claude, codex };
-export const channels = { dingtalk: '钉钉', feishu: '飞书' };
+export const scenes = {
+  demo: '示例数据',
+  'ding-chat': '钉钉聊天模拟',
+  feishu: '飞书编辑限制',
+  reconnect: '重连与失败',
+  weixin: '微信使用范围',
+  codex: 'Codex 状态未知',
+  removed: '机器人已移除',
+  'list-error': '首次读取失败',
+  'refresh-error': '刷新失败',
+  'history-error': '对话读取失败',
+};
+export const scene = location.search.slice(1);
+export const weixinHint =
+  '仅扫码本人可通过微信文字单聊使用此会话，沿用原会话上下文和本机执行权限。';
+export const codexHint = '可先绑定。收发前请在官方 Desktop 中保持原会话打开。';
+export const agentName = session => (session?.agent === 'claude' ? 'Claude Code' : 'Codex');
+export const isBlocked = session =>
+  [session?.detailStatus, session?.availability].some(state =>
+    ['busy', 'unavailable'].includes(state),
+  );
 export const bindPreview = location.search === '?bind';
 const demoPath = 'D:\\Code\\session-to-bot';
 export const snapshot = bindPreview
@@ -22,9 +42,14 @@ export const snapshot = bindPreview
       ],
       robots: [{ name: '钉钉机器人（名称待确认）', appId: 'demo-app-001' }],
     }
-  : ['?demo', '?history-error'].includes(location.search)
+  : Object.hasOwn(scenes, scene)
     ? null
     : globalThis.workspaceSnapshot;
+export const channels = {
+  dingtalk: '钉钉',
+  feishu: '飞书',
+  ...(!snapshot || snapshot.robots.some(x => x.channelId === 'weixin') ? { weixin: '微信' } : {}),
+};
 const sampleProjects = ['session-to-bot', 'report-studio', 'gateway'];
 export const sessions =
   snapshot?.sessions ??
@@ -41,10 +66,19 @@ export const sessions =
     title,
     sessionId: 'demo-session-00' + (i + 1),
     source: 'desktop',
-    availability: i === 7 ? 'busy' : 'available',
-    readiness: 'ready',
+    availability: i === 7 ? 'busy' : i === 2 ? 'unknown' : 'available',
+    readiness: i === 2 ? undefined : i === 7 ? 'busy' : 'ready',
     cwd: '~/Projects/' + sampleProjects[i < 4 ? 0 : i < 6 ? 1 : 2],
   }));
+if (!snapshot)
+  sessions.push({
+    agent: 'claude',
+    sessionId: 'demo-claude-001',
+    title: '独立项目审阅',
+    source: 'cli',
+    availability: 'available',
+    cwd: '~/Projects/report-studio',
+  });
 export const titleOf = s => s.title.trim() || s.sessionId;
 export const labels =
   snapshot?.labels ?? Object.fromEntries(sampleProjects.map(x => ['~/Projects/' + x, x]));
@@ -66,12 +100,12 @@ const demoHistory = [
 ]);
 export const initialRobots = (
   snapshot?.robots ??
-  ['发布助手', '研发值班', '报告助手', '测试机器人'].map((name, i) => ({
+  ['发布助手', '研发值班', '报告助手', '测试机器人', '告警助手', '微信助手'].map((name, i) => ({
     name,
-    channelId: i === 2 ? 'feishu' : 'dingtalk',
-    appId: demoKey(i),
-    sessionId: sessions[[0, 1, 4, -1][i]]?.sessionId,
-    status: i === 1 ? 'disconnected' : 'connected',
+    channelId: i === 2 ? 'feishu' : i === 5 ? 'weixin' : 'dingtalk',
+    appId: i === 5 ? undefined : demoKey(i),
+    sessionId: sessions[[0, 1, 4, -1, 5, -1][i]]?.sessionId,
+    status: i === 1 ? 'disconnected' : i === 4 ? 'error' : 'connected',
     messages: i === 0 ? demoHistory : [],
   }))
 ).map((x, i) => ({
@@ -89,13 +123,14 @@ export const initialRobots = (
     }),
 }));
 
-export const permission = channel =>
-  (channel === 'feishu'
-    ? '应用可用范围由飞书管理。单聊和群内 @ 机器人共享同一会话上下文和本机权限。群回复对群成员可见。'
-    : (channel ? '钉钉' : '机器人平台') + '可用范围内的成员将共享原会话。') +
-  '任务按 Desktop 当前权限执行，包括完全访问。';
-export const feishuSetup =
-  '请在飞书开放平台确认已启用机器人、通过长连接订阅接收消息，并按需完成发布或管理员审批。绑定后请在飞书验证实际收发。';
+export function permission(channel) {
+  if (channel === 'weixin') return weixinHint;
+  if (!channel) return '选择机器人后，请核对可使用它的成员范围与本机执行权限。';
+  return (
+    channels[channel] + '单聊和群内 @ 机器人共享原会话上下文和本机执行权限。群聊回复对群成员可见。'
+  );
+}
+export const feishuSetup = '请启用机器人并通过长连接订阅 im.message.receive_v1，按组织要求发布。';
 export const readiness = {
   ready: '就绪',
   busy: '会话忙碌',

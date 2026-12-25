@@ -165,6 +165,8 @@ export function robots(
     if (robotId && find(robotId).channelId !== platform)
       throw new ManagementError('account_changed', '不能更换平台');
     const port = channel(platform);
+    if (robotId && port.description.editDisabledReason)
+      throw new ManagementError('not_supported', port.description.editDisabledReason);
     const fields = port.schema.safeParse(input ?? {});
     if (!fields.success) throw new ManagementError('invalid_input', '接入字段不完整或格式错误');
     return { port, data: fields.data };
