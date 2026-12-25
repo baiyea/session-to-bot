@@ -360,9 +360,16 @@ async function test(kind, from) {
 
   async function interruptAfterSwitch() {
     const deadline = Date.now() + 90_000;
+    const file = join(payload, 'package.json');
     while (Date.now() < deadline) {
-      const file = join(payload, 'package.json');
-      if (existsSync(file) && load(file).version === version) {
+      let installedVersion;
+      try {
+        installedVersion = load(file).version;
+      } catch (error) {
+        // The old app can move out of the way before the candidate takes its place.
+        if (error.code !== 'ENOENT') throw error;
+      }
+      if (installedVersion === version) {
         const dir = readdirSync(work).find(name =>
           /^\.session-to-bot-update-[a-f0-9]{20}$/.test(name),
         );
