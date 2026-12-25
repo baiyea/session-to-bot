@@ -17,6 +17,8 @@ SessionToBot 在本机将钉钉、飞书和可选的微信机器人接入 Codex 
 flowchart TD
   CLI[stb 终端] --> IPC[requestControl]
   Tray[原生托盘] --> IPC
+  Mac[macOS 应用正常启动] -->|start 和 web.open| Tray
+  Reopen[macOS 再次双击] -->|仅 web.open| Tray
   Tray --> Update[整包更新助手]
   Update -->|检查后台和空闲退出| IPC
   Browser[React 管理页] -->|同源 POST| Web[Hono 会话与 CSRF]

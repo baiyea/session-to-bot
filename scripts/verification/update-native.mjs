@@ -515,6 +515,7 @@ try {
     'pnpm-workspace.yaml',
     'scripts/package.ts',
     'scripts/windows-setup.nsi',
+    'src/tray/mac-reopen.m',
     'src/tray/update/release-index.ts',
   ])
     copyFileSync(file, join(source, file));

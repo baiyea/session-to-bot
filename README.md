@@ -58,10 +58,10 @@
 
 ## 快速开始
 
-1. **打开管理页。** 点击菜单栏或系统托盘中的 SessionToBot，选择「打开管理后台」。
+1. **打开管理页。** 在 Mac 上双击 SessionToBot，应用启动时会自动启动桥接并用默认浏览器打开管理后台。应用运行时再次双击只打开管理后台，手动停止的桥接会保持停止。也可在菜单栏或 Windows 系统托盘中选择「打开管理后台」。
 2. **添加一个机器人。** [钉钉](src/channels/dingtalk/AGENTS.md)先启用机器人、Stream 和发送权限并发布，再填写 App Key 和 App Secret。[飞书](src/channels/feishu/AGENTS.md)按提示扫码，启用机器人并通过长连接订阅 `im.message.receive_v1`，按组织要求发布。
 3. **绑定原会话。** 从左栏打开 Codex 或 Claude，选中原会话，点击「绑定已有机器人」。核对会话 ID、项目目录和共享权限，选择空闲机器人并点击「确认绑定」。
-4. **发第一条消息。** 打开右上角桥接状态菜单，点击「启动桥接」，等机器人显示「已连接」。单聊发送「只回复 OK」，或将机器人加入群后 @它发送同样的内容。在原聊天里收到 `OK` 即可。
+4. **发第一条消息。** 如果桥接已停止，在右上角桥接状态菜单中点击「启动桥接」。等机器人显示「已连接」后，单聊发送「只回复 OK」，或将机器人加入群后 @它发送同样的内容。在原聊天里收到 `OK` 即可。
 
 > **绑定前请确认谁能使用机器人。** 能给它发消息的成员共享同一会话的上下文和本机执行权限。单聊和群聊也共用上下文，群里的回复对全群可见。建议先限制为仅自己可用。
 
@@ -144,7 +144,7 @@ pnpm run build:web
 pnpm run tray
 ```
 
-macOS 用 `pnpm run dist:mac` 构建本机架构 DMG。Windows x64 用 `pnpm run dist:win:setup` 生成安装包和 ZIP，仅需 ZIP 用 `pnpm run dist:win`。产物和校验文件位于 `release/`。
+macOS 安装 Xcode 命令行工具后，用 `pnpm run dist:mac` 构建本机架构 DMG。Windows x64 用 `pnpm run dist:win:setup` 生成安装包和 ZIP，仅需 ZIP 用 `pnpm run dist:win`。产物和校验文件位于 `release/`。
 
 提交 Pull Request 前请阅读[开发指南](AGENTS.md)和[协作流程](docs/github-pr.md)。验收范围见[首版记录](docs/verification/stb-first.md)和[更新验证](docs/verification/github-release-update.md)。
 

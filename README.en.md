@@ -58,10 +58,10 @@ Under **Assets**, choose a file ending in the suffix below. Use its companion `.
 
 ## Quick start
 
-1. **Open the management page.** Click the SessionToBot menu bar or tray icon and choose **打开管理后台**.
+1. **Open the management page.** On macOS, double-click SessionToBot to start the bridge and open the page in your default browser. Double-clicking the running app opens the page again and leaves a manually stopped bridge off. You can also choose **打开管理后台** from the menu bar or Windows system tray.
 2. **Add one bot.** For [DingTalk](src/channels/dingtalk/AGENTS.md), enter the App Key and App Secret, enable the bot, Stream and message sending permissions, then publish. For [Feishu](src/channels/feishu/AGENTS.md), scan the QR code, enable the bot, subscribe to `im.message.receive_v1` over a persistent connection and complete your organization’s approval process.
 3. **Bind an existing session.** Open Codex or Claude in the sidebar, select the original session and click **绑定已有机器人**. Check the session ID, folder and shared permissions, select an available bot and click **确认绑定**.
-4. **Send a message.** Open the bridge status menu at the top right, click **启动桥接** and wait for **已连接**. Send “Reply only with OK” in a direct message, or add the bot to a group and @mention it with the same request. Look for `OK` in that chat.
+4. **Send a message.** If the bridge is stopped, click **启动桥接** in the status menu at the top right. Wait for **已连接**. Send “Reply only with OK” in a direct message, or add the bot to a group and @mention it with the same request. Look for `OK` in that chat.
 
 > **Check who can message the bot before binding.** Everyone with access shares the session’s context and local execution permissions across direct and group chats. Everyone in the group can read group replies. Start with a bot that only you can use.
 
@@ -144,7 +144,7 @@ pnpm run build:web
 pnpm run tray
 ```
 
-On macOS, `pnpm run dist:mac` builds a DMG for the host architecture. On Windows x64, `pnpm run dist:win:setup` builds the installer and ZIP. Use `pnpm run dist:win` for the ZIP alone. Packages and checksums are written to `release/`.
+On macOS, install Xcode Command Line Tools and run `pnpm run dist:mac` to build a DMG for the host architecture. On Windows x64, `pnpm run dist:win:setup` builds the installer and ZIP. Use `pnpm run dist:win` for the ZIP alone. Packages and checksums are written to `release/`.
 
 Before opening a pull request, read the [developer guide](AGENTS.md) and [contribution workflow](docs/github-pr.md). See the [initial verification](docs/verification/stb-first.md) and [update checks](docs/verification/github-release-update.md) for test coverage.
 

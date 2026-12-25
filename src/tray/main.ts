@@ -2,6 +2,7 @@ import { isSea } from 'node:sea';
 import { fileURLToPath } from 'node:url';
 import { Tray } from '@trayjs/trayjs';
 import { openAdminBrowser, showStartError } from './browser.js';
+import { listenForReopen } from './mac-reopen.js';
 import { requestControl } from '../core/backend/ipc/client.js';
 
 import type { BridgeState } from '../core/models.js';
@@ -14,6 +15,8 @@ import {
 import { showUpdateRecoveryError } from './update/notice.js';
 import { trayMenu } from './menu.js';
 
+// Recovery consumes the handoff token. Automatic restarts must stay offline.
+const updateRestart = Boolean(process.env.SESSION_TO_BOT_UPDATE_REOPEN);
 if (isSea()) {
   try {
     if (await recoverInstallOnLaunch()) process.exit(0);
@@ -63,6 +66,10 @@ const updates = createUpdateMenu(
   () => pending.size > 0,
 );
 
+// Register the bundle with Launch Services before TrayJS starts. Otherwise its
+// child can receive Finder's reopen events instead of this process.
+const macApp = isSea() && process.platform === 'darwin';
+const stopListening = macApp ? listenForReopen(() => dispatch('web')) : undefined;
 const tray = new Tray({
   icon: {
     png: fileURLToPath(new URL('./assets/tray.png', import.meta.url)),
@@ -72,10 +79,12 @@ const tray = new Tray({
   // TrayJS on Windows enters TrackPopupMenu immediately. A reply destroys
   // the displayed HMENU and breaks hover, so prepare that menu in advance.
   onMenuRequested: windows ? undefined : async () => trayMenu(await readState(), updates.state()),
-  onClicked: id => {
-    void click(id).catch(() => reportFailure(id, '操作失败，请检查后台状态后重试', 'unexpected'));
-  },
+  onClicked: dispatch,
 });
+
+function dispatch(id: string) {
+  void click(id).catch(() => reportFailure(id, '操作失败，请检查后台状态后重试', 'unexpected'));
+}
 
 function reportFailure(id: string, message: string, code: string) {
   if (quitting) return;
@@ -106,7 +115,7 @@ async function click(id: string) {
     return;
   }
   if (id !== 'web' && id !== 'start' && id !== 'stop') return;
-  startError = undefined;
+  if (id !== 'web') startError = undefined;
   const action = requestControl({ command: id === 'web' ? 'web.open' : id });
   pending.add(action);
   const response = await action.finally(() => pending.delete(action));
@@ -136,6 +145,10 @@ async function refreshStatus() {
 
 tray.on('ready', () => {
   if (windows) void refreshStatus();
+  if (macApp && !updateRestart && !quitting) {
+    dispatch('start');
+    dispatch('web');
+  }
   if (isSea()) void updates.start();
 });
 tray.on('error', () => {
@@ -143,6 +156,7 @@ tray.on('error', () => {
 });
 tray.on('close', () => {
   quitting = true;
+  stopListening?.();
   updates.close();
   clearInterval(refresh);
 });

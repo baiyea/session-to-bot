@@ -65,14 +65,41 @@ def mac(bundle):
         output = sp.check_output([root / "MacOS/SessionToBot", verifier], env=env, cwd=home, text=True, timeout=30)
         print(output, end="")
         assert "Offline Feishu SDK OK" in output, "Installed SDK check did not run"
-        tray = sp.Popen([root / "MacOS/SessionToBot"], env=env, cwd=home, start_new_session=True)
+        cli = app / "bin/stb"
+        opens = Path(home) / "browser-opens"
+        def wait_for_open(count):
+            for _ in range(100):
+                assert tray.poll() is None, "Launcher exited early"
+                if opens.exists() and opens.stat().st_size == count:
+                    return
+                time.sleep(0.1)
+            raise AssertionError(f"Expected {count} browser launches")
+
+        fixture = Path(__file__).resolve().with_name("mac-tray.mjs")
+        tray = sp.Popen([root / "MacOS/SessionToBot", fixture], env=env, cwd=home, start_new_session=True)
         try:
+            wait_for_open(1)
+            status = json.loads(sp.check_output([cli, "status", "--json"], env=env))
+            assert status["running"] and status["pid"]
+            sp.run([cli, "stop"], env=env, check=True)
+            # Target the isolated PID so Launch Services cannot select a different installation.
+            sp.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", f"""
+                ObjC.import('Cocoa')
+                const target = $.NSAppleEventDescriptor.descriptorWithProcessIdentifier({tray.pid})
+                const event = $.NSAppleEventDescriptor.appleEventWithEventClassEventIDTargetDescriptorReturnIDTransactionID(
+                    0x61657674, 0x72617070, target, -1, 0)
+                event.sendEventWithOptionsTimeoutError(1, 2, null)
+            """], check=True)
+            wait_for_open(2)
+            reopened = json.loads(sp.check_output([cli, "status", "--json"], env=env))
+            assert not reopened["running"] and reopened["pid"] == status["pid"]
             for _ in range(100):
                 assert tray.poll() is None, "Launcher exited early"
                 rows = sp.check_output(["ps", "-ww", "-g", str(tray.pid), "-o", "pid=,command="], text=True)
                 helper = [line for line in rows.splitlines() if "/bin/tray " in line]
                 if len(helper) == 1:
                     time.sleep(1)
+                    assert opens.read_text() == "++"
                     os.kill(int(helper[0].split()[0]), signal.SIGTERM)
                     assert tray.wait(timeout=10) == 0
                     break
@@ -83,11 +110,11 @@ def mac(bundle):
             if tray.poll() is None:
                 os.killpg(tray.pid, signal.SIGTERM)
             tray.wait(timeout=10)
+            sp.run([cli, "daemon", "shutdown"], env=env, check=True)
         # Resolve imports into the signed bundle without writing into it.
         tmp = Path(home)
         (tmp / "node").symlink_to(root / "MacOS/SessionToBot")
         (tmp / "dist").symlink_to(app / "dist")
-        cli = app / "bin/stb"
         version = json.loads((app / "package.json").read_text())["version"]
         plist = plistlib.loads((root / "Info.plist").read_bytes())
         assert version == plist["CFBundleShortVersionString"] == plist["CFBundleVersion"]

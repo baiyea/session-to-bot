@@ -165,6 +165,12 @@ try {
   let artifact: string
   const stem = 'session-to-bot-' + manifest.version + '-' + targetPlatform + '-' + targetArch
   if (mac) {
+    const reopen = join(app, 'dist', 'tray', 'mac-reopen.node')
+    const headers = resolve(dirname(runtime.executable), '..', 'include', 'node')
+    run('/usr/bin/clang', ['-arch', targetArch === 'x64' ? 'x86_64' : targetArch,
+      '-mmacosx-version-min=13.5', '-bundle', '-fobjc-arc', '-framework', 'AppKit', '-undefined', 'dynamic_lookup',
+      '-I', headers, 'src/tray/mac-reopen.m', '-o', reopen])
+    run('codesign', ['--sign', '-', '--force', reopen])
     writeFileSync(join(app, 'bin', 'stb'), [
       '#!/bin/sh',
       'app_dir="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"',
