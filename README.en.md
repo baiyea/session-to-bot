@@ -146,6 +146,12 @@ pnpm run tray
 
 On macOS, install Xcode Command Line Tools and run `pnpm run dist:mac` to build a DMG for the host architecture. On Windows x64, `pnpm run dist:win:setup` builds the installer and ZIP. Use `pnpm run dist:win` for the ZIP alone. Packages and checksums are written to `release/`.
 
+### Notarized macOS DMG
+
+Install your team's [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates) and matching private key in Keychain. Set `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_SPECIFIC_PASSWORD` in the root `.env` or the environment. Environment variables take precedence. For multiple matching identities, set `APPLE_SIGNING_IDENTITY` to the SHA-1 fingerprint shown by `security find-identity -v -p codesigning`.
+
+Run `pnpm run dist:mac:notarized` to sign the app and DMG, submit to Apple, staple the ticket and check the image with Gatekeeper. The verified DMG and its SHA-256 file go to `release-notarized/`. If interrupted after submission or after the 30-minute wait limit, keep the submission directory and run `pnpm run dist:mac:notarized --resume <submission-id>` with the same version and architecture.
+
 Before opening a pull request, read the [developer guide](AGENTS.md) and [contribution workflow](docs/github-pr.md). See the [initial verification](docs/verification/stb-first.md) and [update checks](docs/verification/github-release-update.md) for test coverage.
 
 ## License

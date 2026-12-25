@@ -29,6 +29,7 @@
     "dev:web": "pnpm run build:node && pnpm run build:web && node dist/cli/main.js web open",
     "tray": "node dist/tray/main.js",
     "dist:mac": "pnpm run package --mac",
+    "dist:mac:notarized": "node scripts/notarize-mac.ts",
     "dist:win": "pnpm run package --win-x64",
     "dist:win:setup": "pnpm run package --win-x64 --setup",
     "package": "pnpm run build:node && pnpm run build:web && node scripts/package.ts"

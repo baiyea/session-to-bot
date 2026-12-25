@@ -146,6 +146,14 @@ pnpm run tray
 
 macOS 安装 Xcode 命令行工具后，用 `pnpm run dist:mac` 构建本机架构 DMG。Windows x64 用 `pnpm run dist:win:setup` 生成安装包和 ZIP，仅需 ZIP 用 `pnpm run dist:win`。产物和校验文件位于 `release/`。
 
+### macOS 公证安装包
+
+1. 在钥匙串中准备本团队的 [Developer ID Application 证书](https://developer.apple.com/help/account/certificates/create-developer-id-certificates)及配套私钥。运行 `security find-identity -v -p codesigning` 核对。若同一团队有多个有效证书，用 `APPLE_SIGNING_IDENTITY` 指定其中一个证书的 SHA-1 指纹。
+2. 在仓库根目录的 `.env` 配置 `APPLE_ID`、`APPLE_TEAM_ID` 和 `APPLE_APP_SPECIFIC_PASSWORD`（Apple 账户的 App 专用密码）。也可通过环境变量提供，环境变量优先。不要提交凭据。
+3. 运行 `pnpm run dist:mac:notarized`。命令签名应用及 DMG，提交到 Apple，等待批准并装订票据。通过票据、镜像和 Gatekeeper 检查后，最终 DMG 和 SHA-256 校验文件写入 `release-notarized/`。普通打包与 GitHub 发布流程保持独立。
+
+若已取得提交编号后中断或等待超过 30 分钟，保留对应编号的子目录，在相同版本和架构下运行 `pnpm run dist:mac:notarized --resume <提交编号>`。这会继续等待和验证，不会重复上传。如被拒绝，使用 [Apple 公证日志](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)排查后重新打包。
+
 提交 Pull Request 前请阅读[开发指南](AGENTS.md)和[协作流程](docs/github-pr.md)。验收范围见[首版记录](docs/verification/stb-first.md)和[更新验证](docs/verification/github-release-update.md)。
 
 ## License
